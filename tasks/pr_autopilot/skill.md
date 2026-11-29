@@ -51,5 +51,8 @@ fake 與 helper 在 `tests/fakes.py`、`tests/helpers.py`（專案規範不用 c
 
 - 核准的「人類本人」只靠 TTY／`--yes` 約定，agent 在技術上仍能執行 `approve --yes`；規範上不得代按
   （rule 15）。若需硬性防護，需另掛 PreToolUse hook。
+- `authorize` 的指令分級是偏保守的啟發式，不是 shell 解析器（引號／反斜線／變數展開／brace 一律
+  fail closed，會有少量誤判）；heredoc 內容、經 `xargs` 或檔案餵入的指令不在涵蓋範圍。硬性防線
+  需靠 PreToolUse hook 或 allow-list。
 - check 只讀 check-runs，不含 legacy commit status。
 - `find_issue` 掃最近 200 張 issue 的 body marker，超過會漏判。

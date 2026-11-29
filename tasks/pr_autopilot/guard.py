@@ -1,11 +1,13 @@
 """指令分級 gate：terraform apply、DB migration 等不可逆指令必須有人類核准。
 
 設計原則是 fail closed：不嘗試「正確解析 shell」（解析歧義正是繞過來源），而是
-把所有 shell 元字元（換行、`&`、`;`、`|`、括號、反引號、`$(`、重導向）都當成分隔符切段，
-再於每一段的**任何位置**尋找 gated 程式名稱，其後出現 gated 子命令就判定需要核准。
-因此 wrapper（`timeout 10`、`nice -n 5`、`sudo -u x`、`env X=1`）、`bash -lc '...'`、
-`python -m alembic`、`npx prisma` 都不需要逐一列舉。代價是少量誤判（例如
-`terraform plan -out apply`），這是刻意的：誤判只會多一次人類確認。
+1. 正規化：引號與反斜線一律**刪除**（還原 `terr""aform`、`ap\\ply` 這類字中切斷），
+   另保留「引號換空白」版本（還原 `bash -lc 'a; b'` 的引號內分隔符）；三種版本都掃。
+2. 切段：所有 shell 元字元（換行、`&`、`;`、`|`、括號、反引號、`$(`、重導向）都是分隔符。
+3. 每段任意位置找 gated 程式（字串包含即算，涵蓋 `/usr/bin/terraform`），其後出現
+   gated 子命令就判定需要核准；wrapper、`bash -lc`、`python -m`、`npx` 不需逐一列舉。
+4. 變數展開／`eval` 無法靜態還原：該段只要出現 gated 程式或 gated 子命令其一，就要求核准。
+代價是少量誤判（例如 `terraform plan -out apply`、`echo $X apply`）：誤判只多一次人類確認。
 """
 
 from __future__ import annotations
@@ -13,7 +15,9 @@ from __future__ import annotations
 import re
 
 _SEPARATORS = re.compile(r"[\n\r&;|()`<>]|\$\(")
-_QUOTES = "\"'"
+
+# 無法靜態還原的展開：變數 `$`、brace expansion `{`
+_OPAQUE = ("$", "{")
 
 # 程式名稱 -> (gate, 觸發的子命令集合)
 _RULES: dict[str, tuple[str, frozenset[str]]] = {
@@ -26,31 +30,50 @@ _RULES: dict[str, tuple[str, frozenset[str]]] = {
 }
 # prisma 的 `migrate` 後面還要接 deploy／dev／reset
 _PRISMA_SUB = frozenset({"deploy", "dev", "reset"})
+# 子命令 -> gate（只在無法靜態還原程式名稱時使用）
+_SUB_GATE: dict[str, str] = {
+    "apply": "terraform_apply",
+    "destroy": "terraform_apply",
+    "up": "terraform_apply",
+    "deploy": "terraform_apply",
+    "upgrade": "db_migration",
+    "downgrade": "db_migration",
+    "migrate": "db_migration",
+    "clean": "db_migration",
+    "repair": "db_migration",
+}
 
 
-def _words(segment: str) -> list[str]:
-    return [w.strip(_QUOTES) for w in segment.split() if w.strip(_QUOTES)]
+def _variants(command: str) -> list[str]:
+    return [
+        command,
+        command.replace("'", " ").replace('"', " "),
+        re.sub(r"[\\'\"]", "", command),
+    ]
 
 
 def _classify_words(words: list[str]) -> str | None:
+    opaque = any(c in w for w in words for c in _OPAQUE) or "eval" in words
     for i, w in enumerate(words):
-        prog = w.rsplit("/", 1)[-1]
         rest = set(words[i + 1 :])
-        if prog in _RULES:
-            gate, subs = _RULES[prog]
-            if rest & subs:
+        tail = " ".join(words[i + 1 :])
+        for prog, (gate, subs) in _RULES.items():
+            if prog in w and (rest & subs or any(c in tail for c in _OPAQUE)):
                 return gate
-        elif prog == "prisma" and "migrate" in rest and rest & _PRISMA_SUB:
+        if "prisma" in w and "migrate" in rest and rest & _PRISMA_SUB:
             return "db_migration"
+    if opaque:  # 程式名稱可能藏在變數裡：只要看到 gated 子命令就擋
+        for w in words:
+            if w in _SUB_GATE:
+                return _SUB_GATE[w]
     return None
 
 
 def classify_command(command: str) -> str | None:
     """回傳該指令需要的核准 gate 名稱；不需核准則回 None。"""
-    # 引號原樣與去引號各掃一次：`bash -lc 'a; b'` 的引號內分隔符也要切
-    for text in (command, command.replace("'", " ").replace('"', " ")):
+    for text in _variants(command):
         for segment in _SEPARATORS.split(text):
-            gate = _classify_words(_words(segment))
+            gate = _classify_words(segment.split())
             if gate:
                 return gate
     return None

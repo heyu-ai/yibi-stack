@@ -483,6 +483,21 @@ class TestApprovalGates:
             ("python -m alembic upgrade head", "db_migration"),
             ("npx prisma migrate deploy", "db_migration"),
             ("terraform plan > out.txt; terraform destroy", "terraform_apply"),
+            # 第二輪審查：字中引號／反斜線、變數展開、eval
+            ('terr""aform apply', "terraform_apply"),
+            ('"terra"form apply', "terraform_apply"),
+            ("terraform ap\\ply", "terraform_apply"),
+            ("t\\erraform apply", "terraform_apply"),
+            ("$TF apply", "terraform_apply"),
+            ("X=terraform; $X apply", "terraform_apply"),
+            ("terraform $SUB", "terraform_apply"),
+            ('eval "terraform apply"', "terraform_apply"),
+            ("alembic up''grade head", "db_migration"),
+            ("terraform ap''ply", "terraform_apply"),
+            ('terraform "ap"ply', "terraform_apply"),
+            ("ter''raform apply", "terraform_apply"),
+            ("terraform ap{ply,}", "terraform_apply"),
+            ("/usr/local/bin/terraform apply", "terraform_apply"),
         ],
     )
     def test_pauto_vl_081_gated_commands_blocked_without_approval(
@@ -505,6 +520,8 @@ class TestApprovalGates:
             "prisma migrate diff",
             "git status",
             "echo terraform",
+            "echo $HOME",
+            "ls -la $PWD",
             "terraform plan && alembic current",
         ):
             w.ap.authorize_command(PR, cmd)
