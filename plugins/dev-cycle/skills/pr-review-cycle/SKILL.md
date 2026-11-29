@@ -374,8 +374,12 @@ Confirm all Critical / Important issues are resolved. If new issues appear, retu
 Wait for GitHub Actions to pass:
 
 ```bash
-gh pr checks {{pr_number}} --watch
+python3 ~/.agents/skills/pr-cycle-deep/scripts/wait_for_checks.py --pr {{pr_number}}
 ```
+
+剛推送時 checks 可能尚未註冊（`gh pr checks --watch` 此時回 exit 1 與 `no checks reported`，與 CI 失敗無法區分），
+所以改用有界輪詢的 `wait_for_checks.py`：exit 0 才是通過、1 是 CI 失敗、2 是逾時或無法判定（含 checks 始終未出現），
+2 要回報 `[FAIL]` 並請人工確認，**不可當成通過**。
 
 If CI fails:
 

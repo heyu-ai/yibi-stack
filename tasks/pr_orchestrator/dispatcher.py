@@ -48,9 +48,11 @@ prompt: |
 subagent_type: general-purpose
 prompt: |
   Monitor CI for PR #{pr}.
-  Run: `gh pr checks {pr} --watch`
-  When ALL checks pass, write the word "CI_PASS" to stdout and exit.
-  When any check fails, write "CI_FAIL:<job_name>" and exit.
+  Run: `python3 ~/.agents/skills/pr-cycle-deep/scripts/wait_for_checks.py --pr {pr}`
+  (checks may not be registered right after a push; it waits boundedly
+  and never treats "no checks" as a pass)
+  When it exits 0, write the word "CI_PASS" to stdout and exit.
+  When it exits 1 or 2, write "CI_FAIL:<its output line>" and exit.
   Timeout: 20 minutes.
 
 ### 3. conflict-detector
