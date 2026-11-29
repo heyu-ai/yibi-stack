@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from .errors import (
     UsageLimitError,
 )
 from .gateway import Gateway
-from .guard import classify_command, required_gates_for_files
+from .guard import OPAQUE_GATE, classify_command, required_gates_for_files
 from .models import (
     Approval,
     CheckSnapshot,
@@ -41,6 +42,13 @@ from .models import (
     Status,
 )
 from .store import StateStore
+
+KNOWN_GATES = frozenset({"merge", "terraform_apply", "db_migration", "cleanup", OPAQUE_GATE})
+
+
+def _command_digest(command: str) -> str:
+    return hashlib.sha256(command.encode("utf-8")).hexdigest()
+
 
 _REVIEW_PHASES = (Phase.CI_REGISTERED, Phase.CI_GREEN, Phase.REVIEW_ROUND, Phase.FIXES_PUSHED)
 
@@ -144,11 +152,17 @@ class Autopilot:
         # handler 可能已經多次 save；以磁碟為準再套用 outcome，避免寫回半成品記憶體狀態
         return self._settle(pr, outcome, st)
 
-    def approve(self, pr: int, gate: str, by: str = "human") -> Approval:
+    def approve(self, pr: int, gate: str, by: str = "human", command: str = "") -> Approval:
+        if gate not in KNOWN_GATES:
+            raise PermanentError(f"未知的 gate：{gate}（可用：{sorted(KNOWN_GATES)}）")
         st = self.store.load(self.repo, pr)
         scope = ""
         if gate == "cleanup":
             scope = ",".join(sorted(self._retry(lambda: self.g.cleanup_report(pr))))
+        if gate == OPAQUE_GATE:
+            if not command:
+                raise PermanentError("核准 opaque_command 必須以 command 指定確切指令")
+            scope = _command_digest(command)
         a = Approval(head_sha=st.head_sha, at=self._now(), by=by, scope=scope)
         st.approvals[gate] = a
         self.store.save(st)
@@ -183,6 +197,11 @@ class Autopilot:
         a = st.approvals.get(gate)
         if a is None or a.head_sha != st.head_sha:
             raise ApprovalRequired(gate, f"指令需要人類核准（{gate}）：{command}")
+        if gate == OPAQUE_GATE:
+            if a.scope != _command_digest(command):
+                raise ApprovalRequired(gate, f"核准綁定的是另一個指令：{command}")
+            del st.approvals[gate]  # 單次使用
+            self.store.save(st)
 
     # ---------------------------------------------------------------- plumbing
 

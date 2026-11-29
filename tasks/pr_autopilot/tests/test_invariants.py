@@ -514,6 +514,16 @@ class TestApprovalGates:
             ("node -e 'require(\"child_process\")'", "opaque_command"),
             ("cat plan.sh | sh", "opaque_command"),
             ("echo x | sudo bash", "opaque_command"),
+            # 第五輪審查：短選項群組、更多直譯器、|&、wrapper 後的 shell
+            ("python3 -Sc 'print(1)'", "opaque_command"),
+            ("perl -E 'say 1'", "opaque_command"),
+            ("node --eval 'x'", "opaque_command"),
+            ("php -r 'x();'", "opaque_command"),
+            ("awk 'BEGIN{system(1)}'", "opaque_command"),
+            ("echo x |& bash", "opaque_command"),
+            ("echo x | env FOO=1 bash", "opaque_command"),
+            ("echo x | timeout 5 sh", "opaque_command"),
+            ("echo x | busybox sh", "opaque_command"),
             ("/usr/local/bin/terraform apply", "terraform_apply"),
         ],
     )
@@ -526,6 +536,31 @@ class TestApprovalGates:
         with pytest.raises(ApprovalRequired) as ei:
             w.ap.authorize_command(PR, command)
         assert ei.value.gate == gate
+
+    def test_pauto_vl_083_opaque_approval_bound_to_exact_command_single_use(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-VL-083: opaque_command 核准綁定確切指令且單次有效；換指令或重用都要重新核准"""
+        w = World(tmp_path)
+        w.ap.init(PR)
+        cmd = 'python3 -c "print(1)"'
+        w.ap.approve(PR, "opaque_command", command=cmd)
+        with pytest.raises(ApprovalRequired):
+            w.ap.authorize_command(PR, 'python3 -c "print(2)"')
+        w.ap.authorize_command(PR, cmd)  # 第一次通過
+        with pytest.raises(ApprovalRequired):
+            w.ap.authorize_command(PR, cmd)  # 單次使用，已消耗
+
+    def test_pauto_vl_084_opaque_approval_requires_command_and_unknown_gate_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-VL-084: 核准 opaque_command 必須指定指令；未知 gate 名稱一律拒絕"""
+        w = World(tmp_path)
+        w.ap.init(PR)
+        with pytest.raises(PermanentError):
+            w.ap.approve(PR, "opaque_command")
+        with pytest.raises(PermanentError):
+            w.ap.approve(PR, "merg")
 
     def test_pauto_vl_082_readonly_variants_allowed(self, tmp_path: Path) -> None:
         """PAUTO-VL-082: plan／check 等唯讀指令放行"""

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import click
 
 from .._paths import RUNTIME_DIR
+from .errors import PermanentError
 from .models import Status
 
 if TYPE_CHECKING:
@@ -146,17 +147,25 @@ def status(pr: int, repo_root: Path, state_root: Path | None) -> None:
 @cli.command()
 @click.option("--pr", "pr", required=True, type=int, help="PR 號碼")
 @click.option("--gate", required=True, help="merge｜terraform_apply｜db_migration｜cleanup")
+@click.option(
+    "--command", "command", default="", help="opaque_command 必填：綁定的確切指令（單次有效）"
+)
 @click.option("--yes", is_flag=True, help="略過互動確認（只有人類本人可用；agent 不得代為傳入）")
 @_common
-def approve(pr: int, gate: str, yes: bool, repo_root: Path, state_root: Path | None) -> None:
-    """人類核准一個 gate；核准綁定目前 head SHA（cleanup 另綁項目清單）。"""
+def approve(
+    pr: int, gate: str, command: str, yes: bool, repo_root: Path, state_root: Path | None
+) -> None:
+    """人類核准一個 gate；核准綁定目前 head SHA（cleanup 綁項目清單、opaque_command 綁指令）。"""
     if not yes:
         if not sys.stdin.isatty():
             raise click.ClickException(
                 "核准需要人類在 TTY 確認；非互動環境請由人類本人加 --yes 執行"
             )
         click.confirm(f"確定核准 PR #{pr} 的 gate「{gate}」？", abort=True)
-    a = _Ctx(repo_root, state_root).autopilot().approve(pr, gate)
+    try:
+        a = _Ctx(repo_root, state_root).autopilot().approve(pr, gate, command=command)
+    except PermanentError as e:
+        raise click.ClickException(str(e)) from e
     click.echo(f"[OK] 已核准 {gate}（head={a.head_sha[:8]}）")
 
 

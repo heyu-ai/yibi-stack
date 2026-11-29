@@ -27,12 +27,14 @@ _OPAQUE_CHARS = frozenset("${}*?[]~`")
 # 一出現就視為不透明的詞
 _OPAQUE_WORDS = frozenset({"eval", "source", "exec", "xargs", "."})
 _INTERPRETERS = frozenset(
-    {"sh", "bash", "zsh", "dash", "python", "python3", "node", "perl", "ruby"}
+    {"sh", "bash", "zsh", "dash", "ksh", "fish", "busybox", "python", "python3", "node", "perl"}
+    | {"ruby", "php", "awk", "gawk", "lua", "tclsh", "xargs"}
 )
-# 管線餵給 shell／直譯器（`... | sh`、`... | xargs`）
-_PIPE_TO_EXEC = re.compile(
-    r"\|\s*(?:sudo\s+)?(?:/\S*/)?(?:sh|bash|zsh|dash|python\d*|node|perl|ruby|xargs)\b"
-)
+_WRAPPERS = frozenset({"sudo", "env", "nice", "timeout", "command", "stdbuf", "nohup", "time"})
+# 內嵌程式碼選項：-c/-e/-E/-p/-r 出現在短選項群組內，或 --eval／--command／--print
+_INLINE_OPT = re.compile(r"^(?:-[A-Za-z]*[ceEpr][A-Za-z]*|--(?:eval|command|print))$")
+# 單一 `|`（管線），不含 `||`
+_PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 # 不透明命令中，第一個詞在這裡才放行（皆為不會執行其參數的唯讀程式）
 _SAFE_FIRST = frozenset(
     {
@@ -116,15 +118,30 @@ def _any_gated_word(words: list[str]) -> str | None:
 
 
 def _is_opaque(text: str, words: list[str]) -> bool:
-    if _has_opaque(text) or _PIPE_TO_EXEC.search(text):
+    if _has_opaque(text) or any(w in _OPAQUE_WORDS for w in words):
         return True
-    if any(w in _OPAQUE_WORDS for w in words):
+    # 管線尾端的 shell／直譯器（含 `|&`、wrapper 後的 shell）：不論有無選項都不透明
+    pipe_parts = _PIPE.split(text.replace("|&", "|"))
+    if any(_command_word(part.split()) in _INTERPRETERS for part in pipe_parts[1:]):
         return True
-    # 直譯器內嵌程式碼：python -c ...、node -e ...、bash -c ...
-    return any(
-        w.rsplit("/", 1)[-1] in _INTERPRETERS and ("-c" in words or "-e" in words or "-lc" in words)
-        for w in words
-    )
+    # 直譯器內嵌程式碼：python -c／-Sc、perl -E、node --eval ...
+    for seg in _SEPARATORS.split(text):
+        seg_words = seg.split()
+        if _command_word(seg_words) in _INTERPRETERS and any(
+            _INLINE_OPT.match(w) for w in seg_words[1:]
+        ):
+            return True
+    return False
+
+
+def _command_word(words: list[str]) -> str:
+    """略過 wrapper 及其選項／數字／VAR=val，回傳實際命令詞（去路徑）。"""
+    for w in words:
+        base = w.rsplit("/", 1)[-1]
+        if base in _WRAPPERS or w.startswith("-") or w.isdigit() or "=" in w:
+            continue
+        return base
+    return ""
 
 
 def classify_command(command: str) -> str | None:
