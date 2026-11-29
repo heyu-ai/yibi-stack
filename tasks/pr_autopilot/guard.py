@@ -30,7 +30,6 @@ _INTERPRETERS = frozenset(
     {"sh", "bash", "zsh", "dash", "ksh", "fish", "busybox", "python", "python3", "node", "perl"}
     | {"ruby", "php", "awk", "gawk", "lua", "tclsh", "xargs"}
 )
-_WRAPPERS = frozenset({"sudo", "env", "nice", "timeout", "command", "stdbuf", "nohup", "time"})
 # 內嵌程式碼選項：-c/-e/-E/-p/-r 出現在短選項群組內，或 --eval／--command／--print
 _INLINE_OPT = re.compile(r"^(?:-[A-Za-z]*[ceEpr][A-Za-z]*|--(?:eval|command|print))$")
 # 單一 `|`（管線），不含 `||`
@@ -122,26 +121,23 @@ def _is_opaque(text: str, words: list[str]) -> bool:
         return True
     # 管線尾端的 shell／直譯器（含 `|&`、wrapper 後的 shell）：不論有無選項都不透明
     pipe_parts = _PIPE.split(text.replace("|&", "|"))
-    if any(_command_word(part.split()) in _INTERPRETERS for part in pipe_parts[1:]):
+    if any(_has_interpreter(part.split()) for part in pipe_parts[1:]):
         return True
     # 直譯器內嵌程式碼：python -c／-Sc、perl -E、node --eval ...
     for seg in _SEPARATORS.split(text):
         seg_words = seg.split()
-        if _command_word(seg_words) in _INTERPRETERS and any(
-            _INLINE_OPT.match(w) for w in seg_words[1:]
-        ):
+        if _has_interpreter(seg_words) and any(_INLINE_OPT.match(w) for w in seg_words):
             return True
     return False
 
 
-def _command_word(words: list[str]) -> str:
-    """略過 wrapper 及其選項／數字／VAR=val，回傳實際命令詞（去路徑）。"""
-    for w in words:
-        base = w.rsplit("/", 1)[-1]
-        if base in _WRAPPERS or w.startswith("-") or w.isdigit() or "=" in w:
-            continue
-        return base
-    return ""
+def _has_interpreter(words: list[str]) -> bool:
+    """該段任一詞（去路徑）是 shell／直譯器就算。
+
+    不模擬 wrapper 的選項元數（`sudo -u root`、`timeout -s KILL 5`、`nice -n 5`）：
+    猜錯一個選項就會把使用者名稱當成命令詞而漏判，寧可多擋。
+    """
+    return any(w.rsplit("/", 1)[-1] in _INTERPRETERS for w in words)
 
 
 def classify_command(command: str) -> str | None:

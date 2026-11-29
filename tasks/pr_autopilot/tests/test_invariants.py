@@ -524,6 +524,14 @@ class TestApprovalGates:
             ("echo x | env FOO=1 bash", "opaque_command"),
             ("echo x | timeout 5 sh", "opaque_command"),
             ("echo x | busybox sh", "opaque_command"),
+            # 第六輪審查：wrapper 的選項參數不可讓命令詞被誤判
+            ("echo x | sudo -u root bash", "opaque_command"),
+            ("echo x | timeout -s KILL 5 sh", "opaque_command"),
+            ("echo x | nice -n 5 bash", "opaque_command"),
+            ("echo x | env -u HOME bash", "opaque_command"),
+            ("echo x | stdbuf -o0 bash", "opaque_command"),
+            ("sudo -u root python3 -c 'x'", "opaque_command"),
+            ("timeout -s KILL 5 perl -e 'x'", "opaque_command"),
             ("/usr/local/bin/terraform apply", "terraform_apply"),
         ],
     )
