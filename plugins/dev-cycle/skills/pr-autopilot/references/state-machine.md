@@ -1,0 +1,127 @@
+# PR Autopilot 狀態機
+
+本文件把 **現行** 的 `pr-cycle-deep`（dev-cycle）、`pr-retrospective`（growth）與 `clean-wt`
+（dev-cycle command）三個流程，對映成 13 個 phase 的外層狀態機，並記錄實作時必須遵守的 invariant。
+
+> 讀者：未來不在場、要維護或擴充 autopilot 的工程師。所有「現行行為」都標出處
+> （`檔案:行號`，行號為 2026-11-29、base `cd8a3697`）；**實測** 與 **推論** 分開標示。
+
+## 0. 先決定位：它不是什麼
+
+| 既有元件 | 性質 | 與 autopilot 的邊界 |
+| --- | --- | --- |
+| `pr-cycle-deep` 的 `review_checkpoint.py` | **內層** 狀態機，管單一 PR 的 mob review（Step 1.5–11，`.pr-review/state.md`，`review_checkpoint.py:36-53`） | autopilot 是 **外層**：只讀它的唯讀 gate（`resume`），不寫它的 state、不代替它 `advance`。內層仍由 pr-cycle-deep 的 lead 驅動 |
+| `tasks/pr_orchestrator`（`pr-cycle-fast` 背後） | agent 照 runbook 驅動的 **ledger**：`transition()` 只驗證 `(from, to)` 合法並記錄，不執行任何副作用（`tasks/pr_orchestrator/service.py:41-69`）；依賴 pydantic，位於 `tasks/`，**不隨 plugin 出貨**（推論：plugin 目錄只含 `commands/`、`skills/`；`pr-retrospective` SKILL.md:79 明文要求「不從 checkout import tasks」） | autopilot 是 **決定性 runner**：自己執行（或委派）副作用，並保證恰好一次。**不共用程式碼**，原因見 §8 |
+| `clean-wt`（`commands/scripts/clean_wt.sh`） | 報告優先、`--apply --only <核准名單>` 才刪 | CLEANED 只走這條路，且刪除屬 destructive 核准 |
+
+## 1. 十三個 phase 與現行步驟的對映
+
+| Phase | 現行對應 | 進入條件 | 副作用（皆須冪等） | 離開條件（證據） |
+| --- | --- | --- | --- | --- |
+| `PREFLIGHT` | pr-cycle-deep Step 0（`detect_voices.py`、`mob-detection-cache`，SKILL.md:65-180）、`git branch --show-current`（global CLAUDE.md）、`setup-review-dir.sh` 的 fresh fetch | runner 啟動 | 取得 per-PR 鎖、`git fetch`、讀 PR／分支現況、分類 diff 是否碰 Terraform／migration | 分支不是 `main`、base fresh、`live PR` 已取得；記錄 `required_approvals` |
+| `IMPLEMENT` | **現行流程沒有此步**（pr-cycle-deep 從已存在的分支開始）；pr-cycle-fast 同樣假設有 PR | 分支相對 base 沒有 commit 且沒有 PR | `AgentWork` handoff（LLM 實作） | 工作樹乾淨、相對 base 有 ≥1 commit |
+| `PUSH` | Step 1：commit、`git push -u origin HEAD`、`gh pr create --body-file`、`review-label.sh add`（SKILL.md:206-331） | 有 commit、PR 尚未存在或本地領先遠端 | 先查 PR 是否已存在（by head 分支）→ `git push origin <branch>:<branch>` → `gh pr create` → 加 `review-in-progress` label | 遠端 head SHA == 本地 HEAD；PR 為 OPEN |
+| `CI_REGISTERED` | Step 1.5 只把 CI 當資訊（`pre_review_check.py`，SKILL.md:385）；Step 9 才真正等 CI（SKILL.md:1724-1738） | PUSH 完成或 FIXES_PUSHED | 只讀：輪詢 checks | 針對 **此 head SHA** 至少註冊 1 個 check，且 check 名稱集合連續 `stable_polls` 次不變 |
+| `CI_GREEN` | Step 9 `gh pr checks --watch`＋`review_checkpoint.py ci` | CI_REGISTERED 完成 | 只讀 | 針對 **此 head SHA** 所有已註冊 check 皆為終態且全綠；任一失敗 → 交 `AgentWork`（CI 修復）→ `FIXES_PUSHED` |
+| `REVIEW_ROUND_N` | Step 1.5/1.7 前置 gate → Step 3 R1 → 3.4 gate → Step 4 R2 → Step 5/5a/5b/5c（SKILL.md:527-1363）；N ∈ {1,2}（Step 7，SKILL.md:1461-1475） | CI_GREEN | 派 reviewer job、收結果、`final.md` 彙整（AgentWork）、貼 summary 留言（標記冪等） | **所有 reviewer job 皆終態** → 彙整 → summary 已貼；blocking set 為空 → `CONVERGED`，否則 → 修復 |
+| `FIXES_PUSHED` | Step 6：fix subagent＋`preflight-pr-push.sh && git push`＋live recheck＋`review_checkpoint.py post-fix`（SKILL.md:1365-1457） | blocking set 非空，或 CI 失敗 | `AgentWork`（修復）→ preflight（re-fetch PR）→ `git push origin <branch>:<branch>` | 遠端 head == 新本地 HEAD；round 計數 +1（上限 2）；舊 SHA 的 CI／review 證據全數作廢 |
+| `CONVERGED` | Step 7 Convergence condition（SKILL.md:1544-1550）＋Step 8 人類 quick pass（SKILL.md:1625-1707） | blocking set 為空 | 寫 human summary | 若本 head 未經 mob 審過（round 2 之後的修正）→ 需 `human_review` 核准 |
+| `MERGE_APPROVAL` | Step 8 `ship`（`--ship-approved`，SKILL.md:1719-1720）＋pre-merge version bump 確認（SKILL.md:1772-1788）＋`preflight-pr-merge.sh`（SKILL.md:1744-1763） | CONVERGED | 即時重查 PR（OPEN、非 draft、非 DIRTY／BEHIND）與 CI | 一筆 `merge` 核准，綁定 `head_sha`＋version bump 決定＋人類原話 |
+| `MERGED` | Step 10（SKILL.md:1742-1827） | 核准成立 | **預設不執行 merge**：印出人類要執行的指令，輪詢直到 live 狀態為 `MERGED` 並取得 `mergeCommit.oid` | live `state == MERGED` 且 merge commit SHA 非空 |
+| `RETRO_WRITTEN` | `/pr-retro`（pr-retrospective Step 0–6，SKILL.md:59-298、822-831） | MERGED | 先 `mycelium retro search --pr-number`；沒有才交 `AgentWork`（需人類校準 Step 3） | `retro search` 讀回的紀錄 id／project 與 PR 相符 |
+| `FOLLOWUPS_FILED` | Step 10b（SKILL.md:1829-1850）：每個 PR 至多一張 issue，首段 `來源：PR #N（merge commit SHA）` | RETRO_WRITTEN | 先以 list endpoint 找首段標記；沒有才 `gh issue create` | 讀回 issue 號碼，或 `deferred-issue.md` 為空而記 `none` |
+| `CLEANED` | `/clean-wt`（`commands/clean-wt.md:23-38`） | FOLLOWUPS_FILED | 報告模式 → 取得 `destructive_cleanup` 核准 → `--apply --only <核准名單>` | 核准名單內的分支皆已消失；呼叫端分支與被 lock 的 worktree 為 KEEP（明確終止，不重試） |
+
+`REVIEW_ROUND_N` 的 N 是 **bounded re-review pass**（1／2），不是 R1／R2 debate（SKILL.md:1466-1468）。
+不存在 Round 3（SKILL.md:1474）。
+
+## 2. 轉移表
+
+```text
+PREFLIGHT       -> IMPLEMENT | PUSH
+IMPLEMENT       -> PUSH
+PUSH            -> CI_REGISTERED
+CI_REGISTERED   -> CI_GREEN | FIXES_PUSHED(CI 修復路徑，僅在 check 已註冊且失敗時)
+CI_GREEN        -> REVIEW_ROUND_N
+REVIEW_ROUND_N  -> CONVERGED | FIXES_PUSHED
+FIXES_PUSHED    -> CI_REGISTERED          (新 head；round 不變，CI 綠後 round+1)
+CONVERGED       -> MERGE_APPROVAL
+MERGE_APPROVAL  -> MERGED
+MERGED          -> RETRO_WRITTEN
+RETRO_WRITTEN   -> FOLLOWUPS_FILED
+FOLLOWUPS_FILED -> CLEANED
+任何 PUSH..MERGE_APPROVAL 之間偵測到 live MERGED -> MERGED（merged_mid_review=true）
+```
+
+`status`（與 phase 正交）：`running`｜`waiting_human`｜`waiting_agent`｜`paused_usage_limit`｜
+`blocked`｜`abandoned`｜`done`。phase 回答「做到哪」，status 回答「現在為什麼停」。
+
+## 3. 持久化契約
+
+- 每個 PR 一個 JSON，路徑 `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`。
+  放在 **git common dir** 而非工作樹：CLEANED 會刪 worktree，放在裡面狀態會跟著消失
+  （`clean_wt.sh` 對 gitignored 內容一律視為可丟棄，`commands/clean-wt.md:155-175`）。
+- 原子寫入：同目錄寫暫存檔 → `fsync` → `os.replace` → `fsync` 目錄。永遠不就地改寫。
+- 每個外部副作用 **write-ahead**：先持久化 `effects[key] = {status: "intent"}`，執行，再寫 `done`。
+  resume 時遇到 `intent` 但沒有 `done`，**先對遠端 probe**，確認沒落地才重做。
+- 欄位：`schema_version`、`repo`、`pr`、`branch`、`base`、`head_sha`、`phase`、`status`、`round`、
+  `reviewers`（job 狀態）、`findings`、`ci`（run id、check 名稱集合、每個 SHA 的結論）、
+  `approvals`、`effects`、`evidence`（每個 phase 一筆）、`history`、`pause`。
+
+## 4. Invariant（皆需有測試守著）
+
+1. **未收齊所有 reviewer 結果，不得彙整或貼 summary。** `pending`／`running`／「回報完成但結果檔缺失」
+   都算 outstanding。逾時不會自動降級為 unavailable，而是暫停等人類（對應 Step 3.3 exit 3，SKILL.md:896-905）。
+2. **checks 尚未註冊前，不得判 CI 失敗。** `gh pr checks` 在無 check 時的輸出與工具錯誤不同；
+   「0 個 check」是 `not_registered`。late registration：註冊集合必須穩定後才可判綠。
+3. **每次 push 與 merge 前 re-fetch PR。** 遠端 head ≠ 預期 head → 不推（對應 `preflight-pr-push.sh` exit 3）。
+4. **review 期間 PR 已 merge → 剩餘修復改開新 PR**，從 **剛 fetch 的 `origin/main`** 建分支，
+   以逐檔 `checkout <ref> -- <paths>` 搬內容並驗證（global CLAUDE.md：squash 後不 cherry-pick）。
+5. **已知暫時性錯誤（GitHub 502／503／504 等）指數退避重試；非冪等寫入重試前先 probe**
+   ——504 時寫入可能已落地。
+6. **撞 usage limit → 暫停並寫 handover**，不重試、不丟狀態。
+7. **人類核准** 才可 merge、Terraform apply、DB migration、destructive cleanup。核准綁
+   `kind`＋`head_sha`＋payload，head 變動即失效，記錄人類原話，agent 不得自簽（dry-run 亦同）。
+
+## 5. 現行行為與指定 phase 順序的差異（實作照指定順序，差異在此留檔）
+
+| # | 現行 | 指定順序 | 處理 |
+| --- | --- | --- | --- |
+| D1 | mob review **先於** CI；CI 在 Step 9（SKILL.md:1724）才是 gate，Step 1.5 只當資訊（SKILL.md:385） | `CI_GREEN` 在 `REVIEW_ROUND_N` 之前 | 照指定順序。MERGE_APPROVAL 前 **再即時重查 CI**（修復 push 會改 head） |
+| D2 | follow-up issue 在 Step 10b，merge 確認後立刻建立，早於 `/pr-retro` | `RETRO_WRITTEN` → `FOLLOWUPS_FILED` | 照指定順序。兩者互不依賴（issue 只需 merge commit SHA），順序可互換 |
+| D3 | `gh pr merge` 被 `protect-push` 擋，人類以 `! gh pr merge` 執行 | MERGE_APPROVAL → MERGED | runner 的 subprocess **不會經過 PreToolUse hook**，若由它執行 merge 會繞過 `protect-push`。預設 `ManualMerger`：只印指令並觀察 |
+| D4 | 人類 `ship` 在 Step 8，**早於** CI（Step 9）與 version bump 確認 | 單一 `MERGE_APPROVAL` | 合併成一筆核准，payload 必含 version bump 決定；`ship` 的 head 綁定語意保留 |
+| D5 | Review Contract 建 PR 前需人類確認（SKILL.md:277-290） | 核准清單未列 | 保留為第五種核准 `review_contract`（綁 PR body 的 sha256） |
+| D6 | pass 2 之後的修正 head 需 `human-review` 人類看過 diff（SKILL.md:1587-1607） | 未列 | 保留為核准 `human_review`（綁 `reviewed_head..head`） |
+| D7 | Step 11 Spectra archive／Jira sync（SKILL.md:1854-1936）為選用 | 不在 13 phase | **不納入**；FOLLOWUPS_FILED 之後由 pr-cycle-deep lead 自行處理 |
+
+## 6. 外部副作用的冪等做法
+
+| 副作用 | idempotency key | probe（resume 時先查，不信本地記錄） |
+| --- | --- | --- |
+| `git push` | `push:<branch>:<head_sha>` | 遠端 branch SHA == 預期 SHA |
+| `gh pr create` | `pr-create:<branch>` | `gh pr list --head <branch> --state all` |
+| review summary 留言 | `comment:round-<n>:<head_sha>` | list comments，找首行 `<!-- pr-autopilot:... -->` 標記 |
+| `gh issue create` | `issue:pr-<N>` | list issues（**不用 `--search`**，索引延遲會誤判不存在），找首段 `來源：PR #N（merge commit …）` |
+| retro 寫入 | `retro:pr-<N>` | `mycelium retro search --pr-number <N> --project <P>`；`lessons add` 無條件 INSERT、`--park` 不可重試，故不自動重做 |
+| cleanup | `cleanup:<branch>@<tip>` | 分支 ref 是否仍存在；`clean_wt.sh` 本身用 compare-and-swap 刪除 |
+
+## 7. 假設與未驗證處
+
+- **usage limit 偵測字串**：repo 內沒有既有的偵測實作可沿用（只有 `test_review_checkpoint.py:408` 把
+  `"usage limit"` 當 reason 文字）。pattern 因此做成可設定，預設值屬 **假設**，需在真實撞限時校正。
+- **GitHub 暫時性錯誤字串**：採 `gh` 的 `HTTP <code>:` 輸出格式（推論，未在本機人為製造 504 驗證）。
+- **`gh pr checks` 無 check 時的輸出**：以 exit code 與 `--json` 結構判斷，不解析自然語言；實際欄位以
+  adapter 實測為準（見 `adapters.py` 的實測註記）。
+
+## 8. 架構分岔（待人類裁決）
+
+autopilot 另建於 `plugins/dev-cycle/skills/pr-autopilot/`，**不擴充** `tasks/pr_orchestrator`。
+
+| 選項 | 優點 | 缺點 |
+| --- | --- | --- |
+| A（本次採用）：另建 stdlib-only 套件，放進 plugin | 隨 plugin 出貨，其他專案可用；不依賴 repo 的 `tasks/`、pydantic；不動 pr-cycle-fast 既有行為 | 兩套狀態機並存、語彙相近，需要靠 SKILL.md description 的互相導向避免誤觸發 |
+| B：擴充 `tasks/pr_orchestrator` | 單一狀態機、單一測試面 | 不隨 plugin 出貨（其他專案無法用）；pr-cycle-fast 的 ledger 語意（不執行副作用）會被改變；需要 pydantic |
+| C：把 pr-cycle-fast 也遷到新引擎 | 長期最乾淨 | 範圍遠超本任務，且會改動現役 skill |
+
+此決定屬架構裁決，已在最終報告列為待人類確認；若選 B 或 C，本套件的 `state`／`runner` 可原樣遷入。
