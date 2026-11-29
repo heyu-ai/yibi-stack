@@ -37,7 +37,7 @@ class PrettierFixer(BaseFixer):
             return FixOutput(outcome=FixOutcome.failed, error=result.stderr[:500])
 
         diff = subprocess.run(  # nosec B603 B607
-            ["git", "diff", "--name-only", *target_files],
+            ["git", "--no-optional-locks", "diff", "--name-only", *target_files],
             capture_output=True,
             text=True,
             cwd=repo_root,
