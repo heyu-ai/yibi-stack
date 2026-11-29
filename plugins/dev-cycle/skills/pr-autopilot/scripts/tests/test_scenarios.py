@@ -253,7 +253,9 @@ def test_follow_up_pr_gets_its_own_state_linked_to_the_parent(tmp_path: Path) ->
     assert child is not None
     assert child.parent == {"pr": PR_NUMBER}
     assert child.pr == PR_NUMBER + 1
-    assert child.phase is Phase.CI_REGISTERED and child.status is Status.RUNNING
+    # 子 PR 的 Review Contract 是 autopilot 擬的草稿，必須從 PUSH 起跑、先經人類確認才送 review
+    assert child.phase is Phase.PUSH and child.status is Status.RUNNING
+    assert child.pr_body and "## Review Contract" in child.pr_body
 
 
 def test_follow_up_is_never_built_from_a_stale_main(tmp_path: Path) -> None:
@@ -279,6 +281,27 @@ def test_merge_during_review_with_nothing_to_move_just_continues_to_merged(tmp_p
     assert world.summary()["pr_create"] == 1
     assert world.summary()["comment"] == 0, "已 merge 的 PR 不再貼 review summary"
     assert s.phase is Phase.CLEANED
+
+
+def test_merge_after_aggregation_files_the_unfixed_findings_as_an_issue_not_a_pr(
+    tmp_path: Path,
+) -> None:
+    """彙整完、修復還沒開始就被 merge：沒有 code 可搬，blocking findings 改列 follow-up issue。"""
+    world, store, config = scenario(tmp_path), new_store(tmp_path), make_config()
+    world.on(
+        "github.view_pr",
+        lambda w: w.external_merge(),
+        when=lambda w: any(k.startswith("aggregate:") for k in w.agent_done),
+    )
+    drive(world, store, config)
+    s = store.load()
+    assert s is not None and s.merged_mid_review is True
+    assert world.summary()["comment"] == 0, "已 merge 的 PR 不再貼 review summary"
+    assert world.summary()["followup_branch"] == 0 and world.summary()["pr_create"] == 1
+    assert world.summary()["issue_create"] == 1
+    body = world.issues[0].body
+    assert "F1: 缺少錯誤處理" in body, "merge 時尚未修復的 blocking finding 不可遺失"
+    assert body.startswith(f"來源：PR #{PR_NUMBER}（merge commit {s.merge_commit}）")
 
 
 def test_closed_pr_mid_review_is_abandoned_and_label_removed(tmp_path: Path) -> None:

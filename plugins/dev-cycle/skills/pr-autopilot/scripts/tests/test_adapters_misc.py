@@ -126,6 +126,30 @@ def test_manual_merger_prints_the_human_command_and_cannot_merge() -> None:
         m.merge(5, "h" * 40)
 
 
+def test_gh_merger_pins_the_approved_head_so_a_moved_head_cannot_be_merged() -> None:
+    """auto 模式的 merge 以 --match-head-commit 綁住核准的 head：gh 端也會拒絕已移動的 head。"""
+    from pr_autopilot.adapters import GhMerger
+
+    shell = Scripted((["gh", "pr", "merge", "5"], ShellResult(0, "", "")))
+    merger = GhMerger(shell, repo="acme/widgets")
+    assert merger.auto is True
+    merger.merge(5, "h" * 40)
+    argv = shell.calls[0][0]
+    assert argv[argv.index("--match-head-commit") + 1] == "h" * 40
+    assert "--squash" in argv and "--delete-branch" in argv
+
+
+def test_gh_merger_failure_is_an_error() -> None:
+    from pr_autopilot.adapters import GhMerger
+    from pr_autopilot.ports import GhError
+
+    shell = Scripted(
+        (["gh"], ShellResult(1, "", "Head branch was modified. Review and try the merge again."))
+    )
+    with pytest.raises(GhError, match="modified"):
+        GhMerger(shell, repo=None).merge(5, "h" * 40)
+
+
 # ------------------------------------------------------------ CommandReviewers
 
 

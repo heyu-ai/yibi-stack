@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import random
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -39,15 +40,29 @@ def _route(store_path: Path) -> list[str]:
     return [h["detail"] for h in state.history if h["event"] == "transition"]
 
 
-def _baseline() -> tuple[list[str], dict[str, int], list[str]]:
+def _midmerge_scenario(tmp: Path) -> FakeWorld:
+    """review 修復還沒推出去，PR 就被別人 merge：修復要改開新 PR。"""
+    world = _scenario(tmp)
+    world.on(
+        "github.view_pr",
+        lambda w: w.external_merge(),
+        when=lambda w: w.counts["agent_work:review_fix"] >= 1,
+    )
+    return world
+
+
+def _baseline_for(
+    factory: Callable[[Path], FakeWorld],
+) -> tuple[list[str], dict[str, int], list[str]]:
     with tempfile.TemporaryDirectory() as raw:
         tmp = Path(raw)
-        world, store, rec = _scenario(tmp), new_store(tmp), Recorder()
+        world, store, rec = factory(tmp), new_store(tmp), Recorder()
         drive(world, store, make_config(), hooks=rec)
         return rec.events, _fingerprint(world), _route(tmp)
 
 
-EVENTS, BASELINE, BASELINE_ROUTE = _baseline()
+EVENTS, BASELINE, BASELINE_ROUTE = _baseline_for(_scenario)
+MM_EVENTS, MM_BASELINE, MM_ROUTE = _baseline_for(_midmerge_scenario)
 
 
 def test_baseline_is_the_expected_exactly_once_run() -> None:
@@ -87,6 +102,32 @@ def test_kill_at_every_boundary_then_resume_is_exactly_once(tmp_path: Path, inde
     assert state is not None
     assert (state.phase, state.status) == (Phase.CLEANED, Status.DONE)
     assert _route(tmp_path) == BASELINE_ROUTE, "重啟不可重複或遺漏 phase 轉移"
+
+
+def test_mid_review_merge_baseline_opens_exactly_one_followup_pr() -> None:
+    assert MM_BASELINE["followup_branch"] == 1
+    assert MM_BASELINE["pr_create"] == 2
+    assert MM_BASELINE["push"] == 2
+    assert MM_BASELINE["push_to_base"] == 0
+    assert any(e.startswith("effect:after:followup-branch:") for e in MM_EVENTS)
+    assert any(e.startswith("effect:after:child-state:") for e in MM_EVENTS)
+
+
+@pytest.mark.parametrize("index", range(len(MM_EVENTS)), ids=lambda i: f"{i:03d}-{MM_EVENTS[i]}")
+def test_kill_at_every_boundary_during_mid_review_merge_followup(
+    tmp_path: Path, index: int
+) -> None:
+    world, store = _midmerge_scenario(tmp_path), new_store(tmp_path)
+    crash = CrashAt(index)
+    drive(world, store, make_config(), hooks=crash)
+
+    assert crash.fired_on == MM_EVENTS[index]
+    assert _fingerprint(world) == MM_BASELINE
+    assert _route(tmp_path) == MM_ROUTE
+    state = store.load()
+    assert state is not None and state.followup is not None
+    child = store.sibling(state.followup["pr"]).load()
+    assert child is not None and child.parent == {"pr": state.pr}
 
 
 @pytest.mark.parametrize("phase", [p.value for p in Phase])

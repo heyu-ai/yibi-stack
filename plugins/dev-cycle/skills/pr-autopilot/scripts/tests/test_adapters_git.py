@@ -37,6 +37,9 @@ def write_commit(repo: Path, name: str, text: str, msg: str) -> str:
     return sh("rev-parse", "HEAD", cwd=repo)
 
 
+BASE_TEXT = "l1\nl2\nl3\nl4\nl5\nl6\n"
+
+
 class World:
     def __init__(self, tmp: Path) -> None:
         self.remote = tmp / "origin.git"
@@ -45,7 +48,7 @@ class World:
         sh("init", "--bare", "-b", "main", str(self.remote), cwd=tmp)
         sh("clone", str(self.remote), str(self.work), cwd=tmp)
         sh("config", "push.default", "upstream", cwd=self.work)  # 使用者的實際設定
-        write_commit(self.work, "a.txt", "line1\nline2\nline3\n", "init")
+        write_commit(self.work, "a.txt", BASE_TEXT, "init")
         sh("branch", "-M", "main", cwd=self.work)
         sh("push", "-u", "origin", "main", cwd=self.work)
         sh("clone", str(self.remote), str(self.other), cwd=tmp)
@@ -161,11 +164,13 @@ def _squash_merged_with_newer_main_change(world: World) -> tuple[str, str]:
     回傳 (已推送的 PR head A, 尚未推送的修復 commit B)。B 只改 line2。
     """
     world.feature()
-    a = write_commit(world.work, "a.txt", "L1\nline2\nline3\n", "pr change")
+    a = write_commit(world.work, "a.txt", "L1\nl2\nl3\nl4\nl5\nl6\n", "pr change")
     world.git.push("feat/x")
-    world.main_advances("a.txt", "L1\nline2\nline3\n", "squash of PR")  # PR 內容進 main
-    world.main_advances("a.txt", "L1\nline2\nM3\n", "later: main changes line3")  # main 的新改動
-    b = write_commit(world.work, "a.txt", "L1\nF2\nline3\n", "fix from review")
+    world.main_advances("a.txt", "L1\nl2\nl3\nl4\nl5\nl6\n", "squash of PR")  # PR 內容進 main
+    world.main_advances(
+        "a.txt", "L1\nl2\nl3\nl4\nl5\nM6\n", "later: main changes l6"
+    )  # main 的新改動
+    b = write_commit(world.work, "a.txt", "L1\nF2\nl3\nl4\nl5\nl6\n", "fix from review")
     world.git.fetch()
     return a, b
 
@@ -184,9 +189,9 @@ def test_followup_carries_only_the_fix_delta_and_keeps_mains_newer_change(
     )
 
     text = sh("show", f"{sha}:a.txt", cwd=world.work)
-    assert text == "L1\nF2\nM3", "修復（line2）要在，main 之後的改動（line3=M3）不能被蓋掉"
+    assert text == "L1\nF2\nl3\nl4\nl5\nM6", "修復（l2）要在，main 之後的改動（l6=M6）不能被蓋掉"
     # 直接 `checkout <b> -- a.txt` 的結果會是 line3 被還原：這正是要避開的風險
-    assert sh("show", f"{b}:a.txt", cwd=world.work) == "L1\nF2\nline3"
+    assert sh("show", f"{b}:a.txt", cwd=world.work) == "L1\nF2\nl3\nl4\nl5\nl6"
     assert sh("rev-parse", f"{sha}^", cwd=world.work) == sh(
         "rev-parse", "origin/main", cwd=world.work
     )
@@ -238,10 +243,12 @@ def test_followup_is_idempotent(world: World) -> None:
 
 def test_followup_conflict_raises_and_leaves_no_branch(world: World) -> None:
     world.feature()
-    a = write_commit(world.work, "a.txt", "L1\nline2\nline3\n", "pr change")
+    a = write_commit(world.work, "a.txt", "L1\nl2\nl3\nl4\nl5\nl6\n", "pr change")
     world.git.push("feat/x")
-    world.main_advances("a.txt", "L1\nMAIN2\nline3\n", "main changes the same line the fix touches")
-    b = write_commit(world.work, "a.txt", "L1\nF2\nline3\n", "fix from review")
+    world.main_advances(
+        "a.txt", "L1\nMAIN2\nl3\nl4\nl5\nl6\n", "main changes the same line the fix touches"
+    )
+    b = write_commit(world.work, "a.txt", "L1\nF2\nl3\nl4\nl5\nl6\n", "fix from review")
     world.git.fetch()
     with pytest.raises(FollowupConflict) as ei:
         world.git.create_followup_branch(

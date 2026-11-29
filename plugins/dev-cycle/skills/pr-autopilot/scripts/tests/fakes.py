@@ -446,6 +446,12 @@ class _Git:
     def changed_paths(self, base: str) -> list[str]:
         return list(self.w.changed_paths)
 
+    def diff_paths(self, since_ref: str, until_ref: str) -> list[str]:
+        return list(self.w.changed_paths)
+
+    def local_branch_sha(self, name: str) -> str | None:
+        return self.w.branch_heads.get(name)
+
     def is_ancestor(self, ancestor: str, descendant: str) -> bool:
         cur: str | None = descendant
         while cur is not None:

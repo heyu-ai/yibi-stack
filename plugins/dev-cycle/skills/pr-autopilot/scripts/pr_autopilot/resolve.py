@@ -1,0 +1,91 @@
+"""人類在 runner 之外做的明確決定：接受新的遠端 head、略過缺席的 reviewer、circuit breaker 裁決。
+
+每個函式回傳新的 State（不修改輸入），並要求人類原話或原因；呼叫端（CLI）負責持鎖與存檔。
+"""
+
+from __future__ import annotations
+
+from .phases import Phase
+from .state import State, Status
+
+CIRCUIT_BREAKER_CHOICES = ("false_positive", "continue_fixing", "redesign")
+
+# 驗證綁在 head 上的 phase：head 被人類重新綁定後，這些驗證都要在新 head 上重來
+_REVERIFY_PHASES = frozenset(
+    {
+        Phase.CI_REGISTERED,
+        Phase.CI_GREEN,
+        Phase.REVIEW_ROUND_N,
+        Phase.CONVERGED,
+        Phase.MERGE_APPROVAL,
+    }
+)
+
+
+def _require(text: str, what: str) -> str:
+    if not text.strip():
+        raise ValueError(f"{what} 不可為空（statement／reason 必須是人類原話）")
+    return text
+
+
+def accept_remote_head(state: State, *, live_head: str, statement: str, now: float) -> State:
+    """人類確認：遠端的新 head 是可接受的，之後以它為基準。
+
+    不會自動採信新 head：呼叫端必須提供人類原話。review／CI 驗證綁在舊 head 上，所以 merge 前
+    的 phase 會退回 CI_REGISTERED 在新 head 上重驗；``reviewed_head`` 清空，
+    之後必須走 human_review。
+    FIXES_PUSHED／PUSH 不退回（那裡的工作就是把本地修復推上去）。
+    """
+    _require(statement, "statement")
+    new = state.clone()
+    old = new.head_sha
+    if new.phase in _REVERIFY_PHASES:
+        if new.phase is Phase.REVIEW_ROUND_N:
+            rk = str(new.round)
+            new.reviewers.pop(rk, None)
+            new.findings.pop(rk, None)
+            new.round -= 1
+            new.pending_round_bump = new.round >= 1
+        new.phase = Phase.CI_REGISTERED
+    new.head_sha = live_head
+    new.reviewed_head = None
+    new.pause = None
+    new.status = Status.RUNNING
+    new.evidence.setdefault(new.phase.value, []).append(
+        {"event": "accept_remote_head", "from": old, "to": live_head, "statement": statement}
+    )
+    new.record("accept_head", detail=f"{old}->{live_head}: {statement}", now=now)
+    return new
+
+
+def mark_unavailable(state: State, *, voice: str, round: int, reason: str, now: float) -> State:
+    """人類明確宣告某個 reviewer 聲部不可用；原因會被揭露在 review summary 中。"""
+    _require(reason, "reason")
+    new = state.clone()
+    jobs = new.reviewers.setdefault(str(round), {})
+    job = jobs.get(voice, {})
+    jobs[voice] = {
+        **job,
+        "state": "unavailable",
+        "result_present": False,
+        "reason": reason,
+        "decided_by": "human",
+    }
+    if new.pause and new.pause.get("reason") == "reviewer_outstanding":
+        new.pause = None
+        new.status = Status.RUNNING
+    new.record("mark_unavailable", detail=f"{voice} round {round}: {reason}", now=now)
+    return new
+
+
+def rule_circuit_breaker(state: State, *, choice: str, statement: str, now: float) -> State:
+    """第二輪結束仍有 blocking findings：由人類裁決（沿用 pr-cycle-deep 的三選項）。"""
+    if choice not in CIRCUIT_BREAKER_CHOICES:
+        raise ValueError(f"choice 必須是 {', '.join(CIRCUIT_BREAKER_CHOICES)} 之一")
+    _require(statement, "statement")
+    new = state.clone()
+    new.rulings[str(new.round)] = {"choice": choice, "statement": statement, "at": now}
+    new.pause = None
+    new.status = Status.ABANDONED if choice == "redesign" else Status.RUNNING
+    new.record("circuit_breaker_ruling", detail=f"{choice}: {statement}", now=now)
+    return new
