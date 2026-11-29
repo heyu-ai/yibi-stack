@@ -497,6 +497,23 @@ class TestApprovalGates:
             ('terraform "ap"ply', "terraform_apply"),
             ("ter''raform apply", "terraform_apply"),
             ("terraform ap{ply,}", "terraform_apply"),
+            # 第三輪審查：不透明性分散在不同段、續行、命令位置為變數
+            ("A=terraform\nB=apply; $A $B", "terraform_apply"),
+            ("terra\\\nform apply", "terraform_apply"),
+            ("A=terra;B=form;C=ap;D=ply; $A$B $C$D", "opaque_command"),
+            ('eval "$(cat script.sh)"', "opaque_command"),
+            ("source ./env.sh", "opaque_command"),
+            ("echo terraform | xargs -I{} {} apply", "terraform_apply"),
+            ("printf apply | xargs terraform", "terraform_apply"),
+            # 第四輪審查：glob、命令替換拼接、直譯器內嵌、管線餵 shell
+            ("terraform ap?ly", "terraform_apply"),
+            ("terraform a[p]ply", "terraform_apply"),
+            ("$(printf terra)form apply", "terraform_apply"),
+            ("bash <(echo terraform apply)", "terraform_apply"),
+            ('python3 -c "import os; os.system(chr(116))"', "opaque_command"),
+            ("node -e 'require(\"child_process\")'", "opaque_command"),
+            ("cat plan.sh | sh", "opaque_command"),
+            ("echo x | sudo bash", "opaque_command"),
             ("/usr/local/bin/terraform apply", "terraform_apply"),
         ],
     )
@@ -521,6 +538,9 @@ class TestApprovalGates:
             "git status",
             "echo terraform",
             "echo $HOME",
+            "rg 'a.*b' src",
+            "make ci",
+            "uv run pytest -q",
             "ls -la $PWD",
             "terraform plan && alembic current",
         ):
