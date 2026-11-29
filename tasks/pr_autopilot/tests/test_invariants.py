@@ -530,6 +530,12 @@ class TestApprovalGates:
             ("echo x | nice -n 5 bash", "opaque_command"),
             ("echo x | env -u HOME bash", "opaque_command"),
             ("echo x | stdbuf -o0 bash", "opaque_command"),
+            # 第七輪審查：帶版本號的直譯器名稱
+            ("echo x | python3.12", "opaque_command"),
+            ("python3.11 -c 'x'", "opaque_command"),
+            ("echo x | /usr/bin/python3.13", "opaque_command"),
+            ("echo x | node20", "opaque_command"),
+            ("echo x | ruby3.3", "opaque_command"),
             ("sudo -u root python3 -c 'x'", "opaque_command"),
             ("timeout -s KILL 5 perl -e 'x'", "opaque_command"),
             ("/usr/local/bin/terraform apply", "terraform_apply"),

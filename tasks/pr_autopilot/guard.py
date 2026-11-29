@@ -30,6 +30,8 @@ _INTERPRETERS = frozenset(
     {"sh", "bash", "zsh", "dash", "ksh", "fish", "busybox", "python", "python3", "node", "perl"}
     | {"ruby", "php", "awk", "gawk", "lua", "tclsh", "xargs"}
 )
+# 直譯器名稱的版本尾碼：python3.12、node20、ruby3.3 -> python、node、ruby
+_VERSION_SUFFIX = re.compile(r"[\d.]+$")
 # 內嵌程式碼選項：-c/-e/-E/-p/-r 出現在短選項群組內，或 --eval／--command／--print
 _INLINE_OPT = re.compile(r"^(?:-[A-Za-z]*[ceEpr][A-Za-z]*|--(?:eval|command|print))$")
 # 單一 `|`（管線），不含 `||`
@@ -137,7 +139,7 @@ def _has_interpreter(words: list[str]) -> bool:
     不模擬 wrapper 的選項元數（`sudo -u root`、`timeout -s KILL 5`、`nice -n 5`）：
     猜錯一個選項就會把使用者名稱當成命令詞而漏判，寧可多擋。
     """
-    return any(w.rsplit("/", 1)[-1] in _INTERPRETERS for w in words)
+    return any(_VERSION_SUFFIX.sub("", w.rsplit("/", 1)[-1]) in _INTERPRETERS for w in words)
 
 
 def classify_command(command: str) -> str | None:
