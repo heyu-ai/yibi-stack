@@ -447,7 +447,7 @@ class TestApprovalGates:
     ) -> None:
         """PAUTO-ST-080: PR 動到 .tf／migrations → MERGE_APPROVAL 另需對應 gate 核准"""
         gw = FakeGateway()
-        gw.files = ["infra/main.tf", "db/migrations/001_init.sql"]
+        gw.files = ["infra/main.tf.json", "infra/prod.tfvars.json", "db/migrations/001_init.sql"]
         w = World(tmp_path, gw)
         seen: list[str] = []
         for _ in range(60):
@@ -470,6 +470,19 @@ class TestApprovalGates:
             ("alembic upgrade head", "db_migration"),
             ("prisma migrate deploy", "db_migration"),
             ("sudo flyway migrate", "db_migration"),
+            # 安全審查：解析歧義／wrapper／子 shell／換行都必須 fail closed
+            ("terraform plan\nterraform apply", "terraform_apply"),
+            ("terraform plan & terraform apply", "terraform_apply"),
+            ("echo $(terraform apply)", "terraform_apply"),
+            ("(terraform apply)", "terraform_apply"),
+            ("echo `terraform destroy`", "terraform_apply"),
+            ("timeout 10 terraform apply", "terraform_apply"),
+            ("nice -n 5 terraform apply", "terraform_apply"),
+            ("sudo -u deploy terraform apply", "terraform_apply"),
+            ("bash -lc 'terraform apply'", "terraform_apply"),
+            ("python -m alembic upgrade head", "db_migration"),
+            ("npx prisma migrate deploy", "db_migration"),
+            ("terraform plan > out.txt; terraform destroy", "terraform_apply"),
         ],
     )
     def test_pauto_vl_081_gated_commands_blocked_without_approval(
@@ -486,7 +499,14 @@ class TestApprovalGates:
         """PAUTO-VL-082: plan／check 等唯讀指令放行"""
         w = World(tmp_path)
         w.ap.init(PR)
-        for cmd in ("terraform plan", "alembic check", "prisma migrate diff", "git status"):
+        for cmd in (
+            "terraform plan",
+            "alembic check",
+            "prisma migrate diff",
+            "git status",
+            "echo terraform",
+            "terraform plan && alembic current",
+        ):
             w.ap.authorize_command(PR, cmd)
 
     def test_pauto_st_083_destructive_cleanup_needs_approval_scoped_to_items(

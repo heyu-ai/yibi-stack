@@ -1,77 +1,65 @@
-"""指令分級 gate：terraform apply、DB migration 等不可逆指令必須有人類核准。"""
+"""指令分級 gate：terraform apply、DB migration 等不可逆指令必須有人類核准。
+
+設計原則是 fail closed：不嘗試「正確解析 shell」（解析歧義正是繞過來源），而是
+把所有 shell 元字元（換行、`&`、`;`、`|`、括號、反引號、`$(`、重導向）都當成分隔符切段，
+再於每一段的**任何位置**尋找 gated 程式名稱，其後出現 gated 子命令就判定需要核准。
+因此 wrapper（`timeout 10`、`nice -n 5`、`sudo -u x`、`env X=1`）、`bash -lc '...'`、
+`python -m alembic`、`npx prisma` 都不需要逐一列舉。代價是少量誤判（例如
+`terraform plan -out apply`），這是刻意的：誤判只會多一次人類確認。
+"""
 
 from __future__ import annotations
 
 import re
-import shlex
 
-_WRAPPERS = {"sudo", "env", "nohup", "time", "nice", "command", "exec", "timeout", "xargs"}
-_SHELLS = {"bash", "sh", "zsh"}
-_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\|")
-_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SEPARATORS = re.compile(r"[\n\r&;|()`<>]|\$\(")
+_QUOTES = "\"'"
 
-
-def _tokens(segment: str) -> list[str]:
-    try:
-        return shlex.split(segment)
-    except ValueError:
-        return segment.split()
-
-
-def _strip_wrappers(tokens: list[str]) -> list[str]:
-    i = 0
-    while i < len(tokens):
-        t = tokens[i]
-        if (
-            t in _WRAPPERS
-            or _ENV_ASSIGN.match(t)
-            or t.startswith("-")
-            and i > 0
-            and tokens[i - 1] in _WRAPPERS
-        ):
-            i += 1
-        else:
-            break
-    return tokens[i:]
+# 程式名稱 -> (gate, 觸發的子命令集合)
+_RULES: dict[str, tuple[str, frozenset[str]]] = {
+    "terraform": ("terraform_apply", frozenset({"apply", "destroy"})),
+    "tofu": ("terraform_apply", frozenset({"apply", "destroy"})),
+    "pulumi": ("terraform_apply", frozenset({"destroy", "up"})),
+    "cdk": ("terraform_apply", frozenset({"destroy", "deploy"})),
+    "alembic": ("db_migration", frozenset({"upgrade", "downgrade"})),
+    "flyway": ("db_migration", frozenset({"migrate", "clean", "repair"})),
+}
+# prisma 的 `migrate` 後面還要接 deploy／dev／reset
+_PRISMA_SUB = frozenset({"deploy", "dev", "reset"})
 
 
-def _classify_tokens(tokens: list[str]) -> str | None:
-    tokens = _strip_wrappers(tokens)
-    if not tokens:
-        return None
-    prog = tokens[0].rsplit("/", 1)[-1]
-    rest = set(tokens[1:])
-    if prog in _SHELLS and "-c" in tokens:
-        idx = tokens.index("-c")
-        if idx + 1 < len(tokens):
-            return classify_command(tokens[idx + 1])
-        return None
-    if prog in {"terraform", "tofu"} and rest & {"apply", "destroy"}:
-        return "terraform_apply"
-    if prog in {"pulumi", "cdk"} and rest & {"destroy", "up", "deploy"}:
-        return "terraform_apply"
-    if prog == "alembic" and rest & {"upgrade", "downgrade"}:
-        return "db_migration"
-    if prog == "prisma" and "migrate" in rest and rest & {"deploy", "dev", "reset"}:
-        return "db_migration"
-    if prog == "flyway" and rest & {"migrate", "clean", "repair"}:
-        return "db_migration"
+def _words(segment: str) -> list[str]:
+    return [w.strip(_QUOTES) for w in segment.split() if w.strip(_QUOTES)]
+
+
+def _classify_words(words: list[str]) -> str | None:
+    for i, w in enumerate(words):
+        prog = w.rsplit("/", 1)[-1]
+        rest = set(words[i + 1 :])
+        if prog in _RULES:
+            gate, subs = _RULES[prog]
+            if rest & subs:
+                return gate
+        elif prog == "prisma" and "migrate" in rest and rest & _PRISMA_SUB:
+            return "db_migration"
     return None
 
 
 def classify_command(command: str) -> str | None:
     """回傳該指令需要的核准 gate 名稱；不需核准則回 None。"""
-    for segment in _SEGMENT_SPLIT.split(command):
-        gate = _classify_tokens(_tokens(segment.strip()))
-        if gate:
-            return gate
+    # 引號原樣與去引號各掃一次：`bash -lc 'a; b'` 的引號內分隔符也要切
+    for text in (command, command.replace("'", " ").replace('"', " ")):
+        for segment in _SEPARATORS.split(text):
+            gate = _classify_words(_words(segment))
+            if gate:
+                return gate
     return None
 
 
 def required_gates_for_files(
     files: list[str], gated_paths: dict[str, tuple[str, ...]]
 ) -> list[str]:
-    """PR 動到 .tf／migrations 等路徑時，合併前另需對應 gate 的核准。"""
+    """PR 動到 .tf／.tf.json／migrations 等路徑時，合併前另需對應 gate 的核准。"""
     gates: list[str] = []
     for gate, needles in gated_paths.items():
         for f in files:

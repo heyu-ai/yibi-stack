@@ -167,7 +167,7 @@ class JobSnapshot(BaseModel):
 
 
 _DEFAULT_GATED: dict[str, tuple[str, ...]] = {
-    "terraform_apply": (".tf", ".tfvars"),
+    "terraform_apply": (".tf", ".tfvars", ".tf.json", ".tfvars.json", ".tofu"),
     "db_migration": ("/migrations/", "alembic/versions/"),
 }
 

@@ -57,6 +57,45 @@ class TestChecks:
         assert got == {"a": "pass", "b": "pending", "c": "fail", "d": "cancel"}
 
 
+class TestMarkerSpoofing:
+    """安全審查：idempotency marker 只信任 runner 自己身分張貼的內容。"""
+
+    @staticmethod
+    def _gw(tmp_path: Path) -> GhGateway:
+        gw = make_gw(tmp_path)
+        gw._login = "runner-bot"  # noqa: SLF001 - 略過 `gh api user`
+        return gw
+
+    def test_pauto_gw_040_comment_marker_by_other_author_ignored(self, tmp_path: Path) -> None:
+        """PAUTO-GW-040: 他人貼出相同 marker 的留言不算「已張貼」"""
+        gw = self._gw(tmp_path)
+        comments = [
+            {"id": 1, "body": "<!-- m -->", "user": {"login": "attacker"}},
+            {"id": 2, "body": "<!-- m -->", "user": {"login": "runner-bot"}},
+        ]
+        with patch.object(gw, "_api", return_value=comments):
+            assert gw.find_comment(1, "<!-- m -->") == 2
+        with patch.object(gw, "_api", return_value=comments[:1]):
+            assert gw.find_comment(1, "<!-- m -->") is None
+
+    def test_pauto_gw_041_issue_marker_by_other_author_ignored(self, tmp_path: Path) -> None:
+        """PAUTO-GW-041: 他人建立、body 含 marker 的 issue 不算已建立"""
+        gw = self._gw(tmp_path)
+        issues = [{"number": 7, "body": "<!-- m -->", "author": {"login": "attacker"}}]
+        with patch.object(gw, "_gh", return_value=json.dumps(issues)):
+            assert gw.find_issue("<!-- m -->") is None
+
+    def test_pauto_gw_042_followup_from_fork_ignored(self, tmp_path: Path) -> None:
+        """PAUTO-GW-042: 來自 fork（headRepositoryOwner 非本 repo owner）的同名分支不採用"""
+        gw = self._gw(tmp_path)
+        prs = [{"number": 9, "headRepositoryOwner": {"login": "attacker"}}]
+        with patch.object(gw, "_gh", return_value=json.dumps(prs)):
+            assert gw.find_followup("pr1-followup") is None
+        prs[0]["headRepositoryOwner"] = {"login": "acme"}
+        with patch.object(gw, "_gh", return_value=json.dumps(prs)):
+            assert gw.find_followup("pr1-followup") == 9
+
+
 class TestCleanupReport:
     def test_pauto_gw_010_parses_only_safe_section(self, tmp_path: Path) -> None:
         """PAUTO-GW-010: 只取 SAFE 區段的分支；KEEP／REVIEW 不算"""

@@ -63,6 +63,7 @@ class GhGateway:
         self.project = project or repo.split("/")[-1]
         self.clean_wt = clean_wt_script or Path.home() / ".claude/commands/scripts/clean_wt.sh"
         self.timeout = timeout
+        self._login: str | None = None
 
     # ------------------------------------------------------------- subprocess
 
@@ -150,25 +151,42 @@ class GhGateway:
             )
         return snaps
 
+    def _me(self) -> str:
+        """runner 自己的 GitHub 身分；idempotency marker 只信任這個身分張貼的內容。"""
+        if self._login is None:
+            self._login = self._run(["gh", "api", "user", "--jq", ".login"]).strip()
+        return self._login
+
     def find_comment(self, pr: int, marker: str) -> int | None:
+        me = self._me()
         for c in self._api(f"issues/{pr}/comments?per_page=100"):
-            if marker in (c.get("body") or ""):
+            author = (c.get("user") or {}).get("login")
+            if author == me and marker in (c.get("body") or ""):
                 return int(c["id"])
         return None
 
     def find_issue(self, marker: str) -> int | None:
-        out = self._gh("issue", "list", "--state", "all", "--limit", "200", "--json", "number,body")
+        me = self._me()
+        out = self._gh(
+            "issue", "list", "--state", "all", "--limit", "200", "--json", "number,body,author"
+        )
         for i in json.loads(out or "[]"):
-            if marker in (i.get("body") or ""):
+            author = (i.get("author") or {}).get("login")
+            if author == me and marker in (i.get("body") or ""):
                 return int(i["number"])
         return None
 
     def find_followup(self, key: str) -> int | None:
+        """只採用 head repo 就是本 repo 的 PR（fork 上的同名分支不算）。"""
+        owner = self.repo.split("/")[0]
         out = self._gh(
-            "pr", "list", "--head", f"autopilot/{key}", "--state", "all", "--json", "number"
-        )
-        items = json.loads(out or "[]")
-        return int(items[0]["number"]) if items else None
+            "pr", "list", "--head", f"autopilot/{key}", "--state", "all",
+            "--json", "number,headRepositoryOwner",
+        )  # fmt: skip
+        for item in json.loads(out or "[]"):
+            if (item.get("headRepositoryOwner") or {}).get("login") == owner:
+                return int(item["number"])
+        return None
 
     def retro_exists(self, pr: int) -> bool:
         out = self._run(
