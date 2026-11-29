@@ -84,6 +84,7 @@ class PRView:
     merge_commit: str | None = None
     url: str = ""
     merged_at: str | None = None
+    head_owner: str | None = None  # head repository 的 owner login（fork 的同名分支靠它區分）
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class ChecksSnapshot:
 class Comment:
     id: str
     body: str
+    author: str = ""  # 留言者的 login；probe 必須驗證作者，公開 repo 任何人都能貼含標記的留言
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,7 @@ class Issue:
     number: int
     title: str
     body: str
+    author: str = ""
 
 
 @dataclass(frozen=True)
@@ -178,6 +181,10 @@ class GitHub(Protocol):
     def create_pr(self, *, branch: str, base: str, title: str, body: str) -> PRView: ...
 
     def checks(self, pr: int, head_sha: str) -> ChecksSnapshot: ...
+
+    def viewer_login(self) -> str | None:
+        """目前登入帳號；None 代表此實作沒有「作者」的概念（記憶體 fake、dry-run）。"""
+        ...
 
     def list_comments(self, pr: int) -> list[Comment]: ...
 

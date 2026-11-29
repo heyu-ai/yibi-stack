@@ -308,6 +308,15 @@ def _explicit_run_config(args: argparse.Namespace) -> dict[str, Any]:
     return explicit
 
 
+def _origin_owner(cwd: Path) -> str | None:
+    """我們實際推送的 remote（origin）的 owner：PR 的 head repository 必須是它，
+    否則 fork 的同名分支會被誤認成我們的 PR。讀不到就不設限（None），維持舊行為。"""
+    try:
+        return parse_repo_slug(_git(["remote", "get-url", "origin"], cwd)).split("/")[0]
+    except (CliError, ValueError):
+        return None
+
+
 def _production_ports(
     config: Config,
     settings: dict[str, Any],
@@ -322,7 +331,13 @@ def _production_ports(
     shell = SubprocessShell()
     slug = config.repo.replace("/", "__")
     return Ports(
-        github=GhCli(shell, repo=config.repo, cwd=cwd),
+        github=GhCli(
+            shell,
+            repo=config.repo,
+            cwd=cwd,
+            head_owner=_origin_owner(cwd),
+            base=config.base,
+        ),
         git=GitCli(shell, cwd=cwd, base=config.base),
         reviewers=CommandReviewers(state_dir / "jobs", commands),
         agent=FileAgentWork(state_dir / "agent-work" / slug),

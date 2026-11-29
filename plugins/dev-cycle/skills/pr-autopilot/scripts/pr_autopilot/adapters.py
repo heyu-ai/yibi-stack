@@ -61,7 +61,7 @@ __all__ = [
 
 _PR_FIELDS = (
     "number,state,headRefOid,headRefName,baseRefName,isDraft,"
-    "mergeStateStatus,mergeCommit,url,mergedAt"
+    "mergeStateStatus,mergeCommit,url,mergedAt,headRepositoryOwner"
 )
 _CHECK_FIELDS = "name,state,bucket,link,workflow,startedAt,completedAt"
 _RUN_FIELDS = "databaseId,name,status,conclusion,headSha,workflowName"
@@ -133,10 +133,23 @@ def _decode_concatenated_json(text: str) -> list[Any]:
 
 
 class GhCli:
-    def __init__(self, shell: Shell, *, repo: str | None, cwd: Path | None = None) -> None:
+    def __init__(
+        self,
+        shell: Shell,
+        *,
+        repo: str | None,
+        cwd: Path | None = None,
+        head_owner: str | None = None,
+        base: str | None = None,
+    ) -> None:
+        """``head_owner``／``base`` 讓 ``find_pr_by_head`` 只認「我們推到的那個 repo、打向這個
+        base」的 PR：``gh pr list --head`` 只比對分支名，fork 的同名分支也會命中。"""
         self.shell = shell
         self.repo = repo
         self.cwd = str(cwd) if cwd is not None else None
+        self.head_owner = head_owner
+        self.base = base
+        self._viewer: str | None = None
 
     # -- 低階
     def _run(self, args: list[str], *, input: str | None = None) -> ShellResult:  # noqa: A002
@@ -191,6 +204,11 @@ class GhCli:
             else None,
             url=str(data.get("url", "")),
             merged_at=data.get("mergedAt") or None,
+            head_owner=(
+                str(owner["login"])
+                if isinstance(owner := data.get("headRepositoryOwner"), dict) and owner.get("login")
+                else None
+            ),
         )
 
     # -- PR
@@ -209,6 +227,11 @@ class GhCli:
         if not isinstance(data, list):
             raise GhError("gh pr list 輸出格式錯誤（malformed：不是 list）")
         views = [self._to_view(d) for d in data]
+        if self.base is not None:
+            views = [v for v in views if v.base_ref == self.base]
+        if self.head_owner is not None:
+            # head repository 被刪掉（owner 未知）時也不採信：寧可當成「沒有」也不要認錯 PR
+            views = [v for v in views if v.head_owner == self.head_owner]
         opens = [v for v in views if v.state == "OPEN"]
         if len(opens) > 1:
             numbers = ", ".join(f"#{v.number}" for v in opens)
@@ -279,9 +302,23 @@ class GhCli:
     def list_comments(self, pr: int) -> list[Comment]:
         out = self._ok(["api", "--paginate", self._api_path(f"issues/{pr}/comments")])
         return [
-            Comment(id=str(c["id"]), body=str(c.get("body") or ""))
+            Comment(
+                id=str(c["id"]),
+                body=str(c.get("body") or ""),
+                author=str((c.get("user") or {}).get("login", "")),
+            )
             for c in _decode_concatenated_json(out)
         ]
+
+    def viewer_login(self) -> str | None:
+        """目前登入的 gh 帳號（只讀一次）。讀不到就報錯：無法驗證作者時不能當成『不驗證』。"""
+        if self._viewer is None:
+            data = self._json(self._ok(["api", "user"]), "api user")
+            login = data.get("login") if isinstance(data, dict) else None
+            if not login:
+                raise GhError("gh api user 沒有回傳 login（malformed）")
+            self._viewer = str(login)
+        return self._viewer
 
     def post_comment(self, pr: int, body: str) -> str:
         out = self._ok(
@@ -303,6 +340,7 @@ class GhCli:
                 number=int(i["number"]),
                 title=str(i.get("title", "")),
                 body=str(i.get("body") or ""),
+                author=str((i.get("user") or {}).get("login", "")),
             )
             for i in _decode_concatenated_json(out)
             if isinstance(i, dict) and "pull_request" not in i
@@ -592,7 +630,7 @@ class ManualMerger:
     def instruction(self, pr: int, head_sha: str) -> str:
         return "\n".join(
             [
-                f"! gh pr merge {pr} --squash --delete-branch",
+                f"! gh pr merge {pr} --squash --delete-branch --match-head-commit {head_sha}",
                 "",
                 f"核准的 head：{head_sha}",
                 "請在**主 repo 目錄**執行（在 linked worktree 內執行會因 "

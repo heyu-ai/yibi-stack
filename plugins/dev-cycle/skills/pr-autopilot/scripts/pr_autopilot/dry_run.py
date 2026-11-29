@@ -357,6 +357,9 @@ class _GH:
         )
         return ChecksSnapshot(head_sha=head_sha, checks=runs)
 
+    def viewer_login(self) -> str | None:
+        return None  # dry-run 的世界裡沒有第三方，不需要驗證作者
+
     def list_comments(self, pr: int) -> list[Comment]:
         return []
 

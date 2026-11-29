@@ -75,6 +75,7 @@ class _Trigger:
 PR_NUMBER = 101
 BRANCH = "feat/x"
 REPO = "acme/widgets"
+VIEWER = "autopilot"  # 目前登入的 gh 帳號；autopilot 自己貼的留言與建的 issue 都是這個作者
 
 
 def make_config(**over: Any) -> Config:
@@ -264,6 +265,17 @@ class FakeWorld:
         self.log.append(f"external_push:{sha}")
         return sha
 
+    def inject_comment(self, pr: int, body: str, author: str) -> None:
+        """第三方（公開 repo 任何人）貼的留言；不計入 autopilot 的 counts。"""
+        self.prs[pr]["comments"].append(
+            {"id": f"x{len(self.prs[pr]['comments'])}", "body": body, "author": author}
+        )
+
+    def inject_issue(self, body: str, author: str) -> None:
+        self.issues.append(
+            Issue(number=800 + len(self.issues), title="spoof", body=body, author=author)
+        )
+
     def external_merge(self) -> None:
         self.origin_main = self._commit(self.origin_main)
         self.pr["state"] = "MERGED"
@@ -361,15 +373,21 @@ class _GitHub:
 
     def list_comments(self, pr: int) -> list[Comment]:
         def effect() -> list[Comment]:
-            return [Comment(id=c["id"], body=c["body"]) for c in self.w.prs[pr]["comments"]]
+            return [
+                Comment(id=c["id"], body=c["body"], author=c.get("author", ""))
+                for c in self.w.prs[pr]["comments"]
+            ]
 
         return self.w.call("github.list_comments", effect)  # type: ignore[no-any-return]
+
+    def viewer_login(self) -> str | None:
+        return VIEWER
 
     def post_comment(self, pr: int, body: str) -> str:
         def effect() -> str:
             self.w.counts["comment"] += 1
             cid = f"cm{self.w.counts['comment']}"
-            self.w.prs[pr]["comments"].append({"id": cid, "body": body})
+            self.w.prs[pr]["comments"].append({"id": cid, "body": body, "author": VIEWER})
             return cid
 
         return self.w.call("github.post_comment", effect)  # type: ignore[no-any-return]
@@ -381,7 +399,7 @@ class _GitHub:
         def effect() -> int:
             self.w.counts["issue_create"] += 1
             n = 900 + self.w.counts["issue_create"]
-            self.w.issues.append(Issue(number=n, title=title, body=body))
+            self.w.issues.append(Issue(number=n, title=title, body=body, author=VIEWER))
             return n
 
         return self.w.call("github.create_issue", effect)  # type: ignore[no-any-return]

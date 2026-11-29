@@ -946,8 +946,10 @@ class Runner:
         body = "\n".join(lines) + "\n"
 
         def probe() -> dict[str, str] | None:
+            # 公開 repo 任何人都能貼含標記的留言：只認「自己」貼的（作者 == 目前登入的帳號）
+            viewer = gh.viewer_login()
             for c in gh.list_comments(pr):
-                if marker in c.body:
+                if marker in c.body and (viewer is None or c.author == viewer):
                     return {"id": c.id}
             return None
 
@@ -1100,12 +1102,25 @@ class Runner:
         s.merge_commit = merge_sha
         s.merged_at = live.merged_at
         self._remove_label()
+        # merge 已經發生、無法撤銷：核准綁的是 head，若實際被 merge 的 head 不同就**大聲記錄**
+        approval = s.approvals.get("merge")
+        approved = approval.get("head_sha") if approval else None
+        merged_head = live.head_sha
+        if approved is not None and merged_head != approved:
+            s.record(
+                "warn",
+                detail=f"merge 的 head {merged_head} 與核准的 head {approved} 不同",
+                now=self._now(),
+            )
         self._complete(
             {
                 "merge_commit": merge_sha,
                 "merged_at": live.merged_at,
                 "merged_mid_review": s.merged_mid_review,
                 "mode": cfg.merge_mode,
+                "approved_head": approved,
+                "merged_head": merged_head,
+                "head_matches_approval": None if approved is None else merged_head == approved,
             },
             Phase.RETRO_WRITTEN,
             merge_commit=merge_sha,
@@ -1185,8 +1200,9 @@ class Runner:
         title = deferred[0][:80]
 
         def probe() -> dict[str, int] | None:
+            viewer = gh.viewer_login()  # 同上：第三方 issue 即使首行相同也不算數
             for issue in gh.list_issues(s.merged_at):
-                if issue.body.startswith(source):
+                if issue.body.startswith(source) and (viewer is None or issue.author == viewer):
                     return {"number": issue.number}
             return None
 

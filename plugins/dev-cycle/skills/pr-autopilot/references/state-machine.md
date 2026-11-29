@@ -166,3 +166,13 @@ autopilot 另建於 `plugins/dev-cycle/skills/pr-autopilot/`，**不擴充** `ta
 | C：把 pr-cycle-fast 也遷到新引擎 | 長期最乾淨 | 範圍遠超本任務，且會改動現役 skill |
 
 此決定屬架構裁決，已在最終報告列為待人類確認；若選 B 或 C，本套件的 `state`／`runner` 可原樣遷入。
+
+## 10. 安全審視後的加固（push 後的自動審視，三項皆成立並已修）
+
+| 問題 | 為什麼成立 | 修正 |
+| --- | --- | --- |
+| manual merge 指令沒有綁 head | 核准綁了 head，但人類照貼的指令沒綁，最後一哩路沒有擋 | 指令加 `--match-head-commit <核准的 head>`；merge 之後若實際被 merge 的 head 與核准不同，在 MERGED 的 evidence 記 `head_matches_approval: false` 並寫入 history 警告（merge 已無法撤銷，不阻擋後續 phase，但不可靜默） |
+| `gh pr list --head` 只比對分支名 | fork 的同名分支 PR 會被當成我們的 PR | `GhCli` 以 `headRepositoryOwner`（等於 origin 的 owner）與 `baseRefName` 過濾；head repo 被刪、owner 未知時也不採信 |
+| probe 以內容比對判斷自己的寫入已落地 | 公開 repo 任何人都能貼含標記的留言／issue，讓 autopilot 以為 summary 或 follow-up issue 已存在而略過 | probe 另外驗證作者等於目前登入的 gh 帳號（`viewer_login`，讀不到就報錯，不當成「不驗證」） |
+
+三項都先寫測試，並以 mutation 驗證（5 個 mutation 全被殺）。

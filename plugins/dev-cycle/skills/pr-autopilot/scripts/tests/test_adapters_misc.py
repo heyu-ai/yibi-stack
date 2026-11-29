@@ -117,7 +117,9 @@ def test_distinct_keys_never_collide_after_sanitising(tmp_path: Path) -> None:
 def test_manual_merger_prints_the_human_command_and_cannot_merge() -> None:
     m = ManualMerger()
     text = m.instruction(5, "h" * 40)
-    assert text.splitlines()[0] == "! gh pr merge 5 --squash --delete-branch"
+    assert text.splitlines()[0] == (
+        f"! gh pr merge 5 --squash --delete-branch --match-head-commit {'h' * 40}"
+    )
     assert "主 repo" in text, (
         "要提醒從主 repo 目錄執行（worktree 內會 'main is already used by worktree'）"
     )
