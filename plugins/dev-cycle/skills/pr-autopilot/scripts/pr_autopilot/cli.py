@@ -128,22 +128,29 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--branch")
 
 
-def _build_parser() -> argparse.ArgumentParser:
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pr_autopilot", description=__doc__)
     sub = p.add_subparsers(dest="command", required=True)
 
     run = sub.add_parser("run", help="執行（或接續）autopilot，直到需要人類／agent／外部時間")
     _common(run)
-    run.add_argument("--base", default="main")
-    run.add_argument("--merge-mode", choices=("manual", "auto"), default="manual")
-    run.add_argument("--voices", default="claude,codex")
-    run.add_argument("--reviewer-cmd", action="append", default=[], metavar="VOICE=COMMAND")
-    run.add_argument("--pr-title", default="")
+    # 下列「會被存進 state」的設定預設為 None：只有使用者明確給了才覆蓋已存的值
+    run.add_argument("--base")
+    run.add_argument("--merge-mode", choices=("manual", "auto"))
+    run.add_argument("--voices", help="逗號分隔；預設 claude,codex")
+    run.add_argument("--reviewer-cmd", action="append", metavar="VOICE=COMMAND")
+    run.add_argument("--pr-title")
     run.add_argument("--pr-body-file")
+    run.add_argument("--required-check", action="append")
+    run.add_argument("--deferred-label", action="append")
+    # 下列是與執行環境相關的設定，不存進 state
     run.add_argument("--poll-interval", type=float, default=30.0)
-    run.add_argument("--poll-budget", type=float, default=600.0)
-    run.add_argument("--required-check", action="append", default=[])
-    run.add_argument("--deferred-label", action="append", default=[])
+    run.add_argument(
+        "--poll-budget",
+        type=float,
+        default=90.0,
+        help="單次 run 最多花多少秒輪詢；預設 90 秒，刻意低於 Bash 工具預設 120 秒的 timeout",
+    )
     run.add_argument("--clean-wt-script", default="~/.claude/commands/scripts/clean_wt.sh")
 
     status = sub.add_parser("status", help="顯示狀態摘要")
@@ -215,44 +222,100 @@ def _cmd_run(
     state_dir = _resolve_state_dir(args, repo, cwd)
     branch = args.branch or _git(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd)
     store = _store_for(args, state_dir, create=True, branch=branch)
-    body = Path(args.pr_body_file).read_text(encoding="utf-8") if args.pr_body_file else ""
+    stored = store.load()
+    settings = effective_run_config(
+        _explicit_run_config(args), stored.run_config if stored is not None else None
+    )
     config = Config(
         repo=repo,
         branch=branch,
-        base=args.base,
+        base=settings["base"],
         pr=args.pr,
-        pr_title=args.pr_title,
-        pr_body=body,
-        voices=tuple(v for v in args.voices.split(",") if v),
-        required_checks=tuple(args.required_check),
+        pr_title=settings["pr_title"],
+        pr_body=settings["pr_body"],
+        voices=tuple(settings["voices"]),
+        required_checks=tuple(settings["required_checks"]),
         poll_interval_s=args.poll_interval,
         poll_budget_s=args.poll_budget,
         retry=RetryPolicy(),
-        merge_mode=args.merge_mode,
-        deferred_labels=tuple(args.deferred_label),
+        merge_mode=settings["merge_mode"],
+        deferred_labels=tuple(settings["deferred_labels"]),
         resume_command=f"python3 {Path(__file__).resolve().parent.parent / 'autopilot.py'}",
     )
     ports = (
         ports_factory(config)
         if ports_factory is not None
-        else _production_ports(config, args, state_dir, cwd)
+        else _production_ports(config, settings, args, state_dir, cwd)
     )
-    result = Runner(store, ports, config).run()
+    result = Runner(store, ports, config, run_config=settings).run()
     state = store.load()
     assert state is not None
     _emit(out, {**_summary(state, store.path), "reason": result.reason})
     return EXIT[result.status.value]
 
 
-def _production_ports(
-    config: Config, args: argparse.Namespace, state_dir: Path, cwd: Path
-) -> Ports:
+RUN_DEFAULTS: dict[str, Any] = {
+    "base": "main",
+    "merge_mode": "manual",
+    "voices": ["claude", "codex"],
+    "reviewer_cmds": {},
+    "pr_title": "",
+    "pr_body": "",
+    "required_checks": [],
+    "deferred_labels": [],
+}
+
+
+def effective_run_config(explicit: dict[str, Any], stored: dict[str, Any] | None) -> dict[str, Any]:
+    """優先序：這次明確給的旗標 > 第一次 run 存下的設定 > 預設值。
+
+    ``reviewer_cmds`` 以聲部為單位合併（只改某一個聲部的指令時，其他聲部沿用）。
+    """
+    merged: dict[str, Any] = {**RUN_DEFAULTS, **(stored or {}), **explicit}
+    merged["reviewer_cmds"] = {
+        **((stored or {}).get("reviewer_cmds") or {}),
+        **(explicit.get("reviewer_cmds") or {}),
+    }
+    return merged
+
+
+def parse_reviewer_cmds(items: list[str]) -> dict[str, list[str]]:
     commands: dict[str, list[str]] = {}
-    for item in args.reviewer_cmd:
+    for item in items:
         voice, sep, command = item.partition("=")
         if not sep or not voice or not command.strip():
             raise CliError(f"--reviewer-cmd 必須是 VOICE=COMMAND：{item!r}")
         commands[voice] = shlex.split(command)
+    return commands
+
+
+def _explicit_run_config(args: argparse.Namespace) -> dict[str, Any]:
+    """只收「使用者這次明確給了」的設定；沒給的不得蓋掉已存的值。"""
+    explicit: dict[str, Any] = {}
+    for key in ("base", "merge_mode", "pr_title"):
+        if getattr(args, key) is not None:
+            explicit[key] = getattr(args, key)
+    if args.voices is not None:
+        explicit["voices"] = [v for v in args.voices.split(",") if v]
+    if args.reviewer_cmd:
+        explicit["reviewer_cmds"] = parse_reviewer_cmds(args.reviewer_cmd)
+    if args.pr_body_file:
+        explicit["pr_body"] = Path(args.pr_body_file).read_text(encoding="utf-8")
+    if args.required_check:
+        explicit["required_checks"] = list(args.required_check)
+    if args.deferred_label:
+        explicit["deferred_labels"] = list(args.deferred_label)
+    return explicit
+
+
+def _production_ports(
+    config: Config,
+    settings: dict[str, Any],
+    args: argparse.Namespace,
+    state_dir: Path,
+    cwd: Path,
+) -> Ports:
+    commands: dict[str, list[str]] = settings["reviewer_cmds"]
     missing = [v for v in config.voices if v not in commands]
     if missing:
         raise CliError(f"這些聲部沒有設定 --reviewer-cmd：{', '.join(missing)}")
@@ -424,7 +487,7 @@ def main(
 ) -> int:
     out = out or sys.stdout
     cwd = cwd or Path.cwd()
-    args = _build_parser().parse_args(argv)
+    args = build_parser().parse_args(argv)
     try:
         if args.command == "run":
             return _cmd_run(args, cwd, ports_factory, out)

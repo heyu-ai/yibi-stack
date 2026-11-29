@@ -178,6 +178,7 @@ class Recorded:
     notes: tuple[str, ...] = field(default=())
     reviewed_heads: tuple[ReviewedHead, ...] = field(default=())
     local_branch_present: bool | None = None  # None：無法判斷（不在 git repo 內等）
+    retro_unknown: bool = False  # True：查詢失敗（retro_id=None 不代表「沒有」）
 
 
 _CHECKPOINT = re.compile(r"<!--\s*checkpoint-final:(\{.*?\})\s*-->", re.DOTALL)
@@ -234,6 +235,7 @@ class Report:
     differences: list[Difference]
     stopped: str | None = None
     facts: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -253,6 +255,9 @@ class Report:
         lines += [f"- {a}" for a in self.assumed_approvals] or ["- （無）"]
         lines += ["", "## 歷史事實（取自真實資料）", ""]
         lines += [f"- {f}" for f in self.facts] or ["- （無）"]
+        if self.notes:
+            lines += ["", "## 備註（取得資料時遇到的問題）", ""]
+            lines += [f"- {n}" for n in self.notes]
         lines += ["", "## 與實際歷史的差異", ""]
         if not self.differences:
             lines.append("- （無）")
@@ -589,6 +594,7 @@ def simulate(rec: Recorded, *, work_dir: Path) -> Report:
         stopped=stopped,
     )
     report.differences, report.facts = _differences(rec, report)
+    report.notes = list(rec.notes)
     return report
 
 
@@ -605,7 +611,17 @@ def _differences(rec: Recorded, report: Report) -> tuple[list[Difference], list[
             f"實際共 {len(rec.heads)} 個 commit；review 實際只跑在 {len(sim)} 個 head（{reviewed}）"
         )
 
-    if rec.retro_id is None:
+    if rec.retro_unknown:
+        out.append(
+            Difference(
+                "retro_unverified",
+                "RETRO_WRITTEN：先查 retro，沒有就交 agent 寫並讀回確認",
+                "無法查詢 retro（mycelium 不可用或查詢失敗），不知道 merge 後有沒有寫",
+                "查詢失敗不是「沒有」；請修好 mycelium 後重跑 dry-run，才能比較這一項",
+                "inferred",
+            )
+        )
+    elif rec.retro_id is None:
         out.append(
             Difference(
                 "retro",
@@ -844,10 +860,12 @@ def fetch_recorded(shell: Shell, *, pr: int, repo: str) -> Recorded:
     merged_at = data.get("mergedAt")
     issues = _issues_after(shell, repo, pr, merged_at)
     retro: str | None = None
+    retro_unknown = False
     notes: list[str] = []
     try:
         retro = MyceliumRetroStore(shell, project=repo.split("/")[-1]).find(pr)
     except RetroUnavailable as exc:
+        retro_unknown = True
         notes.append(f"無法查詢 retro：{exc}")
     merged_by = data.get("mergedBy") or {}
     return Recorded(
@@ -870,6 +888,7 @@ def fetch_recorded(shell: Shell, *, pr: int, repo: str) -> Recorded:
         notes=tuple(notes),
         reviewed_heads=parse_reviewed_heads(comments),
         local_branch_present=_local_branch_present(shell, str(data["headRefName"])),
+        retro_unknown=retro_unknown,
     )
 
 

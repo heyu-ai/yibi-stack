@@ -97,11 +97,13 @@ class Runner:
         config: Config,
         *,
         hooks: Hook | None = None,
+        run_config: dict[str, Any] | None = None,
     ) -> None:
         self.store = store
         self.ports = ports
         self.config = config
         self.hooks = hooks
+        self.run_config = run_config
         self.state: State
         self._slept = 0.0
         self._prev_pause: dict[str, Any] | None = None
@@ -157,12 +159,16 @@ class Runner:
         loaded = self.store.load()
         if loaded is not None:
             self.state = loaded
+            if self.run_config is not None and self.run_config != loaded.run_config:
+                loaded.run_config = self.run_config
+                self._save()
             return
         self.state = State.new(
             repo=self.config.repo,
             branch=self.config.branch,
             base=self.config.base,
             pr=self.config.pr,
+            run_config=self.run_config,
         )
         self.state.record("start", detail=self.config.branch, now=self._now())
         self._save()

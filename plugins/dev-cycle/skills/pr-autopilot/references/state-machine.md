@@ -59,7 +59,8 @@ FOLLOWUPS_FILED -> CLEANED
 
 ## 3. 持久化契約
 
-- 每個 PR 一個 JSON，路徑 `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`。
+- 每個 PR 一個 JSON，路徑 `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`
+  （PR 建立之前 PR 號未知，檔名是 `branch-<slug>.json`；之後以 `--pr` 或 `--branch` 都能定位到同一個檔）。
   放在 **git common dir** 而非工作樹：CLEANED 會刪 worktree，放在裡面狀態會跟著消失
   （`clean_wt.sh` 對 gitignored 內容一律視為可丟棄，`commands/clean-wt.md:155-175`）。
 - 原子寫入：同目錄寫暫存檔 → `fsync` → `os.replace` → `fsync` 目錄。永遠不就地改寫。
@@ -67,7 +68,8 @@ FOLLOWUPS_FILED -> CLEANED
   resume 時遇到 `intent` 但沒有 `done`，**先對遠端 probe**，確認沒落地才重做。
 - 欄位：`schema_version`、`repo`、`pr`、`branch`、`base`、`head_sha`、`phase`、`status`、`round`、
   `reviewers`（job 狀態）、`findings`、`ci`（run id、check 名稱集合、每個 SHA 的結論）、
-  `approvals`、`effects`、`evidence`（每個 phase 一筆）、`history`、`pause`。
+  `approvals`、`effects`、`evidence`（每個 phase 一筆）、`history`、`pause`，以及 `run_config`
+  （第一次 `run` 的設定，讓之後只帶 `--branch --repo` 就能接續）。
 
 ## 4. Invariant（皆需有測試守著）
 
@@ -77,12 +79,17 @@ FOLLOWUPS_FILED -> CLEANED
    「0 個 check」是 `not_registered`。late registration：註冊集合必須穩定後才可判綠。
 3. **每次 push 與 merge 前 re-fetch PR。** 遠端 head ≠ 預期 head → 不推（對應 `preflight-pr-push.sh` exit 3）。
 4. **review 期間 PR 已 merge → 剩餘修復改開新 PR**，從 **剛 fetch 的 `origin/main`** 建分支，
-   以逐檔 `checkout <ref> -- <paths>` 搬內容並驗證（global CLAUDE.md：squash 後不 cherry-pick）。
+   只搬「修復差異」（已推送的 head..本地修復 head 的 patch，以 3-way 套到最新 origin/main）。
+   **不用** `checkout <舊 ref> -- <paths>`：squash 之後整檔還原會蓋掉 main 之後的新改動；
+   套不上就 `followup_conflict` 交人類，不留下半成品（global CLAUDE.md：squash 後不 cherry-pick）。
 5. **已知暫時性錯誤（GitHub 502／503／504 等）指數退避重試；非冪等寫入重試前先 probe**
    ——504 時寫入可能已落地。
 6. **撞 usage limit → 暫停並寫 handover**，不重試、不丟狀態。
-7. **人類核准** 才可 merge、Terraform apply、DB migration、destructive cleanup。核准綁
-   `kind`＋`head_sha`＋payload，head 變動即失效，記錄人類原話，agent 不得自簽（dry-run 亦同）。
+7. **人類核准** 才可 merge、destructive cleanup（runner 請求）。核准綁 `kind`＋`head_sha`＋payload，
+   head 變動即失效，記錄人類原話，agent 不得自簽（dry-run 亦同）。
+   **Terraform apply 與 DB migration autopilot 自己不執行**，所以 runner 不會為它們暫停；
+   `guard.GuardedShell` 備好了「認得並拒絕這類指令」的元件，但目前沒有任何呼叫端接線。
+   PR 觸及 `.tf`／migration 時，merge 請求的 `infra` 欄位會列出，提醒人類在 merge 後自行處理。
 
 ## 5. 現行行為與指定 phase 順序的差異（實作照指定順序，差異在此留檔）
 
@@ -107,7 +114,7 @@ FOLLOWUPS_FILED -> CLEANED
 | review summary 留言 | `comment:round-<n>:<head_sha>` | list comments，找首行 `<!-- pr-autopilot:... -->` 標記 |
 | `gh issue create` | `issue:pr-<N>` | list issues（**不用 `--search`**，索引延遲會誤判不存在），找首段 `來源：PR #N（merge commit …）` |
 | retro 寫入 | `retro:pr-<N>` | `mycelium retro search --pr-number <N> --project <P>`；`lessons add` 無條件 INSERT、`--park` 不可重試，故不自動重做 |
-| cleanup | `cleanup:<branch>@<tip>` | 分支 ref 是否仍存在；`clean_wt.sh` 本身用 compare-and-swap 刪除 |
+| cleanup | `cleanup:<branch>` | 分支 ref 是否仍存在；`clean_wt.sh` 本身用 compare-and-swap 刪除 |
 
 ## 7. 假設與未驗證處
 

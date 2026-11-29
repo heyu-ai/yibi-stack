@@ -39,6 +39,11 @@
     "indirect": 1.0,
     "negative": 1.0
   },
+  "pr-autopilot": {
+    "direct": 1.0,
+    "indirect": 1.0,
+    "negative": 1.0
+  },
   "pr-control-log": {
     "direct": 1.0,
     "indirect": 1.0,

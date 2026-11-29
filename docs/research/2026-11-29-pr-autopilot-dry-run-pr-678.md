@@ -51,7 +51,7 @@ python3 plugins/dev-cycle/skills/pr-autopilot/scripts/autopilot.py dry-run --pr 
 
 | 差異 | 實際 | autopilot 會怎麼做 | 建議 |
 | --- | --- | --- | --- |
-| `retro` | `mycelium retro search --pr-number 678` 查不到紀錄：merge 後沒有寫 retro | 卡在 `RETRO_WRITTEN` 直到 retro 存在 | **需要人類裁決**：autopilot 比現行流程嚴格。若 retro 該是選用，要加 `--skip-retro`；目前依指定的 phase 順序一律要求 |
+| `retro` | PATH 上的 `mycelium retro search --pr-number 678 --json`，帶與不帶 `--project yibi-stack` 都回 `[]`（exit 0）：merge 後沒有寫 retro。查詢失敗時 dry-run 會改報 `retro_unverified`，不會把「查不到」當成「沒有」 | 卡在 `RETRO_WRITTEN` 直到 retro 存在 | **需要人類裁決**：autopilot 比現行流程嚴格。若 retro 該是選用，要加 `--skip-retro`；目前依指定的 phase 順序一律要求 |
 | `pre_review_iteration` | PR 04:06 建立，第一輪 review 的 head 是 07:46 的第 4 個 commit：建 PR 之後、review 之前又推了 3 個 commit | PUSH 之後立刻進入 CI 與 review，不會等「建 PR 後還在改」 | 這類開發要在建 PR 之前（IMPLEMENT）做完，或由人類決定何時啟動 autopilot；這是使用方式的差異，不是 bug |
 | `cleanup` | 本地分支 `fix/675-checkpoint-human-review` 仍在（`clean_wt.sh` 報告把它列為 SAFE，僅本地） | 在 CLEANED 請求 `destructive_cleanup` 核准後只刪這個分支 | 從 worktree 內呼叫時它是 KEEP（呼叫端所在分支），要從主 repo 目錄清理 |
 

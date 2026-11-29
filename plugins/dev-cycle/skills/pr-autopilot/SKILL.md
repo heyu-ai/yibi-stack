@@ -38,7 +38,8 @@ description: >
 4. review 期間 PR 被 merge：不推任何東西；未推送的修復從**剛 fetch 的 origin/main** 另開新 PR（只搬修復差異）。
 5. GitHub 暫時性錯誤（502／503／504 等）指數退避；**非冪等寫入重試前先 probe**（504 時寫入可能已落地）。
 6. 撞到額度上限：暫停並寫 handover，不重試、不丟狀態。
-7. merge、Terraform apply、DB migration、破壞性清理需人類核准；核准綁 kind＋head SHA＋payload，head 變動即失效。
+7. merge 與破壞性清理由 runner 請求人類核准；核准綁 kind＋head SHA＋payload，head 變動即失效。
+   Terraform apply 與 DB migration **autopilot 自己不執行**（見「核准種類」）。
 
 ## 前置
 
@@ -72,7 +73,13 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `75` | `paused_usage_limit` | 撞到額度上限，handover 已寫 | 額度恢復後再執行 `run` |
 | `2` | — | 參數、鎖、狀態檔損毀等錯誤 | 回報 `error`，**不得**刪除或改寫狀態檔 |
 
-`run` 不會在行程裡干等：輪詢預算（`--poll-budget`，預設 600 秒）用完就回傳 `12`。
+`run` 不會在行程裡干等：輪詢預算（`--poll-budget`，預設 90 秒）用完就回傳 `12`。預設刻意低於 Bash 工具
+預設 120 秒的 timeout；調高預算時要同時調高工具的 timeout，否則會被工具砍掉、拿不到 JSON 與退出碼。
+
+第一次 `run` 給的設定（`--reviewer-cmd`、`--pr-body-file`、`--pr-title`、`--voices`、`--merge-mode`、
+`--base`、`--required-check`、`--deferred-label`）會存進狀態檔，**之後只要 `run --branch <分支> --repo <owner/name>`
+就能接續**（handover 印的就是這條）。這次明確給的旗標會覆蓋已存的值；`--pr-body-file` 改變會讓
+`review_contract` 的核准失效（綁的是 body 的雜湊），這是刻意的。`--poll-*`、`--clean-wt-script` 屬於執行環境，不存。
 
 ### 無人值守時
 
@@ -101,7 +108,10 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `review_contract` | PUSH 之前（含既有 PR） | PR body 的 sha256 |
 | `human_review` | 第二輪之後的修正 head（沒有第三輪可審） | head＋`reviewed_head..head` |
 | `merge` | MERGE_APPROVAL | head＋CI run id＋基礎設施改動清單 |
-| `terraform_apply`／`db_migration` | 由 `GuardedShell` 在有人要執行這類指令時請求；autopilot 自己**不執行** | head |
+| `terraform_apply`／`db_migration` | **runner 不會為它們暫停，也無法經 `approve` 取得**：autopilot 不執行這兩類動作。PR 觸及 `.tf`／migration 時，merge 請求的 `infra` 欄位會列出，提醒人類在 merge 後自行處理 | — |
+
+`guard.GuardedShell` 是供「要執行任意指令的呼叫端」使用的守衛函式庫（認得 Terraform、migration、
+強制推送、推到 base 分支等並拒絕）。**目前沒有任何呼叫端接線**，它只是備好的元件，不是已生效的防線。
 | `destructive_cleanup` | CLEANED，只請求「此 PR 的分支」 | head＋`{"branches": [...]}` |
 
 ## 與子流程的銜接
@@ -116,6 +126,14 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 - **清理**：只走 `clean_wt.sh`，並一律 `--apply --only <核准名單>`；呼叫端所在分支與被 lock 的
   worktree 是 KEEP，會以「請從主 repo 目錄執行 /clean-wt」收尾，不會重試。
 - **不納入**：Spectra archive 與 Jira sync（pr-cycle-deep Step 11）。
+
+### 驗證狀態（請如實看待）
+
+- 已驗證：引擎、狀態持久化、崩潰接續、adapter 對真實 gh／git 輸出的解析、production 路徑的 resume，以及
+  對一個真實 merged PR 的唯讀 dry-run（見 `docs/research/2026-11-29-pr-autopilot-dry-run-pr-678.md`）。
+- **尚未驗證**：沒有任何一行程式碼呼叫 pr-cycle-deep 的腳本或 `review_checkpoint.py`，reviewer 完全靠
+  `--reviewer-cmd` 自備；**從未對一個活的 PR 端到端跑過**。usage limit 與 GitHub 暫時性錯誤的偵測字串
+  屬假設（見 `references/state-machine.md` §7）。
 
 ## dry-run：用真實歷史驗證規劃
 

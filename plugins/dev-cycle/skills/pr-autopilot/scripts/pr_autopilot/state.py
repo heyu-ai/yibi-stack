@@ -79,6 +79,9 @@ class State:
     merge_commit: str | None = None
     merged_at: str | None = None
     pr_body: str | None = None
+    # 第一次 run 的設定（reviewer 指令、PR body、voices、merge mode…）；之後的 run 沿用，
+    # 這樣 handover 印出的 `run --branch --repo` 就足以接續
+    run_config: dict[str, Any] | None = None
 
     @classmethod
     def new(cls, *, repo: str, branch: str, base: str, **over: Any) -> State:
