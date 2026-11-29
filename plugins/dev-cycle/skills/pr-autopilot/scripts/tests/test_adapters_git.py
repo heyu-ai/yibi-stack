@@ -159,16 +159,20 @@ def test_refuses_to_operate_on_a_detached_head(world: World) -> None:
 
 
 def _squash_merged_with_newer_main_change(world: World) -> tuple[str, str]:
-    """PR 分支改 line1 並 push；main 以 squash 收下它，之後 main 又改了同檔的 line3。
+    """PR 分支改 l1 並 push；main 以 squash 收下它，之後 main 又改了同檔的 l4。
 
-    回傳 (已推送的 PR head A, 尚未推送的修復 commit B)。B 只改 line2。
+    回傳 (已推送的 PR head A, 尚未推送的修復 commit B)。B 只改 l2。
+
+    main 的新改動（l4）刻意落在修復 hunk 的 context 範圍內、但與修復（l2）隔著一行 l3：
+    純 ``git apply`` 因 context 對不上而失敗，``--3way`` 才能乾淨合併。若新改動離得太遠
+    （例如 l6），純 apply 也套得上，就證明不了 3-way 是必要的（mutation 驗證抓到過）。
     """
     world.feature()
     a = write_commit(world.work, "a.txt", "L1\nl2\nl3\nl4\nl5\nl6\n", "pr change")
     world.git.push("feat/x")
     world.main_advances("a.txt", "L1\nl2\nl3\nl4\nl5\nl6\n", "squash of PR")  # PR 內容進 main
     world.main_advances(
-        "a.txt", "L1\nl2\nl3\nl4\nl5\nM6\n", "later: main changes l6"
+        "a.txt", "L1\nl2\nl3\nM4\nl5\nl6\n", "later: main changes l4"
     )  # main 的新改動
     b = write_commit(world.work, "a.txt", "L1\nF2\nl3\nl4\nl5\nl6\n", "fix from review")
     world.git.fetch()
@@ -189,8 +193,8 @@ def test_followup_carries_only_the_fix_delta_and_keeps_mains_newer_change(
     )
 
     text = sh("show", f"{sha}:a.txt", cwd=world.work)
-    assert text == "L1\nF2\nl3\nl4\nl5\nM6", "修復（l2）要在，main 之後的改動（l6=M6）不能被蓋掉"
-    # 直接 `checkout <b> -- a.txt` 的結果會是 line3 被還原：這正是要避開的風險
+    assert text == "L1\nF2\nl3\nM4\nl5\nl6", "修復（l2）要在，main 之後的改動（l4=M4）不能被蓋掉"
+    # 直接 `checkout <b> -- a.txt` 的結果會是 l4 被還原：這正是要避開的風險
     assert sh("show", f"{b}:a.txt", cwd=world.work) == "L1\nF2\nl3\nl4\nl5\nl6"
     assert sh("rev-parse", f"{sha}^", cwd=world.work) == sh(
         "rev-parse", "origin/main", cwd=world.work

@@ -41,8 +41,9 @@
 PREFLIGHT       -> IMPLEMENT | PUSH
 IMPLEMENT       -> PUSH
 PUSH            -> CI_REGISTERED
-CI_REGISTERED   -> CI_GREEN | FIXES_PUSHED(CI 修復路徑，僅在 check 已註冊且失敗時)
-CI_GREEN        -> REVIEW_ROUND_N
+CI_REGISTERED   -> CI_GREEN | FIXES_PUSHED(check 已註冊且失敗)
+CI_GREEN        -> REVIEW_ROUND_N | FIXES_PUSHED(CI 失敗，交 agent 修復)
+                   | CONVERGED(第二輪之後的修正沒有第三輪可審：CI 綠後直接收斂，需 human_review)
 REVIEW_ROUND_N  -> CONVERGED | FIXES_PUSHED
 FIXES_PUSHED    -> CI_REGISTERED          (新 head；round 不變，CI 綠後 round+1)
 CONVERGED       -> MERGE_APPROVAL
@@ -94,6 +95,8 @@ FOLLOWUPS_FILED -> CLEANED
 | D5 | Review Contract 建 PR 前需人類確認（SKILL.md:277-290） | 核准清單未列 | 保留為第五種核准 `review_contract`（綁 PR body 的 sha256） |
 | D6 | pass 2 之後的修正 head 需 `human-review` 人類看過 diff（SKILL.md:1587-1607） | 未列 | 保留為核准 `human_review`（綁 `reviewed_head..head`） |
 | D7 | Step 11 Spectra archive／Jira sync（SKILL.md:1854-1936）為選用 | 不在 13 phase | **不納入**；FOLLOWUPS_FILED 之後由 pr-cycle-deep lead 自行處理 |
+| D8 | Step 1.5（pre-review check）、1.6（事實掃描）、1.7（red-first）是 lead 在派出 reviewer 前的步驟 | `REVIEW_ROUND_N` 內沒有對應 | **不重新實作**：它們依賴 repo 提供的 checker 與 LLM 判斷。由 lead 在派出 reviewer 之前完成；`--reviewer-cmd` 注入的指令只負責產出結果檔 |
+| D9 | merge 時 review 已彙整、修復尚未開始 | 「剩餘修復改開新 PR」 | 沒有 code 可搬，建 PR 沒有意義：blocking findings 進 `carryover`，併入 FOLLOWUPS_FILED 的 issue（首段來源標記不變） |
 
 ## 6. 外部副作用的冪等做法
 
@@ -111,8 +114,39 @@ FOLLOWUPS_FILED -> CLEANED
 - **usage limit 偵測字串**：repo 內沒有既有的偵測實作可沿用（只有 `test_review_checkpoint.py:408` 把
   `"usage limit"` 當 reason 文字）。pattern 因此做成可設定，預設值屬 **假設**，需在真實撞限時校正。
 - **GitHub 暫時性錯誤字串**：採 `gh` 的 `HTTP <code>:` 輸出格式（推論，未在本機人為製造 504 驗證）。
-- **`gh pr checks` 無 check 時的輸出**：以 exit code 與 `--json` 結構判斷，不解析自然語言；實際欄位以
-  adapter 實測為準（見 `adapters.py` 的實測註記）。
+
+### 已實測的外部行為（2026-11-29，gh 2.105.0／git 2.56.1，樣本內嵌於測試）
+
+- `gh pr checks <n> --json` 的欄位只有 `bucket, completedAt, description, event, link, name,
+  startedAt, state, workflow`：**沒有 run id、也沒有 head SHA**。因此 CI 結論綁 head SHA 的做法是：
+  前後各 `gh pr view` 一次比對 `headRefOid`，run id 另用 `gh run list --commit <sha>`
+  （欄位 `databaseId, headSha, …`）取得。用不存在的欄位（如 `databaseId`）會靜默回空值。
+- **尚無任何 check** 與 **PR 不存在** 都是 exit 1、stdout 為空，只有 stderr 不同：
+  `no checks reported on the '<branch>' branch` 對 `GraphQL: Could not resolve to a PullRequest …`。
+  adapter 因此以 stderr 區分：前者是「尚未註冊」，後者是錯誤；把後者當成前者會永遠等一個不存在的 PR。
+  有 JSON 時（exit 0／1／8）一律以 JSON 為準。
+- `clean_wt.sh` 報告以 `══ SAFE／KEEP／BLOCKED／REVIEW` 分區，刪除成功行是 `[OK] 分支已刪除：<b>`；
+  `--apply` 部分失敗時 exit 1 但仍會印出已刪除的分支，adapter 兩者都讀。
+  在 worktree 內呼叫時，呼叫端所在分支是 KEEP（`(呼叫端所在分支)`）。
+- `mycelium retro search --pr-number N --json` 無結果時印 `[]`；不加 `--json` 時印
+  `(無符合記錄)`（不是 JSON，不可當成「沒有」）。retro 資料庫是跨 project 共用的，所以要同時帶
+  `--project` 並自行比對 `pr_number`。
+- 「repo 沒有 `review-in-progress` label」沿用 `review-label.sh` 的偵測：`gh label list --search`
+  找不到精確名稱，視為「沒有阻擋機制」（不是失敗），並在 PUSH 的 evidence 揭露。
+
+## 9. 驗證紀錄
+
+- 測試先行：紅燈（13 個測試檔收集階段即失敗）先於實作 commit。
+- fault injection（`test_fault_injection.py`，共 485 個測試）：happy path 與 mid-review merge 兩種
+  情境各自在**每一個**持久化與副作用邊界殺掉 runner 並以全新 Runner 接續；另有 13 個「剛進入某個
+  phase 就被殺」的案例，以及一個涵蓋 40 組連續兩次中斷的案例。每種情境重啟後 push／開 PR／留言／
+  建票／retro／清理皆須與不中斷的基準完全相同（恰好一次）。**這組 sweep 抓到一個真實 bug**：fix push 已落地但 `done` 尚未記錄
+  就被殺掉，resume 時把「自己剛推的 head」誤判為 stale head。
+- mutation 驗證（30 個，每個只改一處、先 `compile()`、從備份逐位元還原）：第一輪 25 個被殺、
+  1 個預期存活、**4 個非預期存活，每一個都是真實的測試缺口**（`stable_polls` 被 settle 視窗遮蔽、
+  彙整前的 live 檢查沒被斷言、`MERGED` 階段自己的 head 檢查沒被單獨測、follow-up 測試資料離得太遠
+  所以沒證明 `--3way` 必要）。補測試後全部被殺；唯一預期存活的是 `_guard_live` 的 head 比對，
+  因為 push／merge 前還有第二道檢查（`_push_checked`／`_merge_open`），屬刻意的 defense in depth。
 
 ## 8. 架構分岔（待人類裁決）
 

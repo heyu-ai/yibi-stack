@@ -280,6 +280,7 @@ def test_merge_during_review_with_nothing_to_move_just_continues_to_merged(tmp_p
     assert world.summary()["followup_branch"] == 0
     assert world.summary()["pr_create"] == 1
     assert world.summary()["comment"] == 0, "已 merge 的 PR 不再貼 review summary"
+    assert world.counts["agent_submit:aggregate"] == 0, "輪詢中就發現已 merge：不該再白做彙整"
     assert s.phase is Phase.CLEANED
 
 
@@ -302,6 +303,21 @@ def test_merge_after_aggregation_files_the_unfixed_findings_as_an_issue_not_a_pr
     body = world.issues[0].body
     assert "F1: 缺少錯誤處理" in body, "merge 時尚未修復的 blocking finding 不可遺失"
     assert body.startswith(f"來源：PR #{PR_NUMBER}（merge commit {s.merge_commit}）")
+
+
+def test_merged_pr_without_a_verified_merge_sha_blocks_and_files_no_issue(tmp_path: Path) -> None:
+    """取得已核實的 merge commit SHA 前，不得建票（Step 10b 的前置條件）。"""
+    world, store, config = scenario(tmp_path), new_store(tmp_path), make_config()
+    world.on(
+        "github.view_pr",
+        lambda w: (w.external_merge(), w.pr.update(merge_commit=None)),
+        when=lambda w: w.counts["agent_work:review_fix"] >= 1,
+    )
+    drive(world, store, config, stop_on=blocked)
+    s = store.load()
+    assert s is not None and s.pause["reason"] == "merge_sha_missing"
+    assert world.summary()["issue_create"] == 0
+    assert world.summary()["retro_write"] == 0
 
 
 def test_closed_pr_mid_review_is_abandoned_and_label_removed(tmp_path: Path) -> None:

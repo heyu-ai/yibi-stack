@@ -214,6 +214,25 @@ def test_approved_head_that_moved_before_merge_is_not_merged(tmp_path: Path) -> 
 # ---------------------------------------------------------------- 起點
 
 
+def test_head_moving_while_waiting_for_the_manual_merge_is_blocked(tmp_path: Path) -> None:
+    """MERGED 階段自己也要 re-fetch：等人類手動 merge 的期間 head 被動過，不可繼續當作已核准。"""
+    world, store, config = scenario(tmp_path), new_store(tmp_path), make_config()
+    drive(
+        world,
+        store,
+        config,
+        stop_on=lambda r: r.phase is Phase.MERGED and r.status is Status.WAITING_HUMAN,
+    )
+    assert store.load().pause["reason"] == "awaiting_manual_merge"  # type: ignore[union-attr]
+    world.external_push()  # 人類還沒 merge，別人又推了新 commit
+
+    res = run_once(world, store, config)
+
+    assert res.status is Status.BLOCKED
+    assert store.load().pause["reason"] == "stale_head"  # type: ignore[union-attr]
+    assert world.pr["state"] == "OPEN" and world.counts["human_merge"] == 0
+
+
 def test_refuses_to_run_on_the_base_branch(tmp_path: Path) -> None:
     world, store, config = scenario(tmp_path), new_store(tmp_path), make_config()
     world.branch = "main"

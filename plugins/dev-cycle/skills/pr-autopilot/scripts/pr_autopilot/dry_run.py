@@ -141,10 +141,20 @@ class RecordedComment:
 
 
 @dataclass(frozen=True)
+class ReviewedHead:
+    """pr-cycle-deep 貼在 PR 上的 checkpoint-final 留言所標記的「被 review 的 head」。"""
+
+    round: int
+    sha: str
+    at: str  # 該則 review 留言的時間
+
+
+@dataclass(frozen=True)
 class RecordedIssue:
     number: int
     created_at: str
     title: str
+    first_line: str = ""
 
 
 @dataclass(frozen=True)
@@ -166,6 +176,43 @@ class Recorded:
     changed_paths: tuple[str, ...]
     remote_branch_deleted: bool
     notes: tuple[str, ...] = field(default=())
+    reviewed_heads: tuple[ReviewedHead, ...] = field(default=())
+    local_branch_present: bool | None = None  # None：無法判斷（不在 git repo 內等）
+
+
+_CHECKPOINT = re.compile(r"<!--\s*checkpoint-final:(\{.*?\})\s*-->", re.DOTALL)
+
+
+def parse_reviewed_heads(comments: tuple[RecordedComment, ...]) -> tuple[ReviewedHead, ...]:
+    """從 review 留言的 checkpoint-final 標記取出「每一輪實際被 review 的 head」。
+
+    這是比 commit 數更好的證據：commit 不等於 push，也不等於被 review 過的 head。
+    缺欄位或 JSON 損壞的標記一律略過；同一輪只取第一則。
+    """
+    found: dict[int, ReviewedHead] = {}
+    for comment in comments:
+        match = _CHECKPOINT.search(comment.body)
+        if not match:
+            continue
+        try:
+            data = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        head, rnd = data.get("head"), data.get("review_round")
+        if isinstance(head, str) and head and isinstance(rnd, int) and rnd not in found:
+            found[rnd] = ReviewedHead(rnd, head, comment.at)
+    return tuple(found[r] for r in sorted(found))
+
+
+def _sim_heads(rec: Recorded) -> list[str]:
+    """模擬時使用的 head 序列：有 review 證據就用被 review 的 head，否則退回 commit 序列。"""
+    if rec.reviewed_heads:
+        out: list[str] = []
+        for rh in rec.reviewed_heads:
+            if not out or out[-1] != rh.sha:
+                out.append(rh.sha)
+        return out
+    return [h.sha for h in rec.heads]
 
 
 @dataclass(frozen=True)
@@ -186,6 +233,7 @@ class Report:
     assumed_approvals: list[str]
     differences: list[Difference]
     stopped: str | None = None
+    facts: list[str] = field(default_factory=list)
 
     def render(self) -> str:
         lines = [
@@ -203,6 +251,8 @@ class Report:
         lines += [f"- {k}: {v}" for k, v in self.planned.items()]
         lines += ["", "## 假設的人類核准（[assumed]，不是真實核准）", ""]
         lines += [f"- {a}" for a in self.assumed_approvals] or ["- （無）"]
+        lines += ["", "## 歷史事實（取自真實資料）", ""]
+        lines += [f"- {f}" for f in self.facts] or ["- （無）"]
         lines += ["", "## 與實際歷史的差異", ""]
         if not self.differences:
             lines.append("- （無）")
@@ -236,6 +286,7 @@ class _World:
 
     def __init__(self, rec: Recorded) -> None:
         self.rec = rec
+        self.heads = _sim_heads(rec)
         self.clock = _Clock()
         self.counts: dict[str, int] = {}
         self.remote: str | None = None
@@ -254,10 +305,10 @@ class _World:
 
     @property
     def total_fixes(self) -> int:
-        return max(0, len(self.rec.heads) - 1)
+        return max(0, len(self.heads) - 1)
 
     def local_head(self) -> str:
-        return self.rec.heads[self.local_idx].sha
+        return self.heads[self.local_idx]
 
     def view(self) -> PRView:
         rec = self.rec
@@ -343,7 +394,7 @@ class _Git:
         self.w.remote = self.w.local_head()
 
     def commits_ahead(self, base: str) -> int:
-        return len(self.w.rec.heads)
+        return len(self.w.heads)
 
     def changed_paths(self, base: str) -> list[str]:
         return list(self.w.rec.changed_paths)
@@ -355,7 +406,7 @@ class _Git:
         return None
 
     def is_ancestor(self, ancestor: str, descendant: str) -> bool:
-        order = [h.sha for h in self.w.rec.heads]
+        order = self.w.heads
         return (
             ancestor in order
             and descendant in order
@@ -392,7 +443,7 @@ class _Agent:
         req = w.agent_reqs[key]
         if req.kind in ("review_fix", "ci_fix"):
             w.fixes_done += 1
-            w.local_idx = min(w.local_idx + 1, len(w.rec.heads) - 1)
+            w.local_idx = min(w.local_idx + 1, len(w.heads) - 1)
             result = WorkResult(ok=True, payload={})
         elif req.kind == "aggregate":
             more = w.fixes_done < w.total_fixes
@@ -537,14 +588,22 @@ def simulate(rec: Recorded, *, work_dir: Path) -> Report:
         differences=[],
         stopped=stopped,
     )
-    report.differences = _differences(rec, report)
+    report.differences, report.facts = _differences(rec, report)
     return report
 
 
-def _differences(rec: Recorded, report: Report) -> list[Difference]:
+def _differences(rec: Recorded, report: Report) -> tuple[list[Difference], list[str]]:
     out: list[Difference] = []
+    facts: list[str] = []
     planned = report.planned
-    fixes = max(0, len(rec.heads) - 1)
+    sim = _sim_heads(rec)
+    fixes = max(0, len(sim) - 1)
+    evidence = "review 證據（checkpoint-final 標記）" if rec.reviewed_heads else "commit 數（推論）"
+    if rec.reviewed_heads:
+        reviewed = "、".join(f"round {r.round}: {r.sha[:8]}" for r in rec.reviewed_heads)
+        facts.append(
+            f"實際共 {len(rec.heads)} 個 commit；review 實際只跑在 {len(sim)} 個 head（{reviewed}）"
+        )
 
     if rec.retro_id is None:
         out.append(
@@ -566,49 +625,30 @@ def _differences(rec: Recorded, report: Report) -> list[Difference]:
                 "measured",
             )
         )
-    review_at = next((c.at for c in rec.comments if _REVIEW_COMMENT.search(c.body)), None)
-    ci_times = [at for checks in rec.checks_by_head.values() for _, _, at in checks if at]
-    if review_at and ci_times and review_at < min(ci_times):
-        out.append(
-            Difference(
-                "review_vs_ci_order",
-                "CI_GREEN 之後才開始 REVIEW_ROUND_N",
-                f"review 留言 {review_at} 早於 CI 最早完成 {min(ci_times)}",
-                "現行 pr-cycle-deep 先 review、CI 在 Step 9 才把關（D1）；本次依指定順序",
-                "measured",
-            )
-        )
+    out += _review_vs_ci(rec, facts)
+    out += _pre_review_iteration(rec)
     if fixes >= 2:
         out.append(
             Difference(
                 "bounded_rounds",
                 "第二輪仍有 blocking：停在 circuit breaker 等人類裁決，不開第三輪",
-                f"歷史上有 {fixes} 次修復 push（{len(rec.heads)} 個 head）",
-                "head 數是推論（commit 不等於 push），但已足以顯示會觸發有界迴圈的上限",
-                "inferred",
+                f"歷史上有 {fixes} 次修復 push（{len(sim)} 個 head；依據：{evidence}）",
+                "有界迴圈只允許第二輪之後再修一次、且不開第三輪",
+                "measured" if rec.reviewed_heads else "inferred",
             )
         )
-    if planned["push"] != len(rec.heads):
+    if planned["push"] != len(sim):
         out.append(
             Difference(
                 "push_count",
                 f"{planned['push']} 次 push",
-                f"{len(rec.heads)} 個 head（以 commit 數近似 push 數）",
-                "commit 數只是 push 次數的近似",
+                f"{len(sim)} 個 head（依據：{evidence}）",
+                "head 數只是 push 次數的近似（一次 push 可能含多個 commit）",
                 "inferred",
             )
         )
     if rec.issues_after_merge:
-        nums = ", ".join(f"#{i.number}" for i in rec.issues_after_merge)
-        out.append(
-            Difference(
-                "followup_issue",
-                f"{planned['issue_create']} 張（dry-run 無法預測 deferred findings）",
-                f"merge 後建立了 {len(rec.issues_after_merge)} 張 issue：{nums}",
-                "autopilot 每個 PR 至多一張，且需 merge commit SHA 與首段來源標記",
-                "inferred",
-            )
-        )
+        out.append(_followup_issue_difference(rec, planned["issue_create"]))
     if not rec.remote_branch_deleted:
         out.append(
             Difference(
@@ -616,6 +656,17 @@ def _differences(rec: Recorded, report: Report) -> list[Difference]:
                 "CLEANED：核准後以 --only 只刪此 PR 的分支",
                 "遠端分支仍存在（merge 時沒有 --delete-branch，或之後被重建）",
                 "autopilot 只動本地分支與 worktree；遠端分支請用 gh pr merge --delete-branch",
+                "measured",
+            )
+        )
+    if rec.local_branch_present:
+        out.append(
+            Difference(
+                "cleanup",
+                "CLEANED：核准後以 --only 刪除此 PR 的本地分支（SAFE 才刪）",
+                f"本地分支 {rec.branch} 仍在（merge 之後沒有被清理）",
+                "autopilot 會在 CLEANED 請求 destructive_cleanup 核准；從 worktree 內執行時呼叫端"
+                "所在分支是 KEEP，需從主 repo 目錄清理",
                 "measured",
             )
         )
@@ -638,7 +689,94 @@ def _differences(rec: Recorded, report: Report) -> list[Difference]:
             "inferred",
         )
     )
+    return out, facts
+
+
+def _review_vs_ci(rec: Recorded, facts: list[str]) -> list[Difference]:
+    """review 與 CI 的先後（D1）。有 review 證據就逐 head 比；沒有才退回「最早的 review 留言」。"""
+    out: list[Difference] = []
+    if rec.reviewed_heads:
+        for rh in rec.reviewed_heads:
+            done = [at for _, _, at in rec.checks_by_head.get(rh.sha, ()) if at]
+            if not done:
+                continue
+            ci_done = max(done)
+            if rh.at < ci_done:
+                out.append(
+                    Difference(
+                        "review_vs_ci_order",
+                        "CI_GREEN 之後才開始 REVIEW_ROUND_N",
+                        f"round {rh.round} 的 review 留言 {rh.at} "
+                        f"早於 head {rh.sha[:8]} 的 CI 完成 {ci_done}",
+                        "現行 pr-cycle-deep 先 review、CI 在 Step 9 才把關（D1）；本次依指定順序",
+                        "measured",
+                    )
+                )
+            else:
+                facts.append(
+                    f"round {rh.round}：head {rh.sha[:8]} 的 CI 完成於 {ci_done}，"
+                    f"早於 review 留言 {rh.at}（review 前 CI 已跑完）"
+                )
+        return out
+    review_at = next((c.at for c in rec.comments if _REVIEW_COMMENT.search(c.body)), None)
+    ci_times = [at for checks in rec.checks_by_head.values() for _, _, at in checks if at]
+    if review_at and ci_times and review_at < min(ci_times):
+        out.append(
+            Difference(
+                "review_vs_ci_order",
+                "CI_GREEN 之後才開始 REVIEW_ROUND_N",
+                f"review 留言 {review_at} 早於 CI 最早完成 {min(ci_times)}",
+                "現行 pr-cycle-deep 先 review、CI 在 Step 9 才把關（D1）；本次依指定順序",
+                "measured",
+            )
+        )
     return out
+
+
+def _pre_review_iteration(rec: Recorded) -> list[Difference]:
+    """PR 建立之後、第一輪 review 之前還有幾個 commit。
+
+    只在「第一輪被 review 的 head」確實是這個 PR 的某個 commit 時才報：被 force-push 洗掉或沒有
+    review 證據時，不知道哪個 commit 才是 review 的對象，寧可不說。
+    """
+    if not rec.reviewed_heads:
+        return []
+    first = rec.reviewed_heads[0]
+    index = next((i for i, h in enumerate(rec.heads) if h.sha == first.sha), None)
+    if index is None or index < 1:
+        return []
+    return [
+        Difference(
+            "pre_review_iteration",
+            "PUSH 之後立刻進入 CI 與 REVIEW_ROUND_N",
+            f"PR 建立後、第一輪 review 之前還有 {index} 個 commit"
+            f"（{rec.heads[0].at} → {rec.heads[index].at}）",
+            "實際流程是先建 PR、繼續開發、準備好才開始 review；"
+            "autopilot 在 PUSH 後就會進入 review。"
+            "這類開發應在建 PR 之前（IMPLEMENT）完成，或由人類決定何時啟動 autopilot",
+            "measured",
+        )
+    ]
+
+
+def _followup_issue_difference(rec: Recorded, planned_issues: int) -> Difference:
+    issues = rec.issues_after_merge
+    nums = ", ".join(f"#{i.number}" for i in issues)
+    marker = f"來源：PR #{rec.pr}（merge commit {rec.merge_commit}）"
+    known = [i for i in issues if i.first_line]
+    matches = [i for i in known if i.first_line.startswith(marker)]
+    note = "autopilot 每個 PR 至多一張，且需 merge commit SHA 與首段來源標記"
+    if known and len(matches) == len(known):
+        note += "；實際 issue 首行符合 autopilot 的 probe 標記（resume 時認得出，不會重複建票）"
+    elif known:
+        note += "；實際 issue 首行不符 autopilot 的 probe 標記（resume 時認不出，可能重複建票）"
+    return Difference(
+        "followup_issue",
+        f"{planned_issues} 張（dry-run 無法預測 deferred findings）",
+        f"merge 後建立了 {len(issues)} 張 issue：{nums}",
+        note,
+        "inferred",
+    )
 
 
 # ------------------------------------------------------------------ 取得記錄
@@ -730,6 +868,8 @@ def fetch_recorded(shell: Shell, *, pr: int, repo: str) -> Recorded:
         changed_paths=tuple(f["path"] for f in data.get("files", []) if "path" in f),
         remote_branch_deleted=_branch_deleted(shell, repo, str(data["headRefName"])),
         notes=tuple(notes),
+        reviewed_heads=parse_reviewed_heads(comments),
+        local_branch_present=_local_branch_present(shell, str(data["headRefName"])),
     )
 
 
@@ -753,7 +893,12 @@ def _issues_after(
             pos += 1
     needle = re.compile(rf"(?<![\w/])#?{pr}\b")
     return tuple(
-        RecordedIssue(int(i["number"]), str(i.get("created_at", "")), str(i.get("title", "")))
+        RecordedIssue(
+            int(i["number"]),
+            str(i.get("created_at", "")),
+            str(i.get("title", "")),
+            first_line=str(i.get("body") or "").split("\n", 1)[0],
+        )
         for i in items
         if isinstance(i, dict)
         and "pull_request" not in i
@@ -761,6 +906,17 @@ def _issues_after(
         and f"PR #{pr}" in str(i.get("body") or "")
         and needle.search(str(i.get("body") or ""))
     )
+
+
+def _local_branch_present(shell: Shell, branch: str) -> bool | None:
+    """本地是否還有這個分支；不在 git repo 內或 git 不可用時回傳 None（未知，不當成 False）。"""
+    try:
+        result = shell.run(["git", "for-each-ref", "--format=%(refname)", f"refs/heads/{branch}"])
+    except FileNotFoundError:
+        return None
+    if result.returncode != 0:
+        return None
+    return bool(result.stdout.strip())
 
 
 def _branch_deleted(shell: Shell, repo: str, branch: str) -> bool:

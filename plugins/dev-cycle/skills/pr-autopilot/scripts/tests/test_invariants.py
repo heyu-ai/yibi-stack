@@ -152,6 +152,15 @@ def test_required_checks_must_be_present() -> None:
     assert "test" in v.detail
 
 
+def test_stable_polls_is_enforced_independently_of_the_settle_window() -> None:
+    """settle 視窗為 0 時，穩定次數仍要單獨成立（mutation 驗證抓到過兩者互相遮蔽）。"""
+    kw = {**KW, "settle_s": 0.0, "stable_polls": 3}
+    history = [obs(0, ("lint", "pass")), obs(1, ("lint", "pass"))]
+    assert ci_verdict(history, now=1.0, **kw).kind == "settling"
+    history.append(obs(2, ("lint", "pass")))
+    assert ci_verdict(history, now=2.0, **kw).kind == "green"
+
+
 def test_skipping_counts_as_passing() -> None:
     history = [obs(0, ("a", "pass"), ("b", "skipping")), obs(60, ("a", "pass"), ("b", "skipping"))]
     assert ci_verdict(history, now=60.0, **KW).kind == "green"
