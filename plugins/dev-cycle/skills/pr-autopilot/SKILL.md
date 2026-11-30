@@ -72,7 +72,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `13` | `blocked` | 需要排除的問題（`pause.reason`） | 回報原因，不要自行繞過；見 FAQ |
 | `14` | `abandoned` | 已認領的 PR 被關閉，或人類裁決 redesign | 停止 |
 | `75` | `paused_usage_limit` | 撞到額度上限，handover 已寫 | 額度恢復後再執行 `run` |
-| `2` | — | 參數、鎖、狀態檔損毀等錯誤 | 回報 `error`，**不得**刪除或改寫狀態檔 |
+| `2` | — | 參數、鎖、狀態檔損毀或非預期錯誤（stdout 仍是一行 JSON，traceback 在 stderr） | 回報 `error`，**不得**刪除或改寫狀態檔 |
 
 `run` 不會在行程裡干等：輪詢預算（`--poll-budget`，預設 90 秒）用完就回傳 `12`。預設刻意低於 Bash 工具
 預設 120 秒的 timeout；調高預算時要同時調高工具的 timeout，否則會被工具砍掉、拿不到 JSON 與退出碼。
@@ -155,7 +155,8 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 | `blocked: retries_exhausted` | 暫時性錯誤重試用盡。確認 GitHub 狀態後再 `run`，已落地的寫入會被 probe 認出，不會重複 |
 | `blocked: followup_conflict` | merge 之後 main 又改到同一處，修復差異無法乾淨套用，或本機已有不是本次產生的同名 `followup/` 分支；需要人類手動整合或改名 |
 | `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` 後再 `run`（findings 併入 follow-up issue；分支上若有未推送的 commit 也不搬，SHA 記在 evidence 的 `abandoned_commit`） |
-| `blocked: invalid_data` | agent 結果檔或 gh 輸出格式不符（`blocking`／`deferred` 必須是字串陣列）。修正結果檔後再 `run` |
+| `blocked: invalid_data` | agent 結果檔格式不符（非 UTF-8、非合法 JSON，或 `blocking`／`deferred` 不是字串陣列）。修正結果檔後再 `run` |
+| `blocked: fatal_error` | 指令或環境錯誤（gh／git 失敗、gh 輸出格式不符、detached HEAD、檔案讀寫失敗等），看 `pause.detail`；排除後再 `run` |
 | `blocked: ci_fix_limit` | CI 自動派修已達上限（`max_ci_fixes`，固定預設 3，CLI 目前無法調整）。人類修好並推送後 `accept-head` |
 | `waiting_human: no_successful_voice` | 所有聲部都失敗或不可用。排除原因（看 `<state_dir>/jobs/<job>/stdout.log`，重派時會覆寫）後再 `run`，失敗的聲部會重派；人類以 `mark-unavailable` 宣告的聲部不重派 |
 | `blocked: cleanup_failed` | `pause.detail` 是 `clean_wt.sh` 的錯誤。排除原因後再 `run` 會重新執行清理；清理清單若已改變，需要重新核准 |

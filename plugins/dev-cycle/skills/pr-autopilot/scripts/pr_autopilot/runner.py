@@ -143,6 +143,10 @@ class Runner:
             self._halt_quietly(Status.BLOCKED, "invalid_data", detail=str(exc))
         except (GhError, CleanupError) as exc:
             self._halt_quietly(Status.BLOCKED, "fatal_error", detail=str(exc))
+        except InvariantViolation:
+            raise  # 程式 bug：不寫狀態，由 CLI 回報
+        except (RuntimeError, ValueError, OSError) as exc:  # adapter 的環境與資料錯誤
+            self._halt_quietly(Status.BLOCKED, "fatal_error", detail=f"{type(exc).__name__}: {exc}")
 
     def _halt_quietly(
         self,

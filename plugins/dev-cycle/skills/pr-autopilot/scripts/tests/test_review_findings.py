@@ -35,7 +35,7 @@ from pr_autopilot.ports import (
     WorkResult,
 )
 from pr_autopilot.retry import classify
-from pr_autopilot.runner import Runner, RunResult
+from pr_autopilot.runner import InvariantViolation, Runner, RunResult
 from pr_autopilot.state import State, StateStore, Status
 from test_adapters_git import World as GitWorld
 from test_adapters_git import sh, write_commit
@@ -848,3 +848,55 @@ def test_every_outstanding_voice_can_be_marked_one_after_another(tmp_path: Path)
 
     assert state.pause is None and state.status is Status.RUNNING
     assert {j["state"] for j in state.reviewers["1"].values()} == {"unavailable"}
+
+
+# ------------------------------------------------------------ I9 例外不穿過 runner 與 CLI
+
+
+@needs_git
+def test_a_detached_head_blocks_instead_of_raising(tmp_path: Path) -> None:
+    repo = GitWorld(tmp_path)
+    sh("checkout", "--detach", cwd=repo.work)
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    ports = dataclasses.replace(world.ports(), git=MirrorGit(repo, world))
+
+    try:
+        result = run(store, ports)
+    except RuntimeError as exc:
+        pytest.fail(f"例外穿出 runner：{exc}")
+
+    assert (result.status, result.reason) == (Status.BLOCKED, "fatal_error")
+    assert "detached" in (load(store).pause or {})["detail"]
+
+
+@pytest.mark.parametrize("error", [ValueError("壞值"), OSError("磁碟滿了")])
+def test_adapter_errors_are_saved_as_blocked(tmp_path: Path, error: Exception) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    world.fault("agent.submit", error)
+
+    try:
+        result = run(store, world.ports())
+    except (ValueError, OSError) as exc:
+        pytest.fail(f"例外穿出 runner：{exc}")
+
+    assert (result.status, result.reason) == (Status.BLOCKED, "fatal_error")
+    assert load(store).status is Status.BLOCKED
+
+
+@pytest.mark.parametrize("error", [KeyError("number"), InvariantViolation("bug")])
+def test_the_cli_reports_unexpected_errors_as_json(tmp_path: Path, error: Exception) -> None:
+    world = FakeWorld(tmp_path, commits=0)
+    world.fault("agent.submit", error)
+    out = io.StringIO()
+
+    try:
+        code = cli.main(
+            ["run", "--branch", BRANCH, "--repo", REPO, "--state-dir", str(tmp_path / "s")],
+            ports_factory=lambda _config: world.ports(),
+            out=out,
+        )
+    except (KeyError, InvariantViolation) as exc:
+        pytest.fail(f"CLI 沒有輸出 JSON：{exc!r}")
+
+    assert code == 2
+    assert type(error).__name__ in json.loads(out.getvalue().strip().splitlines()[-1])["error"]

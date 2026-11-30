@@ -14,6 +14,7 @@ import re
 import shlex
 import sys
 import time
+import traceback
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
@@ -527,5 +528,10 @@ def main(
         _emit(out, {"error": f"state is locked（lock）：{exc}"})
         return EXIT["error"]
     except (StateCorruptError, GhError, ApprovalRequired, ForbiddenCommand, ValueError) as exc:
+        _emit(out, {"error": f"{type(exc).__name__}: {exc}"})
+        return EXIT["error"]
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        # 輸出契約：任何失敗 stdout 都要有一行 JSON；traceback 留在 stderr
+        traceback.print_exc(file=sys.stderr)
         _emit(out, {"error": f"{type(exc).__name__}: {exc}"})
         return EXIT["error"]
