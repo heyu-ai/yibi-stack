@@ -364,7 +364,7 @@ class ReplayGateway:
         return 1
 
     def create_followup(
-        self, key: str, source_ref: str, paths: list[str], findings: list[Finding]
+        self, key: str, base_ref: str, source_ref: str, findings: list[Finding]
     ) -> int:
         self.followups.append(key)
         return 1

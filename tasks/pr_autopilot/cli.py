@@ -15,10 +15,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import click
+from pydantic import ValidationError
 
 from .._paths import RUNTIME_DIR
 from .errors import PermanentError
-from .models import Status
+from .models import Finding, Status
 
 if TYPE_CHECKING:
     from .runner import Autopilot
@@ -232,6 +233,11 @@ def report_job(
     if not (d / "spec.json").is_file():
         raise click.ClickException(f"找不到已派發的 job：{key}")
     findings = json.loads(findings_file.read_text(encoding="utf-8")) if findings_file else []
+    try:
+        for f in findings:
+            Finding.model_validate(f)  # 壞資料不可落地：之後每個 tick 都會讀到它
+    except ValidationError as e:
+        raise click.ClickException(f"findings 格式不符：{e}") from e
     payload = {
         "status": job_status,
         "findings": findings,

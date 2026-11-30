@@ -71,6 +71,21 @@ class TestStore:
         with s.lock("acme/widgets", 7):
             pass
 
+    def test_pauto_st_107_tmp_name_is_unique_per_save(self, tmp_path: Path) -> None:
+        """PAUTO-ST-107: 暫存檔名每次 save 都不同（兩個 writer 不會踩同一個 tmp）"""
+        s = StateStore(tmp_path)
+        seen: list[str] = []
+        real = os.replace
+
+        def spy(src: object, dst: object) -> None:
+            seen.append(str(src))
+            real(src, dst)  # type: ignore[arg-type]
+
+        with patch("tasks.pr_autopilot.store.os.replace", side_effect=spy):
+            s.save(make_state())
+            s.save(make_state())
+        assert len(seen) == 2 and seen[0] != seen[1]
+
     def test_pauto_st_105_schema_version_checked(self, tmp_path: Path) -> None:
         """PAUTO-ST-105: schema_version 不符 → StateCorruptError"""
         s = StateStore(tmp_path)

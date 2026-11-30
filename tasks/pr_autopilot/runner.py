@@ -155,6 +155,10 @@ class Autopilot:
     def approve(self, pr: int, gate: str, by: str = "human", command: str = "") -> Approval:
         if gate not in KNOWN_GATES:
             raise PermanentError(f"未知的 gate：{gate}（可用：{sorted(KNOWN_GATES)}）")
+        with self.store.lock(self.repo, pr):
+            return self._approve_locked(pr, gate, by, command)
+
+    def _approve_locked(self, pr: int, gate: str, by: str, command: str) -> Approval:
         st = self.store.load(self.repo, pr)
         scope = ""
         if gate == "cleanup":
@@ -169,6 +173,10 @@ class Autopilot:
         return a
 
     def waive_reviewer(self, pr: int, voice: str) -> None:
+        with self.store.lock(self.repo, pr):
+            self._waive_locked(pr, voice)
+
+    def _waive_locked(self, pr: int, voice: str) -> None:
         st = self.store.load(self.repo, pr)
         job = st.reviewers.get(str(st.round), {}).get(voice)
         if job is None:
@@ -178,6 +186,10 @@ class Autopilot:
 
     def accept_head(self, pr: int) -> RunState:
         """人類確認接受遠端目前的 head：更新已知 head 並重新驗證 CI（核准已在偵測到時作廢）。"""
+        with self.store.lock(self.repo, pr):
+            return self._accept_head_locked(pr)
+
+    def _accept_head_locked(self, pr: int) -> RunState:
         st = self.store.load(self.repo, pr)
         snap = self._retry(lambda: self.g.fetch_pr(pr))
         st.head_sha = snap.head_sha
@@ -193,6 +205,10 @@ class Autopilot:
         gate = classify_command(command)
         if gate is None:
             return
+        with self.store.lock(self.repo, pr):  # 單次核准會被消耗並寫回，必須與 run 互斥
+            self._authorize_locked(pr, command, gate)
+
+    def _authorize_locked(self, pr: int, command: str, gate: str) -> None:
         st = self.store.load(self.repo, pr)
         a = st.approvals.get(gate)
         if a is None or a.head_sha != st.head_sha:
@@ -297,7 +313,7 @@ class Autopilot:
         open_blocking = [f for f in st.findings if f.status == FindingStatus.OPEN and f.blocking]
         if open_blocking and st.phase in _REVIEW_PHASES:
             st.merged_during_review = True
-            return self._followup(st, "", [], open_blocking)
+            return self._followup(st, "", "", open_blocking)
         return _Advance(Phase.MERGED)
 
     def _preflight(self, st: RunState) -> _Outcome:
@@ -404,9 +420,19 @@ class Autopilot:
         if any(c.bucket == "pending" for c in checks):
             return _Wait("ci_pending")
         st.ci_runs[-1].conclusion = "pass"
-        nxt = st.evidence.get("review", {}).get("next_round", st.round or 1)
-        st.round = int(nxt)
+        nxt = int(st.evidence.get("review", {}).get("next_round", st.round or 1))
+        if nxt > self.policy.max_review_rounds:
+            return _Human("circuit_breaker")  # 輪數已用滿，不可讓新程式碼無審查直通核准
+        st.round = nxt
         return _Advance(Phase.REVIEW_ROUND)
+
+    def _round_reviewed(self, st: RunState) -> bool:
+        jobs = st.reviewers.get(str(st.round), {})
+        return (
+            st.round > 0
+            and bool(jobs)
+            and all(j.status != JobStatus.DISPATCHED for j in jobs.values())
+        )
 
     def _absorb(self, st: RunState, findings: list[Finding]) -> None:
         by_id = {f.id: f for f in st.findings}
@@ -478,7 +504,7 @@ class Autopilot:
         if not blocking:
             return _Advance(Phase.CONVERGED)
         if merged:
-            return self._followup(st, "", [], blocking)
+            return self._followup(st, "", "", blocking)
         if st.round >= self.policy.max_review_rounds:
             return _Human("circuit_breaker")
         st.evidence["FIXES_PUSHED"] = {
@@ -496,14 +522,16 @@ class Autopilot:
         return "\n".join(lines)
 
     def _followup(
-        self, st: RunState, source_ref: str, paths: list[str], findings: list[Finding]
+        self, st: RunState, base_ref: str, source_ref: str, findings: list[Finding]
     ) -> _Outcome:
         """I4：PR 已 merge，剩餘修正移到「從最新 main 建立」的新 PR；以 deterministic key 冪等。"""
         key = f"pr{st.pr}-followup"
         existing = self._retry(lambda: self.g.find_followup(key))
         if existing is None:
             self._note(st, f"followup:{key}", "intent")
-            existing = self._retry(lambda: self.g.create_followup(key, source_ref, paths, findings))
+            existing = self._retry(
+                lambda: self.g.create_followup(key, base_ref, source_ref, findings)
+            )
         for f in findings:
             f.status = FindingStatus.FOLLOWUP
         st.followup = Followup(key=key, pr=existing, finding_ids=[f.id for f in findings])
@@ -528,13 +556,16 @@ class Autopilot:
         fixed = [f for f in st.findings if f.id in ev.get("findings", [])]
         if merged:
             st.merged_during_review = True
-            return self._followup(st, job.new_head, snap.files, fixed)
+            return self._followup(st, st.head_sha, job.new_head, fixed)
         if (h := self._push_if_needed(st, snap)) is not None:
             return h
         for f in fixed:
             f.status = FindingStatus.FIXED
         if kind == "ci":
             st.ci_fix_count += 1
+            if self._round_reviewed(st):  # 已審過一輪：cifix 的新程式碼必須再過一輪 review
+                rev = st.evidence.setdefault("review", {})
+                rev["next_round"] = max(int(rev.get("next_round", 0)), st.round + 1)
         return _Advance(Phase.CI_REGISTERED)
 
     def _converged(self, st: RunState) -> _Outcome:

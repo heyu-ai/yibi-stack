@@ -92,11 +92,28 @@ class GhGateway:
     def _git(self, *args: str) -> str:
         return self._run(["git", "-C", str(self.root), *args]).strip()
 
-    def _api(self, path: str) -> Any:
-        out = self._run(["gh", "api", "--paginate", f"repos/{self.repo}/{path}"])
-        # --paginate 會把多頁 JSON 陣列串接成 `][` ：合併後再解析
-        merged = re.sub(r"\]\s*\[", ",", out.strip())
-        return json.loads(merged or "[]")
+    @staticmethod
+    def _loads(text: str, what: str) -> Any:
+        """解析失敗一律是 PermanentError（轉 needs_human），不讓 JSONDecodeError 穿出 runner。"""
+        try:
+            return json.loads(text or "null")
+        except json.JSONDecodeError as e:
+            raise PermanentError(f"{what} 不是合法 JSON：{e}") from e
+
+    def _pages(self, path: str) -> list[Any]:
+        """`gh api --paginate --slurp`：回傳「每頁一個元素」的陣列，不用 regex 切串接的 JSON。"""
+        out = self._run(["gh", "api", "--paginate", "--slurp", f"repos/{self.repo}/{path}"])
+        pages = self._loads(out, f"gh api {path}")
+        if not isinstance(pages, list):
+            raise PermanentError(f"gh api {path} 預期回傳頁陣列")
+        return pages
+
+    def _api(self, path: str) -> list[Any]:
+        """端點回傳陣列時，把所有頁攤平成單一清單。"""
+        items: list[Any] = []
+        for page in self._pages(path):
+            items.extend(page if isinstance(page, list) else [page])
+        return items
 
     # ---------------------------------------------------------------- read
 
@@ -114,7 +131,7 @@ class GhGateway:
         fields = (
             "number,state,headRefOid,headRefName,baseRefName,isDraft,mergeable,mergeCommit,files"
         )
-        d = json.loads(self._gh("pr", "view", str(pr), "--json", fields))
+        d = self._loads(self._gh("pr", "view", str(pr), "--json", fields), "gh pr view")
         mc = d.get("mergeCommit") or {}
         return PRSnapshot(
             number=d["number"],
@@ -133,13 +150,9 @@ class GhGateway:
 
         尚未註冊時 API 回 total_count=0，這裡回空清單——**不是**失敗。legacy commit status 不納入。
         """
-        out = self._run(
-            ["gh", "api", "--paginate", f"repos/{self.repo}/commits/{head_sha}/check-runs"]
-        )
         runs: list[dict[str, Any]] = []
-        for chunk in re.split(r"(?<=\})\s*(?=\{)", out.strip()):
-            if chunk:
-                runs.extend(json.loads(chunk).get("check_runs", []))
+        for page in self._pages(f"commits/{head_sha}/check-runs"):
+            runs.extend(page.get("check_runs", []))
         snaps = []
         for r in runs:
             if r.get("status") != "completed":
@@ -170,7 +183,7 @@ class GhGateway:
         out = self._gh(
             "issue", "list", "--state", "all", "--limit", "200", "--json", "number,body,author"
         )
-        for i in json.loads(out or "[]"):
+        for i in self._loads(out, "gh issue list") or []:
             author = (i.get("author") or {}).get("login")
             if author == me and marker in (i.get("body") or ""):
                 return int(i["number"])
@@ -183,7 +196,7 @@ class GhGateway:
             "pr", "list", "--head", f"autopilot/{key}", "--state", "all",
             "--json", "number,headRepositoryOwner",
         )  # fmt: skip
-        for item in json.loads(out or "[]"):
+        for item in self._loads(out, "gh pr list") or []:
             if (item.get("headRepositoryOwner") or {}).get("login") == owner:
                 return int(item["number"])
         return None
@@ -198,7 +211,7 @@ class GhGateway:
         try:
             return bool(json.loads(out or "[]"))
         except json.JSONDecodeError:
-            return bool(out.strip())
+            return bool(out.strip())  # 非 JSON 輸出：有內容即視為已有紀錄（保守，不重複寫 retro）
 
     def cleanup_report(self, pr: int) -> list[str]:
         out = self._run(["bash", str(self.clean_wt)])
@@ -231,23 +244,38 @@ class GhGateway:
         return int(m.group(1))
 
     def create_followup(
-        self, key: str, source_ref: str, paths: list[str], findings: list[Finding]
+        self, key: str, base_ref: str, source_ref: str, findings: list[Finding]
     ) -> int:
-        """新分支從最新 origin/main 建（逐檔 checkout，不 cherry-pick）；開 draft PR。"""
+        """從最新 origin/main 建新分支，只套用 `base_ref..source_ref`（修正本身）的差異，開 draft。
+
+        不能逐檔 `checkout <source_ref> -- <path>`：那搬的是 ref 時間點的整個檔案，會把 PR merge
+        之後 main 上別人的改動靜默蓋回去。用 3-way apply；有衝突就 PermanentError（轉人工），
+        並保留 worktree 供檢查（不自動刪除，rule 15）。重跑安全：分支已有 commit 就不重套。
+        `base_ref`／`source_ref` 皆空代表只有 findings、沒有程式碼：建空 commit。
+        """
         branch = f"autopilot/{key}"
         wt = self.root / ".claude" / "worktrees" / key
         self._git("fetch", "origin", "main")
         if not wt.is_dir():
             self._git("worktree", "add", str(wt), "-b", branch, "origin/main")
 
-        def run(*a: str) -> str:
-            return self._run(["git", "-C", str(wt), *a])
+        def run(*a: str, input_text: str | None = None) -> str:
+            return self._run(["git", "-C", str(wt), *a], input_text).strip()
 
-        for p in paths:
-            run("checkout", source_ref, "--", p)
-        run("add", "-A")
-        run("commit", "--allow-empty", "-m", f"chore: autopilot follow-up for {key}")
-        run("push", "origin", f"{branch}:{branch}")  # explicit refspec
+        if int(run("rev-list", "--count", "origin/main..HEAD")) == 0:
+            if base_ref and source_ref:
+                patch = self._run(
+                    ["git", "-C", str(self.root), "diff", "--binary", base_ref, source_ref]
+                )
+                if patch.strip():
+                    try:
+                        run("apply", "--3way", "--index", "-", input_text=patch)
+                    except PermanentError as e:
+                        raise PermanentError(
+                            f"follow-up 的修正無法乾淨套用到最新 main（已保留 {wt} 供檢查）：{e}"
+                        ) from e
+            run("commit", "--allow-empty", "-m", f"chore: autopilot follow-up for {key}")
+        run("push", "origin", f"{branch}:{branch}")  # explicit refspec；已是最新時為 no-op
         body = "## 來源\n\n審查途中原 PR 已 merge，剩餘修正移到此 PR。\n\n" + "\n".join(
             f"- [{f.severity}] {f.id} {f.title}" for f in findings
         )
@@ -280,14 +308,21 @@ class GhGateway:
         res = d / "result.json"
         if not res.is_file():
             return JobSnapshot(key=key, status=JobStatus.DISPATCHED)
-        data = json.loads(res.read_text(encoding="utf-8"))
-        return JobSnapshot(
-            key=key,
-            status=JobStatus(data.get("status", "failed")),
-            findings=[Finding.model_validate(f) for f in data.get("findings", [])],
-            new_head=data.get("new_head", ""),
-            usage_limit=bool(data.get("usage_limit", False)),
-        )
+        try:
+            data = json.loads(res.read_text(encoding="utf-8"))
+            return JobSnapshot(
+                key=key,
+                status=JobStatus(data.get("status", "failed")),
+                findings=[Finding.model_validate(f) for f in data.get("findings", [])],
+                new_head=data.get("new_head", ""),
+                usage_limit=bool(data.get("usage_limit", False)),
+            )
+        except (
+            OSError,
+            ValueError,
+            AttributeError,
+        ) as e:  # JSONDecodeError／ValidationError 皆為 ValueError
+            raise PermanentError(f"job {key} 的 result.json 無法解析：{e}") from e
 
     def cleanup_apply(self, items: list[str]) -> list[str]:
         argv = ["bash", str(self.clean_wt), "--apply", "--base", "main", "--stale-days", "30"]

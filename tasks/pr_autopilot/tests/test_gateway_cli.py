@@ -6,9 +6,11 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from click.testing import CliRunner, Result
 
 from tasks.pr_autopilot.cli import cli
+from tasks.pr_autopilot.errors import PermanentError
 from tasks.pr_autopilot.gh_gateway import GhGateway
 from tasks.pr_autopilot.models import JobStatus, RunState
 from tasks.pr_autopilot.store import StateStore
@@ -37,11 +39,11 @@ class TestChecks:
     def test_pauto_gw_001_zero_check_runs_is_empty_not_failure(self, tmp_path: Path) -> None:
         """PAUTO-GW-001: API 回 total_count=0（尚未註冊）→ 空清單"""
         gw = make_gw(tmp_path)
-        with patch.object(gw, "_run", return_value='{"total_count":0,"check_runs":[]}'):
+        with patch.object(gw, "_run", return_value='[{"total_count":0,"check_runs":[]}]'):
             assert gw.list_checks(1, "abc") == []
 
     def test_pauto_gw_002_paginated_pages_and_bucket_mapping(self, tmp_path: Path) -> None:
-        """PAUTO-GW-002: 多頁串接的 JSON 都被讀到；status／conclusion 對映到 bucket"""
+        """PAUTO-GW-002: --slurp 的多頁陣列都被讀到；status／conclusion 對映到 bucket"""
         page1 = {
             "check_runs": [run(1, "a", "completed", "success"), run(2, "b", "in_progress", None)]
         }
@@ -52,9 +54,56 @@ class TestChecks:
             ]
         }
         gw = make_gw(tmp_path)
-        with patch.object(gw, "_run", return_value=json.dumps(page1) + json.dumps(page2)):
+        with patch.object(gw, "_run", return_value=json.dumps([page1, page2])):
             got = {c.name: c.bucket for c in gw.list_checks(1, "abc")}
         assert got == {"a": "pass", "b": "pending", "c": "fail", "d": "cancel"}
+
+
+class TestParseRobustness:
+    """code review：解析失敗必須是 PermanentError（轉 needs_human），不讓 JSONDecodeError 穿出。"""
+
+    def test_pauto_gw_050_braces_inside_strings_do_not_break_pages(self, tmp_path: Path) -> None:
+        """PAUTO-GW-050: check-run 文字含 `} {`／`}{` 不會切壞 JSON（改用 --slurp 的頁陣列）"""
+        gw = make_gw(tmp_path)
+        run_obj = run(1, "a", "completed", "success")
+        run_obj["output"] = {"summary": "fn() {} {x} {y} } { z"}
+        pages = [{"check_runs": [run_obj]}, {"check_runs": [run(2, "b", "completed", "failure")]}]
+        with patch.object(gw, "_run", return_value=json.dumps(pages)) as m:
+            got = {c.name: c.bucket for c in gw.list_checks(1, "abc")}
+        assert got == {"a": "pass", "b": "fail"}
+        assert "--slurp" in m.call_args.args[0]
+
+    def test_pauto_gw_051_malformed_json_is_permanent_error(self, tmp_path: Path) -> None:
+        """PAUTO-GW-051: gh 回傳壞 JSON → PermanentError"""
+        gw = make_gw(tmp_path)
+        with (
+            patch.object(gw, "_run", return_value="{not json"),
+            pytest.raises(PermanentError),
+        ):
+            gw.list_checks(1, "abc")
+
+    def test_pauto_gw_052_invalid_result_json_is_permanent_error(self, tmp_path: Path) -> None:
+        """PAUTO-GW-052: result.json 的 findings 缺欄位 → PermanentError，不是 ValidationError"""
+        gw = make_gw(tmp_path)
+        gw.dispatch_job("k", {"kind": "review"})
+        d = tmp_path / "jobs" / "k"
+        (d / "result.json").write_text(
+            json.dumps({"status": "done", "findings": [{"id": "F1"}]}), encoding="utf-8"
+        )
+        with pytest.raises(PermanentError):
+            gw.job("k")
+
+    def test_pauto_gw_053_report_job_rejects_invalid_findings(self, tmp_path: Path) -> None:
+        """PAUTO-GW-053: report-job 寫檔前驗證 findings，壞資料不會落地毒害之後每個 tick"""
+        gw = GhGateway(REPO, tmp_path, tmp_path / "s" / "jobs" / "acme-widgets")
+        gw.dispatch_job("k", {"kind": "review"})
+        bad = tmp_path / "bad.json"
+        bad.write_text(json.dumps([{"id": "F1"}]), encoding="utf-8")
+        res = invoke(
+            tmp_path, "report-job", "--key", "k", "--status", "done", "--findings-file", str(bad)
+        )
+        assert res.exit_code != 0
+        assert gw.job("k") is not None and gw.job("k").status == JobStatus.DISPATCHED  # type: ignore[union-attr]
 
 
 class TestMarkerSpoofing:

@@ -9,6 +9,7 @@ import pytest
 from tasks.pr_autopilot.errors import (
     ApprovalRequired,
     PermanentError,
+    RunnerBusyError,
     TransientError,
     UsageLimitError,
 )
@@ -20,7 +21,7 @@ from tasks.pr_autopilot.models import (
     Severity,
     Status,
 )
-from tasks.pr_autopilot.tests.fakes import PR, FakeGateway
+from tasks.pr_autopilot.tests.fakes import PR, REPO, FakeGateway
 from tasks.pr_autopilot.tests.helpers import World, drive, phases_visited, step_until
 
 HAPPY_EFFECTS = {
@@ -244,6 +245,7 @@ class TestMidReviewMerge:
         assert w.gw.pushes == [("feat/x", "h1")]
         assert len(w.gw.followups) == 1
         assert w.gw.followups[0]["source_ref"] == "h2"
+        assert w.gw.followups[0]["base_ref"] == "h1"  # 只搬「修正本身」：h1..h2 的差異，不是整檔
         assert w.state().phase == Phase.CLEANED
 
 
@@ -306,6 +308,68 @@ class TestEntryChecks:
         w.ap.init(PR, adopt=True)
         drive(w)
         assert f"pr{PR}:implement" not in gw.dispatches
+
+
+class TestMutatorLocking:
+    """code review：會寫 state 的 API 必須與 run 互斥，否則更新會遺失、單次核准可能復活。"""
+
+    def test_pauto_st_130_mutators_refuse_while_runner_holds_lock(self, tmp_path: Path) -> None:
+        """PAUTO-ST-130: approve／waive／accept-head／authorize 在 runner 持鎖時一律拒絕"""
+        w = World(tmp_path)
+        step_until(
+            w, lambda s: s.phase == Phase.REVIEW_ROUND and s.round == 1 and bool(s.reviewers)
+        )
+        w.ap.approve(PR, "opaque_command", command="python3 -c 'x'")  # head 已確定才核准
+        with w.store.lock(REPO, PR):
+            with pytest.raises(RunnerBusyError):
+                w.ap.approve(PR, "merge")
+            with pytest.raises(RunnerBusyError):
+                w.ap.waive_reviewer(PR, "codex")
+            with pytest.raises(RunnerBusyError):
+                w.ap.accept_head(PR)
+            with pytest.raises(RunnerBusyError):
+                w.ap.authorize_command(PR, "python3 -c 'x'")
+        w.ap.authorize_command(PR, "python3 -c 'x'")  # 鎖釋放後可用，且核准仍在（未被誤消耗）
+
+    def test_pauto_st_131_non_gated_authorize_needs_no_lock(self, tmp_path: Path) -> None:
+        """PAUTO-ST-131: 不需核准的指令只讀 classify，不取鎖（hook 不被長時間 run 卡住）"""
+        w = World(tmp_path)
+        w.ap.init(PR)
+        with w.store.lock(REPO, PR):
+            w.ap.authorize_command(PR, "git status")
+
+
+class TestCiFixAfterConvergence:
+    def test_pauto_st_140_ci_fix_after_converged_is_reviewed_again(self, tmp_path: Path) -> None:
+        """PAUTO-ST-140: CONVERGED 後 CI 轉紅 → cifix 的新程式碼必須再過一輪 review 才能進核准"""
+        gw = FakeGateway()
+        gw.review_script = {}  # 第 1 輪就收斂
+        w = World(tmp_path, gw)
+        step_until(w, lambda s: s.phase == Phase.CONVERGED)
+        gw.bucket["h1"] = "fail"
+        drive(w)
+        assert f"pr{PR}:cifix:1" in gw.dispatches
+        assert f"pr{PR}:review:r2:codex" in gw.dispatches  # cifix 的 head 被重新審查
+        assert w.state().phase == Phase.CLEANED
+
+    def test_pauto_st_141_ci_fix_after_last_allowed_round_stops(self, tmp_path: Path) -> None:
+        """PAUTO-ST-141: 已用滿審查輪數後的 cifix 不再開新輪 → circuit_breaker，不無審查直通核准"""
+        w = World(tmp_path)
+        step_until(w, lambda s: s.phase == Phase.CONVERGED and s.round == 2)
+        w.gw.bucket["h2"] = "fail"
+        res = drive(w, human=False)
+        assert (res.status, res.reason) == (Status.NEEDS_HUMAN, "circuit_breaker")
+        assert not any(":review:r3:" in k for k in w.gw.dispatches)
+
+    def test_pauto_st_142_ci_fix_before_first_review_does_not_skip_round(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-ST-142: 第 1 輪 review 之前的 cifix 不增加輪數（仍是第 1 輪）"""
+        gw = FakeGateway()
+        gw.bucket["h1"] = "fail"
+        w = World(tmp_path, gw)
+        drive(w)
+        assert f"pr{PR}:review:r1:codex" in gw.dispatches
 
 
 class TestGateStrictness:

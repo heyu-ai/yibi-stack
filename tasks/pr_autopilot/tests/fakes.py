@@ -243,12 +243,12 @@ class FakeGateway:
         return n
 
     def create_followup(
-        self, key: str, source_ref: str, paths: list[str], findings: list[Finding]
+        self, key: str, base_ref: str, source_ref: str, findings: list[Finding]
     ) -> int:
         self._call("create_followup")
         self._effect_begin()
         self.followups.append(
-            {"key": key, "source_ref": source_ref, "paths": paths, "findings": findings}
+            {"key": key, "base_ref": base_ref, "source_ref": source_ref, "findings": findings}
         )
         n = 899 + len(self.followups)
         self._effect_end()
