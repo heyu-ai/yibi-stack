@@ -7,6 +7,7 @@ git 相關的缺陷用 **真實 git**（暫存 repo＋bare remote）驗證：記
 from __future__ import annotations
 
 import dataclasses
+import json
 import shutil
 from pathlib import Path
 from typing import Any
@@ -15,7 +16,7 @@ import pytest
 from fakes import BRANCH, PR_NUMBER, REPO, FakeWorld, make_config
 from harness import drive, new_store, run_once
 from pr_autopilot import resolve
-from pr_autopilot.adapters import GitCli, SubprocessShell
+from pr_autopilot.adapters import FileAgentWork, GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
 from pr_autopilot.ports import Ports
 from pr_autopilot.runner import Runner, RunResult
@@ -42,8 +43,9 @@ class MirrorGit(GitCli):
 
 def seed(store: StateStore, *, base: str = "main", **fields: Any) -> None:
     fields.setdefault("pr", PR_NUMBER)
+    fields.setdefault("branch", BRANCH)
     with store.lock():
-        store.save(State.new(repo=REPO, branch=BRANCH, base=base, **fields))
+        store.save(State.new(repo=REPO, base=base, **fields))
 
 
 def load(store: StateStore) -> State:
@@ -253,3 +255,46 @@ def test_rule_is_refused_unless_the_runner_is_waiting_for_a_ruling(
 
     with pytest.raises(ValueError, match="circuit_breaker"):
         resolve.rule_circuit_breaker(load(store), choice=choice, statement="先下", now=1.0)
+
+
+# ------------------------------------------------------------ K5 agent 交辦跨 PR
+
+
+def _fix_waiting(tmp_path: Path, work: Path, pr: int, branch: str) -> tuple[RunResult, Path]:
+    tmp_path.mkdir()
+    world, store = FakeWorld(tmp_path, commits=1), new_store(tmp_path)
+    world.branch = branch
+    head = world.local_head
+    world._new_pr(branch, head, number=pr)
+    fix = {"kind": "review_fix", "findings": [f"PR {pr} 的問題"], "seq": 1, "round": 1}
+    seed(
+        store,
+        pr=pr,
+        branch=branch,
+        head_sha=head,
+        round=1,
+        fix=fix,
+        fix_seq=1,
+        phase=Phase.FIXES_PUSHED,
+    )
+    ports = dataclasses.replace(world.ports(), agent=FileAgentWork(work))
+    try:
+        return run(store, ports, branch=branch), work
+    except ValueError as exc:
+        pytest.fail(f"PR {pr} 的修復交辦失敗：{exc}")
+
+
+def test_two_prs_in_one_repo_do_not_share_fix_work_items(tmp_path: Path) -> None:
+    work = tmp_path / "agent-work"
+    first, _ = _fix_waiting(tmp_path / "a", work, 101, "feat/x")
+    assert first.status is Status.WAITING_AGENT
+    request = next(work.glob("*.request.json"))
+    result_file = request.with_name(request.name.replace(".request.json", ".result.json"))
+    result_file.write_text(json.dumps({"ok": True, "payload": {}}), encoding="utf-8")
+
+    second, _ = _fix_waiting(tmp_path / "b", work, 102, "feat/y")
+
+    # 第二個 PR 有自己的請求，也不會讀到第一個 PR 的結果
+    assert second.status is Status.WAITING_AGENT, second
+    keys = {json.loads(f.read_text(encoding="utf-8"))["key"] for f in work.glob("*.request.json")}
+    assert len(keys) == 2, keys

@@ -264,7 +264,8 @@ def test_merge_is_handled_before_looking_at_the_current_checkout(tmp_path: Path)
     s = load(store)
     assert s.fix is not None and s.head_sha is not None
     fix = world._commit(s.head_sha)
-    world.agent_done[f"fix:{s.fix['seq']}"] = WorkResult(ok=True, payload={})
+    key = next(k for k in world.agent_requests if k.startswith("fix:"))
+    world.agent_done[key] = WorkResult(ok=True, payload={})
     world.external_merge()
     world.branch_heads[BRANCH] = fix
     world.branch, world.local_head = "main", s.head_sha

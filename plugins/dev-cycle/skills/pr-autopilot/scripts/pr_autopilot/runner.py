@@ -475,9 +475,14 @@ class Runner:
         fix = self.state.fix
         if not fix:
             return False
-        key = f"fix:{fix['seq']}"
+        key = self._fix_key(fix)
         res: WorkResult | None = self._read(lambda: self.ports.agent.collect(key))
         return res is not None and res.ok
+
+    def _fix_key(self, fix: dict[str, Any]) -> str:
+        """交辦目錄由同一個 repo 的所有 PR 共用，``seq`` 卻每個 PR 從 1 起算。"""
+        s = self.state
+        return f"fix:pr-{s.pr}:{s.branch}:{fix['seq']}"
 
     def _pending_findings(self) -> list[str]:
         s = self.state
@@ -1031,7 +1036,7 @@ class Runner:
         fix = s.fix
         if fix is None:
             raise InvariantViolation("FIXES_PUSHED 但沒有 fix 請求")
-        key = f"fix:{fix['seq']}"
+        key = self._fix_key(fix)
         self._submit(
             str(fix["kind"]),
             key,
