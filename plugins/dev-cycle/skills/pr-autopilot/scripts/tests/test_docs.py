@@ -10,7 +10,7 @@ from fakes import BRANCH, PR_NUMBER, REPO, FakeWorld, make_config
 from harness import new_store
 from pr_autopilot import cli
 from pr_autopilot.config import Config
-from pr_autopilot.phases import Phase
+from pr_autopilot.phases import TRANSITIONS, Phase
 from pr_autopilot.runner import Runner
 from pr_autopilot.state import State, Status
 
@@ -90,6 +90,9 @@ def test_ci_registered_is_documented_as_it_behaves(tmp_path: Path) -> None:
     assert re.search(r"^CI_REGISTERED\s+-> CI_GREEN\s*$", text, re.M)
     row = _row(text, "`CI_REGISTERED`")
     assert "至少註冊 1 個 check" in row and "穩定與否在 `CI_GREEN` 判定" in row
+    assert Phase.FIXES_PUSHED in TRANSITIONS[Phase.CI_REGISTERED]
+    assert "`CI_REGISTERED -> FIXES_PUSHED`" in text and "runner 不走這條" in text
+    assert "PREFLIGHT 查到 PR 已 merge -> MERGED（merged_mid_review=false）" in text
 
 
 def test_ci_fix_limit_recovery_runs_once_before_accept_head() -> None:

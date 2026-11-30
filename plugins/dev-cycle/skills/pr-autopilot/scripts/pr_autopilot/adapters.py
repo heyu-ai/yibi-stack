@@ -627,7 +627,8 @@ class GitCli:
             self._ok(["branch", name, sha])
             return sha
         finally:
-            # 只清理「這次呼叫剛建立」的暫時 worktree；移除失敗無害（detached），下次呼叫會再清
+            # 只清理「這次呼叫剛建立」的暫時 worktree；移除失敗或中途被殺只留下 detached worktree，
+            # 不占住分支（分支尚未建立時，下次呼叫會再清）
             self._run(["worktree", "remove", "--force", str(worktree)])
 
     def _wt(self, worktree: Path, args: list[str]) -> str:

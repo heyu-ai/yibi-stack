@@ -51,8 +51,12 @@ MERGE_APPROVAL  -> MERGED
 MERGED          -> RETRO_WRITTEN
 RETRO_WRITTEN   -> FOLLOWUPS_FILED
 FOLLOWUPS_FILED -> CLEANED
-任何 PREFLIGHT..MERGE_APPROVAL 之間偵測到 live MERGED -> MERGED（merged_mid_review=true）
+PREFLIGHT 查到 PR 已 merge -> MERGED（merged_mid_review=false）
+任何 PUSH..MERGE_APPROVAL 之間偵測到 live MERGED -> MERGED（merged_mid_review=true）
 ```
+
+上表是 runner 實際走的路徑。`phases.TRANSITIONS` 另外允許 `CI_REGISTERED -> FIXES_PUSHED`，
+但 runner 不走這條：CI 失敗一律在 `CI_GREEN` 判定。
 
 `status`（與 phase 正交）：`running`｜`waiting_human`｜`waiting_agent`｜`waiting_external`｜`paused_usage_limit`｜
 `blocked`｜`abandoned`｜`done`。phase 回答「做到哪」，status 回答「現在為什麼停」。
