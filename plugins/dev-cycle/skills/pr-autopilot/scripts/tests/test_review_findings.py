@@ -156,3 +156,35 @@ def test_followup_carries_non_ascii_files_too(tmp_path: Path) -> None:
 
     assert load(store).followup is not None, load(store).pause
     assert {"plain.txt", "說明.txt"} <= _tree(repo, "followup/pr-101-fixes")
+
+
+# ------------------------------------------------------------ K3 本機分支落在 base 上
+
+
+def _merged_after_fix_was_reported_done(tmp_path: Path) -> tuple[FakeWorld, StateStore, str]:
+    """修復已回報完成、尚未推送時 PR 被 merge。回傳的 str 是已推送（也是被 merge）的 head。"""
+    world, store = FakeWorld(tmp_path, pr_exists=True), new_store(tmp_path)
+    world.agent_latency_polls = 0
+    pushed = world.local_head
+    fix = {"kind": "review_fix", "findings": ["F1"], "seq": 1, "round": 1}
+    seed(store, head_sha=pushed, round=1, fix=fix, fix_seq=1, phase=Phase.FIXES_PUSHED)
+    world.external_merge()
+    return world, store, pushed
+
+
+@pytest.mark.parametrize("local", ["old_base", "new_base_descending_from_pushed"])
+def test_a_local_branch_sitting_on_the_base_does_not_count_as_a_delivered_fix(
+    tmp_path: Path, local: str
+) -> None:
+    world, store, pushed = _merged_after_fix_was_reported_done(tmp_path)
+    if local == "new_base_descending_from_pushed":  # merge commit：base tip 是 pushed 的後代
+        world.parent[world.origin_main] = pushed
+        reset_to = world.origin_main
+    else:
+        reset_to = "b0"
+    # agent 回報完成之後（修復 commit 已建立），本機分支被重設到 base
+    world.on("github.view_pr", lambda w: setattr(w, "local_head", reset_to), nth=1)
+
+    result = run(store, world.ports())
+
+    assert (result.status, result.reason) == (Status.BLOCKED, "followup_source_unverified")

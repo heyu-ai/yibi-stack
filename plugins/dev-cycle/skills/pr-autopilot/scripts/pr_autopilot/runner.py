@@ -460,12 +460,16 @@ class Runner:
         local: str | None = self._read(lambda: git.local_branch_sha(s.branch))
         if local is None or local == pushed:
             return None, False
-        base_ref = f"origin/{s.base}"
-        if local == live.head_sha or self._read(lambda: git.is_ancestor(local, base_ref)):
+        # 先要求 local 是已推送 head 的後代：退回 base 或分岔的分支不能證明任何修復
+        if not self._read(lambda: git.is_ancestor(pushed, local)):
+            return None, False
+        if local == live.head_sha:
             return None, True
-        if self._read(lambda: git.is_ancestor(pushed, local)):
-            return local, False
-        return None, False
+        # 後代卻落在 base 上、又不是被 merge 的 head（例如 merge commit 之後重設到 base）：
+        # 分不出修復有沒有進去，當成找不到，由呼叫端停下
+        if self._read(lambda: git.is_ancestor(local, f"origin/{s.base}")):
+            return None, False
+        return local, False
 
     def _fix_reported_done(self) -> bool:
         fix = self.state.fix
