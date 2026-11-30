@@ -1361,7 +1361,11 @@ class Runner:
                     "detail": res.detail,
                 }
 
-            result = self.effect(f"cleanup:{branch}", do, probe=probe)
+            key = f"cleanup:{branch}"
+            cached = s.effects.get(key, {})
+            if cached.get("status") == "done" and not cached["result"]["ok"]:
+                del s.effects[key]  # 失敗的清理不算做過：人類排除問題後重跑要能再執行
+            result = self.effect(key, do, probe=probe)
             if not result["ok"]:
                 self._halt(Status.BLOCKED, "cleanup_failed", detail=str(result["detail"]))
             outcome = "deleted" if branch in result["deleted"] else "kept"

@@ -18,7 +18,7 @@ from harness import drive, new_store, run_once
 from pr_autopilot import approvals, resolve
 from pr_autopilot.adapters import FileAgentWork, GhCli, GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
-from pr_autopilot.ports import GhError, Ports, ShellResult, WorkResult
+from pr_autopilot.ports import CleanupResult, GhError, Ports, ShellResult, WorkResult
 from pr_autopilot.retry import classify
 from pr_autopilot.runner import Runner, RunResult
 from pr_autopilot.state import State, StateStore, Status
@@ -615,3 +615,46 @@ def test_the_followup_branch_can_be_checked_out_afterwards(tmp_path: Path) -> No
 
     assert listed.count("worktree ") == 1, f"暫時 worktree 沒有移除：\n{listed}"
     sh("checkout", "followup/pr-101-fixes", cwd=repo.work)  # 子 PR 要能接續
+
+
+# ------------------------------------------------------------ I4 清理失敗後可重試
+
+
+def test_a_failed_cleanup_is_retried_on_the_next_run(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    world.cleanup_safe = {BRANCH}
+    real_apply = world.cleaner.apply
+    attempts: list[list[str]] = []
+
+    def flaky(only: list[str]) -> CleanupResult:
+        attempts.append(only)
+        if len(attempts) == 1:
+            return CleanupResult(kept=tuple(only), ok=False, detail="worktree 移除失敗")
+        return real_apply(only)
+
+    drive(
+        world,
+        store,
+        make_config(),
+        stop_on=lambda r: r.phase is Phase.CLEANED and r.status is Status.WAITING_HUMAN,
+    )
+    with store.lock():
+        state = load(store)
+        assert state.pause is not None
+        store.save(
+            approvals.grant(
+                state,
+                "destructive_cleanup",
+                statement="同意",
+                payload=state.pause["request"],
+                now=1.0,
+            )
+        )
+    ports = world.ports()
+    world.cleaner.apply = flaky  # type: ignore[method-assign]
+    assert run(store, ports).reason == "cleanup_failed"
+
+    result = run(store, ports)  # 排除問題後重跑
+
+    assert result.status is Status.DONE, result
+    assert len(attempts) == 2 and world.counts["cleanup_delete"] == 1
