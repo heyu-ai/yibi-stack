@@ -486,12 +486,15 @@ class GitCli:
         return int(self._ok(["rev-list", "--count", f"{self.remote}/{base}..HEAD"]).strip())
 
     def changed_paths(self, base: str, head: str) -> list[str]:
-        out = self._ok(["diff", "--name-only", f"{self.remote}/{base}...{head}", "--"])
-        return [line for line in out.splitlines() if line]
+        return self._names([f"{self.remote}/{base}...{head}", "--"])
 
     def diff_paths(self, since_ref: str, until_ref: str) -> list[str]:
-        out = self._ok(["diff", "--name-only", since_ref, until_ref])
-        return [line for line in out.splitlines() if line]
+        return self._names([since_ref, until_ref])
+
+    def _names(self, args: list[str]) -> list[str]:
+        # 一律 -z：預設的 core.quotePath 會把非 ASCII 路徑加引號並轉義，副檔名比對與搬檔都會漏掉
+        out = self._ok(["diff", "--name-only", "-z", *args])
+        return [path for path in out.split("\0") if path]
 
     def is_ancestor(self, ancestor: str, descendant: str) -> bool:
         result = self._run(["merge-base", "--is-ancestor", ancestor, descendant])

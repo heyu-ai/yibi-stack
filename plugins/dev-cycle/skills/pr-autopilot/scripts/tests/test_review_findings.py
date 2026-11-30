@@ -88,3 +88,71 @@ def test_infra_gate_blocks_when_the_pr_head_commit_cannot_be_read(tmp_path: Path
     result = run(store, dataclasses.replace(world.ports(), git=MirrorGit(repo, world)))
 
     assert (result.status, result.reason) == (Status.BLOCKED, "fatal_error")
+
+
+# ------------------------------------------------------------ K2 非 ASCII 路徑
+
+
+@needs_git
+def test_infra_gate_sees_a_non_ascii_terraform_path(tmp_path: Path) -> None:
+    repo = GitWorld(tmp_path)
+    repo.feature(BRANCH)
+    (repo.work / "infra").mkdir()
+    head = write_commit(repo.work, "infra/主機.tf", "x\n", "infra change")
+    repo.git.push(BRANCH)
+    world, store = _at_merge_approval(tmp_path, head)
+
+    run(store, dataclasses.replace(world.ports(), git=MirrorGit(repo, world)))
+
+    pause = load(store).pause
+    assert pause is not None and pause["kind"] == "terraform_apply", pause
+
+
+def _merged_with_unpushed_fix(
+    tmp_path: Path, files: list[str], *, base: str = "main"
+) -> tuple[GitWorld, FakeWorld, StateStore, str]:
+    """PR head A 已推送並被 squash 進 base；修復 commit B 還沒推送。回傳的 str 是 A。"""
+    repo = GitWorld(tmp_path)
+    if base != "main":
+        sh("push", "origin", f"main:{base}", cwd=repo.work)
+        sh("fetch", "origin", cwd=repo.work)
+    sh("checkout", "-b", BRANCH, f"origin/{base}", cwd=repo.work)
+    pushed = write_commit(repo.work, "a.txt", "PR\n", "pr change")
+    repo.git.push(BRANCH)
+    sh("checkout", "-b", "squash", f"origin/{base}", cwd=repo.work)
+    write_commit(repo.work, "a.txt", "PR\n", "squash of PR")
+    sh("push", "origin", f"squash:{base}", cwd=repo.work)
+    sh("checkout", BRANCH, cwd=repo.work)
+    for name in files:
+        write_commit(repo.work, name, "fix\n", f"fix {name}")
+
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    world.base, world.agent_latency_polls = base, 0
+    world._new_pr(BRANCH, pushed)
+    world.external_merge()
+    fix = {"kind": "review_fix", "findings": ["F1"], "seq": 1, "round": 1}
+    seed(
+        store,
+        base=base,
+        head_sha=pushed,
+        round=1,
+        fix=fix,
+        fix_seq=1,
+        phase=Phase.FIXES_PUSHED,
+    )
+    return repo, world, store, pushed
+
+
+def _tree(repo: GitWorld, ref: str) -> set[str]:
+    out = sh("-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", ref, cwd=repo.remote)
+    return set(out.splitlines())
+
+
+@needs_git
+def test_followup_carries_non_ascii_files_too(tmp_path: Path) -> None:
+    repo, world, store, _ = _merged_with_unpushed_fix(tmp_path, ["plain.txt", "說明.txt"])
+
+    run(store, dataclasses.replace(world.ports(), git=MirrorGit(repo, world)))
+
+    assert load(store).followup is not None, load(store).pause
+    assert {"plain.txt", "說明.txt"} <= _tree(repo, "followup/pr-101-fixes")
