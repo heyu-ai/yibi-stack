@@ -468,11 +468,55 @@ class TestFollowupSource:
         """PAUTO-ST-053: merge 後 fix 完成卻沒有新 commit → needs_human，不建空的 follow-up"""
         gw = FakeGateway()
         gw.fix_noop = True
+        gw.omit_new_head = True  # agent 也沒回報任何 head：確實沒有新 commit
         w = World(tmp_path, gw)
         step_until(w, lambda s: s.phase == Phase.FIXES_PUSHED)
         gw.merge()
         res = drive(w, human=False)
         assert (res.status, res.reason) == (Status.NEEDS_HUMAN, "fix_produced_no_commit")
+        assert gw.followups == []
+
+
+class TestFollowupSourceVerification:
+    """code review 第 3 輪：merge 後本機 checkout 可能已離開 PR 分支（--delete-branch）。"""
+
+    def test_pauto_st_054_agent_head_used_even_if_checkout_left_the_branch(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-ST-054: agent 有回報 new_head 時以它為來源，不受本機 checkout 已切到 main 影響"""
+        gw = FakeGateway()
+        gw.local_after_fix = "main-tip"  # fix 完成後本機 HEAD 其實停在 main 的 tip
+        w = World(tmp_path, gw)
+        step_until(w, lambda s: s.phase == Phase.FIXES_PUSHED)
+        w.gw.merge()
+        w.gw.branch = "main"  # gh pr merge 把 checkout 切到 main、刪掉本機 PR 分支
+        drive(w)
+        assert len(w.gw.followups) == 1
+        assert w.gw.followups[0]["source_ref"] == "h2"  # agent 回報的 fix commit，不是 main tip
+
+    def test_pauto_st_055_local_fallback_requires_checkout_on_pr_branch(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-ST-055: 沒有 agent 回報、又不在 PR 分支 → 不憑本機 HEAD 猜，轉人工"""
+        gw = FakeGateway()
+        gw.omit_new_head = True
+        w = World(tmp_path, gw)
+        step_until(w, lambda s: s.phase == Phase.FIXES_PUSHED)
+        gw.merge()
+        gw.branch = "main"
+        res = drive(w, human=False)
+        assert (res.status, res.reason) == (Status.NEEDS_HUMAN, "followup_source_unverified")
+        assert gw.followups == []
+
+    def test_pauto_st_056_source_must_descend_from_reviewed_head(self, tmp_path: Path) -> None:
+        """PAUTO-ST-056: 來源不是 st.head_sha 的後代 → 轉人工，不建 follow-up（不反向套回 PR）"""
+        gw = FakeGateway()
+        gw.descendant = False
+        w = World(tmp_path, gw)
+        step_until(w, lambda s: s.phase == Phase.FIXES_PUSHED)
+        gw.merge()
+        res = drive(w, human=False)
+        assert (res.status, res.reason) == (Status.NEEDS_HUMAN, "followup_source_unverified")
         assert gw.followups == []
 
 

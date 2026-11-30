@@ -88,6 +88,8 @@ class FakeGateway:
         self.fix_n = 0
         self.omit_new_head = False  # agent 回報時沒帶 --new-head
         self.fix_noop = False  # fix job 完成了，但本機沒有新 commit
+        self.descendant = True  # is_ancestor(st.head_sha, source) 的結果
+        self.local_after_fix = ""  # fix 完成後本機 HEAD 實際停在哪（模擬 checkout 被切走）
         # fault injection
         self.effect_count = 0
         self.crash_after_effect: int | None = None
@@ -127,6 +129,10 @@ class FakeGateway:
     def local_head(self) -> str:
         self._call("local_head")
         return self.local
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        self._call("is_ancestor")
+        return self.descendant
 
     def remote_head(self, branch: str) -> str | None:
         self._call("remote_head")
@@ -211,7 +217,7 @@ class FakeGateway:
                 spec["_done"] = True
                 spec["_head"] = f"h{1 + self.fix_n}"
                 if not self.fix_noop:
-                    self.local = spec["_head"]
+                    self.local = self.local_after_fix or spec["_head"]
             head = "" if self.omit_new_head else spec["_head"]
             return JobSnapshot(key=key, status=JobStatus.DONE, new_head=head)
         if kind == "review":

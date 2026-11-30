@@ -259,6 +259,9 @@ class ReplayGateway:
     def local_head(self) -> str:
         return self.local
 
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        return True  # 重播的世界沒有分岔歷史
+
     def remote_head(self, branch: str) -> str | None:
         return self.remote
 

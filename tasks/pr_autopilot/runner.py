@@ -538,6 +538,26 @@ class Autopilot:
         self._note(st, f"followup:{key}", "done", str(existing))
         return _Advance(Phase.MERGED)
 
+    def _followup_from_fix(self, st: RunState, agent_head: str, fixed: list[Finding]) -> _Outcome:
+        """PR 已 merge 時決定 follow-up 的程式碼來源，且必須驗證。
+
+        優先用 agent 回報的 new_head（已驗證為 40 位 SHA）；沒有回報才退回本機 HEAD，而且僅限
+        checkout 仍在 PR 分支時——`gh pr merge --delete-branch` 會把 checkout 切到 main，
+        那時的本機 HEAD 是 main 的 tip，不是修正。任何來源都必須是已審 head 的後代，否則會把
+        整個 PR 反向套回去或搬到不相干的內容。
+        """
+        if agent_head:
+            source = agent_head
+        else:
+            if self._retry(self.g.current_branch) != st.branch:
+                return _Human("followup_source_unverified")
+            source = self._retry(self.g.local_head)
+        if source == st.head_sha:
+            return _Human("fix_produced_no_commit")  # 沒有新 commit，不建空的 follow-up
+        if not self._retry(lambda: self.g.is_ancestor(st.head_sha, source)):
+            return _Human("followup_source_unverified")
+        return self._followup(st, st.head_sha, source, fixed)
+
     def _fixes_pushed(self, st: RunState) -> _Outcome:
         ev = st.evidence.get("FIXES_PUSHED", {})
         key = str(ev["key"])
@@ -556,10 +576,7 @@ class Autopilot:
         fixed = [f for f in st.findings if f.id in ev.get("findings", [])]
         if merged:
             st.merged_during_review = True
-            source = self._retry(self.g.local_head)  # 本機 HEAD 才是權威；agent 可能沒回報 new_head
-            if source == st.head_sha:
-                return _Human("fix_produced_no_commit")  # 沒有新 commit，不建空的 follow-up
-            return self._followup(st, st.head_sha, source, fixed)
+            return self._followup_from_fix(st, job.new_head, fixed)
         if (h := self._push_if_needed(st, snap)) is not None:
             return h
         for f in fixed:

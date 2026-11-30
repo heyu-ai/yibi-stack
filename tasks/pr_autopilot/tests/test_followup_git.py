@@ -119,6 +119,19 @@ class TestFollowupResume:
                 gw.create_followup("pr1-followup", base, source, [FINDING])
 
 
+class TestIsAncestor:
+    def test_pauto_gw_066_is_ancestor_real_git(self, tmp_path: Path) -> None:
+        """PAUTO-GW-066: is_ancestor 以真實 git 判斷；非 SHA 拒絕（不把表達式交給 git）"""
+        repo, base, source = make_world(tmp_path, main_edit=MAIN_OK)
+        gw = GhGateway("acme/widgets", repo, tmp_path / "jobs")
+        assert gw.is_ancestor(base, source) is True
+        assert gw.is_ancestor(source, base) is False
+        with pytest.raises(PermanentError, match="SHA"):
+            gw.is_ancestor("--output=x", source)
+        with pytest.raises(PermanentError, match="SHA"):
+            gw.is_ancestor(base, "HEAD")
+
+
 class TestRefValidation:
     @pytest.mark.parametrize("bad", ["--output={out}", "-p", "HEAD~1", "abc", "main..feat"])
     def test_pauto_vl_065_non_sha_refs_rejected_before_git(self, tmp_path: Path, bad: str) -> None:

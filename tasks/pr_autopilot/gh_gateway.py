@@ -132,6 +132,26 @@ class GhGateway:
     def local_head(self) -> str:
         return self._git("rev-parse", "HEAD")
 
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        """`git merge-base --is-ancestor`：rc 0 = 是、1 = 否、其他 = 錯誤。只收 40 位 SHA。"""
+        check_sha(ancestor, "ancestor")
+        check_sha(descendant, "descendant")
+        if not ancestor or not descendant:
+            raise PermanentError("is_ancestor 需要兩個 SHA")
+        try:
+            r = subprocess.run(  # nosec B603 B607
+                ["git", "-C", str(self.root), "merge-base", "--is-ancestor", ancestor, descendant],
+                capture_output=True,
+                text=True,
+                timeout=self.timeout,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            raise PermanentError(f"無法執行 git merge-base：{e}") from e
+        if r.returncode in (0, 1):
+            return r.returncode == 0
+        raise classify_error_text(r.stderr or r.stdout)
+
     def remote_head(self, branch: str) -> str | None:
         out = self._git("ls-remote", "origin", f"refs/heads/{branch}")
         return out.split()[0] if out else None
