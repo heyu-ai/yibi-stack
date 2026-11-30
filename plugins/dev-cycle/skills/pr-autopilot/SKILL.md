@@ -68,7 +68,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `0` | `done` | 整條流程完成 | 回報結果 |
 | `10` | `waiting_human` | 需要人類（核准、裁決、手動 merge） | 把 `pause.detail` 與 `pause.request` 原樣呈現給人類，**等人類明確回覆**；見下節 |
 | `11` | `waiting_agent` | 需要 LLM 判斷的工作（實作、修復、彙整、retro） | 讀 `<state_dir>/agent-work/` 下對應的 `.md`，完成後寫 `.result.json`，再執行一次 `run` |
-| `12` | `waiting_external` | 在等 CI 或 reviewer（輪詢預算用完） | 稍後再執行 `run`（可搭配 `/loop`） |
+| `12` | `waiting_external` | 在等 CI、reviewer，或 `--merge-mode auto` 送出後等 PR 變成 `MERGED`（輪詢預算用完） | 稍後再執行 `run`（可搭配 `/loop`） |
 | `13` | `blocked` | 需要排除的問題（`pause.reason`） | 回報原因，不要自行繞過；見 FAQ |
 | `14` | `abandoned` | 已認領的 PR 被關閉，或人類裁決 redesign | 停止 |
 | `75` | `paused_usage_limit` | 撞到額度上限，handover 已寫 | 額度恢復後再執行 `run` |

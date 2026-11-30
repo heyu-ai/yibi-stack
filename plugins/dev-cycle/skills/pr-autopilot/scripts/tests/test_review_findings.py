@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from fakes import BRANCH, PR_NUMBER, REPO, FakeWorld, make_config
 from harness import drive, new_store, run_once
-from pr_autopilot import resolve
+from pr_autopilot import approvals, resolve
 from pr_autopilot.adapters import FileAgentWork, GhCli, GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
 from pr_autopilot.ports import GhError, Ports, ShellResult
@@ -394,3 +394,51 @@ def test_malformed_rows_are_errors_not_silently_dropped(
 ) -> None:
     with pytest.raises(GhError, match="格式|malformed"):
         call(GhCli(ReplyShell(replies), repo=REPO))
+
+
+# ------------------------------------------------------------ K7 auto merge 後 PR 仍 OPEN
+
+
+class Spinning(BaseException):
+    """runner 在沒有任何等待的情況下反覆查 PR；用 BaseException 穿出 runner。"""
+
+
+def test_auto_merge_that_leaves_the_pr_open_waits_instead_of_spinning(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, pr_exists=True), new_store(tmp_path)
+    drive(
+        world,
+        store,
+        make_config(merge_mode="auto"),
+        auto_merge=True,
+        stop_on=lambda r: r.phase is Phase.MERGE_APPROVAL and r.status is Status.WAITING_HUMAN,
+    )
+    ports = world.ports(auto_merge=True)
+    merged: list[str] = []
+    ports.merger.merge = lambda pr, head: merged.append(head)  # type: ignore[method-assign]
+    with store.lock():
+        state = load(store)
+        assert state.pause is not None
+        store.save(
+            approvals.grant(
+                state,
+                "merge",
+                statement="同意",
+                payload=state.pause["request"],
+                extras={"version_bump": "none"},
+                now=world.clock.now(),
+            )
+        )
+
+    def tripwire(w: FakeWorld) -> None:
+        raise Spinning
+
+    world.on("github.view_pr", tripwire, when=lambda w: w.calls["github.view_pr"] > 200)
+
+    for _ in range(2):  # 第二次 run 也只能等，不可重送 merge
+        try:
+            result = run(store, ports, merge_mode="auto", poll_budget_s=90.0)
+        except Spinning:
+            pytest.fail("merge 後 PR 仍 OPEN 時沒有任何等待就無限重查")
+        assert (result.status, result.reason) == (Status.WAITING_EXTERNAL, "merge_pending")
+
+    assert len(merged) == 1

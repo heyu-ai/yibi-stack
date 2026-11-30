@@ -1225,11 +1225,15 @@ class Runner:
         merger = self.ports.merger
         if cfg.merge_mode == "auto" and merger.auto:
             gh = self.ports.github
+            key = f"merge:{pr}:{head}"
+            sent = (s.effects.get(key) or {}).get("status") == "done"
             self.effect(
-                f"merge:{pr}:{head}",
+                key,
                 lambda: merger.merge(pr, head),
                 probe=lambda: {"merged": True} if gh.view_pr(pr).state == "MERGED" else None,
             )
+            if sent:  # 指令送過了、PR 仍 OPEN（merge queue、狀態延遲）：輪詢，不重送也不空轉
+                self._wait("merge_pending")
             return None
         instruction = merger.instruction(pr, head)
         self._halt(
