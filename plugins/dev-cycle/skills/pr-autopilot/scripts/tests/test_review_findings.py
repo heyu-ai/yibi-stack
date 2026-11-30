@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 from fakes import BRANCH, PR_NUMBER, REPO, FakeWorld, make_config
-from harness import new_store
+from harness import drive, new_store, run_once
+from pr_autopilot import resolve
 from pr_autopilot.adapters import GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
 from pr_autopilot.ports import Ports
@@ -188,3 +189,67 @@ def test_a_local_branch_sitting_on_the_base_does_not_count_as_a_delivered_fix(
     result = run(store, world.ports())
 
     assert (result.status, result.reason) == (Status.BLOCKED, "followup_source_unverified")
+
+
+# ------------------------------------------------------------ K4 circuit breaker 裁決
+
+
+def _at_circuit_breaker(tmp_path: Path) -> tuple[FakeWorld, StateStore]:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    world.review_plan[2] = {"blocking": ["F2"], "deferred": []}
+    drive(world, store, make_config(), stop_on=lambda r: r.status is Status.WAITING_HUMAN
+          and r.phase is Phase.REVIEW_ROUND_N)  # fmt: skip
+    assert (load(store).pause or {}).get("reason") == "circuit_breaker"
+    return world, store
+
+
+def _rule(store: StateStore, choice: str = "false_positive") -> None:
+    with store.lock():
+        store.save(
+            resolve.rule_circuit_breaker(load(store), choice=choice, statement="誤報", now=1.0)
+        )
+
+
+def test_an_old_ruling_never_dismisses_findings_on_a_new_head(tmp_path: Path) -> None:
+    world, store = _at_circuit_breaker(tmp_path)
+    _rule(store)
+    new_head = world.external_push()
+    world.local_head = new_head
+    assert run_once(world, store, make_config()).reason == "stale_head"
+    with store.lock():
+        store.save(
+            resolve.accept_remote_head(load(store), live_head=new_head, statement="看過", now=1.0)
+        )
+    world.review_plan[2] = {"blocking": ["F3: 新的問題"], "deferred": []}
+
+    drive(world, store, make_config(), stop_on=lambda r: r.status is Status.WAITING_HUMAN)
+
+    s = load(store)
+    assert s.pause is not None and s.pause["reason"] == "circuit_breaker", s.pause
+    assert s.pause["request"]["findings"] == ["F3: 新的問題"]
+    assert s.reviewed_head != new_head
+
+
+def test_a_ruling_does_not_cover_findings_the_human_did_not_see(tmp_path: Path) -> None:
+    world, store = _at_circuit_breaker(tmp_path)
+    _rule(store)
+    with store.lock():
+        state = load(store)
+        state.findings["2"]["blocking"].append("F9: 裁決之後才出現")
+        store.save(state)
+
+    result = run_once(world, store, make_config())
+
+    assert (result.phase, result.reason) == (Phase.REVIEW_ROUND_N, "circuit_breaker")
+
+
+@pytest.mark.parametrize("choice", ["false_positive", "redesign"])
+def test_rule_is_refused_unless_the_runner_is_waiting_for_a_ruling(
+    tmp_path: Path, choice: str
+) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    drive(world, store, make_config(), stop_on=lambda r: r.status is Status.WAITING_HUMAN)
+    assert (load(store).pause or {}).get("reason") == "approval_required"
+
+    with pytest.raises(ValueError, match="circuit_breaker"):
+        resolve.rule_circuit_breaker(load(store), choice=choice, statement="先下", now=1.0)

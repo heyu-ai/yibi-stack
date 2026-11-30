@@ -96,6 +96,8 @@ FOLLOWUPS_FILED -> CLEANED
 8. **`accept-head` 不沿用舊 review。** reviewer job 與彙整以輪次為 key；本輪已彙整時，接受新 head
    後跳過 review 並要求 `human_review`，不得把未審過的 head 記成 `reviewed_head`。
 9. **CI 自動派修有上限**（`max_ci_fixes`，預設 3），超過停在 `ci_fix_limit`。
+10. **circuit breaker 裁決只涵蓋人類看過的東西。** `rule` 只在停在 `circuit_breaker` 時接受，裁決綁定
+    `head_sha` 與 blocking findings；任一不同，runner 重新請人類裁決。
 
 ## 5. 現行行為與指定 phase 順序的差異（實作照指定順序，差異在此留檔）
 

@@ -96,8 +96,19 @@ def rule_circuit_breaker(state: State, *, choice: str, statement: str, now: floa
     if choice not in CIRCUIT_BREAKER_CHOICES:
         raise ValueError(f"choice 必須是 {', '.join(CIRCUIT_BREAKER_CHOICES)} 之一")
     _require(statement, "statement")
+    pause = state.pause or {}
+    if pause.get("reason") != "circuit_breaker":
+        raise ValueError("目前不是 circuit_breaker 狀態，沒有需要裁決的 findings")
+    request = pause.get("request") or {}
     new = state.clone()
-    new.rulings[str(new.round)] = {"choice": choice, "statement": statement, "at": now}
+    # 裁決綁定人類此刻看到的 head 與 findings（runner 套用前會比對）
+    new.rulings[str(new.round)] = {
+        "choice": choice,
+        "statement": statement,
+        "at": now,
+        "head_sha": request.get("head_sha"),
+        "findings": list(request.get("findings") or []),
+    }
     new.pause = None
     new.status = Status.ABANDONED if choice == "redesign" else Status.RUNNING
     new.record("circuit_breaker_ruling", detail=f"{choice}: {statement}", now=now)

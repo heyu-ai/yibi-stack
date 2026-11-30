@@ -894,13 +894,15 @@ class Runner:
         self, evidence: dict[str, Any], rnd: int, head: str, blocking: list[str]
     ) -> None:
         ruling = self.state.rulings.get(str(rnd))
-        if ruling is None:
+        # 裁決只涵蓋人類當時看到的那個 head 與那組 findings；任一不同就重新請人類裁決
+        if ruling is None or (ruling.get("head_sha"), ruling.get("findings")) != (head, blocking):
             self._halt(
                 Status.WAITING_HUMAN,
                 "circuit_breaker",
                 detail=f"第 {rnd} 輪結束仍有 blocking findings，不開第三輪；請人類裁決",
                 request={
                     "round": rnd,
+                    "head_sha": head,
                     "findings": blocking,
                     "choices": ["false_positive", "continue_fixing", "redesign"],
                 },

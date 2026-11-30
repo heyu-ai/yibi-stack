@@ -98,7 +98,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `awaiting_manual_merge` | 人類在**主 repo 目錄**執行 `pause.detail` 印出的 `! gh pr merge …`，之後再 `run`（autopilot 只觀察，不執行 merge） |
 | `stale_head` | 人類看過遠端新 commit 並整合後：`autopilot.py accept-head --branch "$BRANCH" --statement "<原話>"`。本輪已審過時不會重派 reviewer，改要求 `human_review`；等手動 merge 時發生的也會退回重驗 CI |
 | `reviewer_outstanding` | `autopilot.py mark-unavailable --branch "$BRANCH" --voice <v> --round <n> --reason "<原因>"`，原因會揭露在 review summary |
-| `circuit_breaker` | `autopilot.py rule --branch "$BRANCH" --choice false_positive\|continue_fixing\|redesign --statement "<原話>"` |
+| `circuit_breaker` | `autopilot.py rule --branch "$BRANCH" --choice false_positive\|continue_fixing\|redesign --statement "<原話>"`。只有停在這個狀態時接受；裁決綁定當時的 head 與 findings，任一改變就要重新裁決 |
 
 `approve` 只接受「runner 此刻請求的那個 kind」，並且只核准它請求的 payload；請求之外的核准會被拒絕。
 
