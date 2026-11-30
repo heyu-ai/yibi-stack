@@ -416,7 +416,12 @@ class Runner:
         s.merged_mid_review = s.phase is not Phase.PREFLIGHT
         pushed = s.head_sha
         source, delivered = self._unpushed_fix(pushed, live)
-        if source is None and not delivered and self._fix_reported_done():
+        result = self._fix_result()
+        abandoned: str | None = None
+        if source is not None and result is not None and not result.ok:
+            # 回報失敗的修復不搬成 follow-up；findings 改走 carryover
+            abandoned, source = source, None
+        if source is None and not delivered and result is not None and result.ok:
             self._halt(
                 Status.BLOCKED,
                 "followup_source_unverified",
@@ -441,6 +446,7 @@ class Runner:
                 "unpushed_fix": unpushed,
                 "findings": findings,
                 "followup_pr": followup["pr"] if followup else None,
+                **({"abandoned_commit": abandoned} if abandoned else {}),
             },
             Phase.MERGED,
             merged_externally=True,
@@ -471,13 +477,14 @@ class Runner:
             return None, False
         return local, False
 
-    def _fix_reported_done(self) -> bool:
+    def _fix_result(self) -> WorkResult | None:
+        """進行中修復的交辦結果；沒有修復或 agent 尚未回報時回 None。"""
         fix = self.state.fix
         if not fix:
-            return False
+            return None
         key = self._fix_key(fix)
         res: WorkResult | None = self._read(lambda: self.ports.agent.collect(key))
-        return res is not None and res.ok
+        return res
 
     def _fix_key(self, fix: dict[str, Any]) -> str:
         """交辦目錄由同一個 repo 的所有 PR 共用，``seq`` 卻每個 PR 從 1 起算。"""
@@ -618,6 +625,9 @@ class Runner:
 
     def _collect(self, key: str) -> WorkResult:
         res: WorkResult | None = self._read(lambda: self.ports.agent.collect(key))
+        return self._require_ok(key, res)
+
+    def _require_ok(self, key: str, res: WorkResult | None) -> WorkResult:
         if res is None:
             self._halt(Status.WAITING_AGENT, "agent_work", detail=key)
         if not res.ok:
@@ -1043,7 +1053,14 @@ class Runner:
             key,
             {"findings": fix["findings"], "head_sha": s.head_sha, "round": s.round},
         )
-        self._collect(key)
+        result = self._fix_result()
+        if result is not None and not result.ok:
+            # ok=false 在 PR 已 merge 時不是死路：先看 merge，沒 merge 才由 _collect 停在 agent_failed
+            live = self._live()
+            if live.state == "MERGED":
+                self._external_merge(live)
+                raise _Restart
+        self._require_ok(key, result)
         live = self._live()
         if live.state == "MERGED":  # 先處理 merge：此時目前 checkout 的 HEAD 不代表任何事
             self._external_merge(live)

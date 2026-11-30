@@ -18,7 +18,7 @@ from harness import drive, new_store, run_once
 from pr_autopilot import approvals, resolve
 from pr_autopilot.adapters import FileAgentWork, GhCli, GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
-from pr_autopilot.ports import GhError, Ports, ShellResult
+from pr_autopilot.ports import GhError, Ports, ShellResult, WorkResult
 from pr_autopilot.runner import Runner, RunResult
 from pr_autopilot.state import State, StateStore, Status
 from test_adapters_git import World as GitWorld
@@ -460,3 +460,49 @@ def test_followup_is_built_from_the_prs_own_base_branch(tmp_path: Path) -> None:
     assert load(store).followup is not None, load(store).pause
     assert "fix.txt" in _tree(repo, "followup/pr-101-fixes")
     assert sh("rev-parse", "followup/pr-101-fixes^", cwd=repo.remote) == repo.remote_sha("develop")
+
+
+# ------------------------------------------------------------ K9 ok=false 的復原路徑
+
+
+def _report_failed(world: FakeWorld) -> None:
+    key = next(k for k in world.agent_requests if k.startswith("fix:"))
+    world.agent_done[key] = WorkResult(ok=False, payload={"reason": "沒有修復"})
+
+
+def test_marking_the_fix_as_failed_lets_a_merged_pr_move_on(tmp_path: Path) -> None:
+    """followup_source_unverified 指示人類把結果改成 ok=false，照做之後必須走得下去。"""
+    world, store, _ = _merged_after_fix_was_reported_done(tmp_path)
+    world.on("github.view_pr", lambda w: setattr(w, "local_head", "b0"), nth=1)
+    assert run(store, world.ports()).reason == "followup_source_unverified"
+    _report_failed(world)
+
+    result = run(store, world.ports())
+
+    assert result.reason != "agent_failed" and result.phase is not Phase.FIXES_PUSHED, result
+    s = load(store)
+    assert s.followup is None and s.carryover == ["F1"]
+
+
+def test_commits_of_a_fix_reported_as_failed_are_not_pushed_as_a_followup(tmp_path: Path) -> None:
+    world, store, pushed = _merged_after_fix_was_reported_done(tmp_path)
+    world.local_head = unfinished = world._commit(pushed)
+    key = f"fix:pr-{PR_NUMBER}:{BRANCH}:1"
+    world.agent_done[key] = WorkResult(ok=False, payload={"reason": "修到一半"})
+
+    result = run(store, world.ports())
+
+    assert result.phase is not Phase.FIXES_PUSHED, result
+    s = load(store)
+    assert s.followup is None and world.counts["push"] == 0
+    assert s.carryover == ["F1"]
+    merged = s.evidence[Phase.FIXES_PUSHED.value][-1]
+    assert merged["abandoned_commit"] == unfinished
+
+
+def test_a_failed_fix_on_an_open_pr_still_blocks(tmp_path: Path) -> None:
+    world, store, _ = _merged_after_fix_was_reported_done(tmp_path)
+    world.pr.update(state="OPEN", merge_commit=None)
+    world.agent_done[f"fix:pr-{PR_NUMBER}:{BRANCH}:1"] = WorkResult(ok=False, payload={})
+
+    assert run(store, world.ports()).reason == "agent_failed"
