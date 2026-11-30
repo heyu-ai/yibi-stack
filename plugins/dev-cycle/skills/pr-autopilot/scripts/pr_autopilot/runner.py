@@ -1055,7 +1055,7 @@ class Runner:
         )
         result = self._fix_result()
         if result is not None and not result.ok:
-            # ok=false 在 PR 已 merge 時不是死路：先看 merge，沒 merge 才由 _collect 停在 agent_failed
+            # PR 已 merge 時 ok=false 不是死路：先處理 merge，沒 merge 才停在 agent_failed
             live = self._live()
             if live.state == "MERGED":
                 self._external_merge(live)
