@@ -1159,6 +1159,9 @@ def _merged_history(tmp_path: Path, case: str) -> tuple[FakeWorld, StateStore, P
         else:
             squash_into_main()
         local = fix
+    elif case == "merged_head_is_the_fix":  # 修復已推上 PR 並 merge
+        merge_into_main(fix)
+        head = local = fix
     elif case in ("reset_to_old_base", "reset_to_earlier_pr_commit"):
         squash_into_main()
         head = pushed
@@ -1203,6 +1206,24 @@ def test_a_fix_contained_in_the_merged_head_counts_as_delivered(tmp_path: Path, 
     assert s.followup is None and s.carryover == [] and world.counts["pr_create"] == 0
     merged = s.evidence[Phase.FIXES_PUSHED.value][-1]
     assert (merged["unpushed_fix"], merged["findings"]) == (False, [])
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "case", ["merge_commit_head_advanced", "squash_head_advanced", "merged_head_is_the_fix"]
+)
+def test_findings_of_a_failed_fix_survive_even_if_its_commits_were_merged(
+    tmp_path: Path, case: str
+) -> None:
+    world, store, ports = _merged_history(tmp_path, case)
+    world.agent_done[f"fix:pr-{PR_NUMBER}:{BRANCH}:1"] = WorkResult(ok=False, payload={})
+
+    result = run(store, ports)
+
+    assert result.status is Status.DONE, load(store).pause
+    s = load(store)
+    assert s.carryover == ["F1"] and s.followup is None
+    assert len(world.issues) == 1 and "- F1" in world.issues[0].body
 
 
 @needs_git

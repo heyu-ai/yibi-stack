@@ -95,6 +95,7 @@ PREFLIGHT 查到 PR 已 merge -> MERGED（merged_mid_review=false）
    分支 tip 是已推送 head 的後代，且等於被 merge 的 head 或是它的祖先時，視為修復已併入，不建 follow-up；
    本機缺少被 merge 的 head 物件時判不了祖先關係，不算已併入。分支不是已推送 head 的後代
    （含 rebase 後才 merge）一律不算：ref 上分不出改寫後的歷史有沒有帶著修復。
+   fix 結果是 `ok: false` 時，即使 commit 已併入，findings 仍進 `carryover`，併入 follow-up issue。
    follow-up 分支在 commit 完成後才建立（暫時 worktree 全程 detached、用完即移除，不占住分支），probe 另驗證它領先 base 且含本次搬移標記。
 5. **已知暫時性錯誤（GitHub 502／503／504 等）指數退避重試；非冪等寫入重試前先 probe**
    ——504 時寫入可能已落地。分類只看 gh／git 失敗時的 stderr；例外訊息裡的分支名與檔名、

@@ -435,8 +435,9 @@ class Runner:
         pushed = s.head_sha
         source, delivered = self._unpushed_fix(pushed, live)
         result = self._fix_result()
+        failed = result is not None and not result.ok
         abandoned: str | None = None
-        if source is not None and result is not None and not result.ok:
+        if source is not None and failed:
             # 回報失敗的修復不搬成 follow-up；findings 改走 carryover
             abandoned, source = source, None
         if source is None and not delivered and result is not None and result.ok:
@@ -451,7 +452,8 @@ class Runner:
                 ),
             )
         unpushed = source is not None
-        findings = [] if delivered else self._pending_findings()
+        # 回報失敗代表 findings 沒有解決，即使部分 commit 已併入也要繼續追蹤
+        findings = [] if delivered and not failed else self._pending_findings()
         followup: dict[str, Any] | None = None
         if source is not None and pushed:
             followup = self._open_followup(pushed, source, findings)
