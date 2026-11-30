@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import BRANCH, PR_NUMBER, REPO, FakeClock, FakeWorld, make_config
-from harness import drive, new_store, run_once
+from fakes import BRANCH, PR_NUMBER, REPO, FakeClock, FakeWorld, SimulatedCrash, make_config
+from harness import CrashOnFirst, drive, new_store, run_once
 from pr_autopilot import approvals, cli, resolve
 from pr_autopilot.adapters import (
     CommandReviewers,
@@ -1006,3 +1006,116 @@ def test_a_merged_pr_is_noticed_even_when_the_checkout_has_moved_on(tmp_path: Pa
 
     assert result.status is Status.DONE, result
     assert load(store).merged_mid_review and world.counts["push"] == 0
+
+
+# ------------------------------------------------------------ J1 label 貼回失敗不可蓋掉 stale_head
+
+
+class LabelEditShell:
+    """repo 有定義 label；``gh pr edit`` 依 ``edit`` 回應，回讀時 PR 身上沒有 label。"""
+
+    def __init__(self, edit: ShellResult) -> None:
+        self.edit = edit
+
+    def run(self, argv: list[str], **_kw: object) -> ShellResult:
+        if argv[1:3] == ["label", "list"]:
+            return ShellResult(0, json.dumps([{"name": LABEL}]), "")
+        if argv[1:3] == ["pr", "edit"]:
+            return self.edit
+        assert argv[1:3] == ["pr", "view"], argv
+        return ShellResult(0, json.dumps({"labels": []}), "")
+
+
+class RealLabelGitHub:
+    """其餘走記憶體 GitHub，只有 ``set_label`` 走真實 GhCli。"""
+
+    def __init__(self, fake: Any, shell: LabelEditShell) -> None:
+        self.fake = fake
+        self.set_label = GhCli(shell, repo=REPO).set_label
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.fake, name)
+
+
+def _stale_while_the_label_cannot_be_restored(
+    tmp_path: Path, edit: ShellResult
+) -> tuple[FakeWorld, StateStore, Ports]:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    _until_manual_merge(world, store)
+    world.local_head = world.external_push()
+    ports = world.ports()
+    github: Any = RealLabelGitHub(ports.github, LabelEditShell(edit))
+    return world, store, dataclasses.replace(ports, github=github)
+
+
+@pytest.mark.parametrize(
+    ("edit", "shown"),
+    [
+        (ShellResult(1, "", "HTTP 403: forbidden"), "HTTP 403"),
+        (ShellResult(1, "", "HTTP 502: bad gateway"), "HTTP 502"),  # 重試用盡
+        (ShellResult(0, "", ""), "read-back"),  # 指令成功但回讀沒有 label
+    ],
+    ids=["fatal", "retries_exhausted", "readback_mismatch"],
+)
+def test_a_failed_label_restore_keeps_stale_head_and_accept_head_usable(
+    tmp_path: Path, edit: ShellResult, shown: str
+) -> None:
+    world, store, ports = _stale_while_the_label_cannot_be_restored(tmp_path, edit)
+
+    for _ in range(2):  # 重跑再失敗仍是 stale_head
+        result = run(store, ports)
+        assert (result.status, result.reason) == (Status.BLOCKED, "stale_head"), load(store).pause
+
+    s = load(store)
+    assert s.pause is not None and shown in s.pause["detail"]
+    assert shown in s.evidence[Phase.MERGED.value][-1]["label_restore_error"]
+    assert s.effects["label:add"]["status"] == "intent"
+
+    out = io.StringIO()
+    argv = ["accept-head", "--statement", "看過", "--repo", REPO, "--branch", BRANCH]
+    code = cli.main(
+        [*argv, "--state-dir", str(store.path.parent)],
+        ports_factory=lambda _config: ports,
+        out=out,
+        cwd=tmp_path,
+    )
+    assert code == 0, out.getvalue()
+    assert LABEL not in world.pr["labels"]
+
+    run_once(world, store, make_config())  # label 恢復可寫：重驗時補貼
+
+    assert LABEL in world.pr["labels"]
+
+
+def test_a_rerun_while_still_stale_retries_the_failed_label_restore(tmp_path: Path) -> None:
+    world, store, ports = _stale_while_the_label_cannot_be_restored(
+        tmp_path, ShellResult(1, "", "HTTP 403: forbidden")
+    )
+    run(store, ports)
+
+    result = run_once(world, store, make_config())
+
+    assert result.reason == "stale_head" and LABEL in world.pr["labels"]
+    assert "label_restore_error" not in load(store).evidence[Phase.MERGED.value][-1]
+
+
+def test_a_usage_limit_during_label_restore_still_pauses(tmp_path: Path) -> None:
+    _, store, ports = _stale_while_the_label_cannot_be_restored(
+        tmp_path, ShellResult(1, "", "API rate limit exceeded")
+    )
+
+    assert run(store, ports).status is Status.PAUSED_USAGE_LIMIT
+
+
+def test_an_interrupted_label_restore_is_finished_by_the_next_run(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    _until_manual_merge(world, store)
+    world.local_head = world.external_push()
+    crash = CrashOnFirst(lambda name: name == "effect:intent:label:add")
+    with pytest.raises(SimulatedCrash):
+        run_once(world, store, make_config(), hooks=crash)
+    assert LABEL not in world.pr["labels"]
+
+    result = run_once(world, store, make_config())
+
+    assert result.reason == "stale_head" and LABEL in world.pr["labels"]

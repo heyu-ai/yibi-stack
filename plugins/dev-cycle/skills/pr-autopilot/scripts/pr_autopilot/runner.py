@@ -384,13 +384,19 @@ class Runner:
         return live
 
     def _stale(self, expected: str, actual: str) -> NoReturn:
-        self._restore_label()  # 請求 merge 時撤掉的 label：沒審過的新 head 要重新擋住
-        self._halt(
-            Status.BLOCKED,
-            "stale_head",
-            detail=f"預期 {expected}，實際 {actual}；不自動採信新 head，需人類 accept-head",
-            evidence={"event": "stale_head", "expected": expected, "actual": actual},
-        )
+        detail = f"預期 {expected}，實際 {actual}；不自動採信新 head，需人類 accept-head"
+        evidence = {"event": "stale_head", "expected": expected, "actual": actual}
+        try:
+            self._restore_label()  # 請求 merge 時撤掉的 label：沒審過的新 head 要重新擋住
+        except (GhError, RetriesExhausted, OSError) as exc:
+            # 貼回失敗不可蓋掉 stale_head（accept-head 只認它）；effect 停在 intent，之後的 run 再試
+            error = f"{exc} {getattr(exc, 'stderr', '')}".strip()
+            evidence["label_restore_error"] = error
+            detail += (
+                f"。review label 貼回失敗（{error}），PR 目前可能沒有被它擋住 merge；"
+                "之後的 run 會再試"
+            )
+        self._halt(Status.BLOCKED, "stale_head", detail=detail, evidence=evidence)
 
     def _abandon_closed(self) -> NoReturn:
         self._remove_label()
