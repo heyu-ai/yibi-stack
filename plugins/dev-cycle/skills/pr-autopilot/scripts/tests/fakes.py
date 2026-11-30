@@ -26,6 +26,7 @@ from pr_autopilot.ports import (
     CleanupReport,
     CleanupResult,
     Comment,
+    FollowupConflict,
     GhError,
     Issue,
     JobStatus,
@@ -478,6 +479,8 @@ class _Git:
         done = self.w.followup
         if done and done["name"] == name and done["source"] == source_ref:
             return self.w.branch_heads.get(name)
+        if name in self.w.branch_heads:
+            raise FollowupConflict(f"本機已有同名分支 {name}")
         return None
 
     def is_ancestor(self, ancestor: str, descendant: str) -> bool:
@@ -494,6 +497,9 @@ class _Git:
         self, *, name: str, from_ref: str, source_ref: str, since_ref: str, paths: list[str]
     ) -> str:
         def effect() -> str:
+            self.followup_branch_sha(
+                name=name, from_ref=from_ref, source_ref=source_ref, since_ref=since_ref
+            )
             if from_ref != "origin/main":
                 raise AssertionError(f"follow-up 必須從 origin/main 建立，收到 {from_ref}")
             if self.w.fetched_main != self.w.origin_main:

@@ -96,7 +96,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `approval_required`／任一 kind | `autopilot.py approve --branch "$BRANCH" --kind <kind> --statement "<人類原話>"` |
 | merge 核准 | 同上，另加 `--extra version_bump=none\|patch\|minor\|major`（必填，沿用 pre-merge version bump 確認） |
 | `awaiting_manual_merge` | 人類在**主 repo 目錄**執行 `pause.detail` 印出的 `! gh pr merge …`，之後再 `run`（autopilot 只觀察，不執行 merge） |
-| `stale_head` | 人類看過遠端新 commit 並整合後：`autopilot.py accept-head --branch "$BRANCH" --statement "<原話>"`。本輪已審過時不會重派 reviewer，改要求 `human_review` |
+| `stale_head` | 人類看過遠端新 commit 並整合後：`autopilot.py accept-head --branch "$BRANCH" --statement "<原話>"`。本輪已審過時不會重派 reviewer，改要求 `human_review`；等手動 merge 時發生的也會退回重驗 CI |
 | `reviewer_outstanding` | `autopilot.py mark-unavailable --branch "$BRANCH" --voice <v> --round <n> --reason "<原因>"`，原因會揭露在 review summary |
 | `circuit_breaker` | `autopilot.py rule --branch "$BRANCH" --choice false_positive\|continue_fixing\|redesign --statement "<原話>"` |
 
@@ -107,7 +107,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | kind | 何時請求 | 綁定 |
 | --- | --- | --- |
 | `review_contract` | PUSH 之前（含既有 PR） | PR body 的 sha256 |
-| `human_review` | 第二輪之後的修正 head（沒有第三輪可審） | head＋`reviewed_head..head` |
+| `human_review` | 第二輪之後的修正 head（沒有第三輪可審），或 `accept-head` 之後本輪已審過 | head＋`reviewed_head..head`；沒有可沿用的已審 head 時為 `origin/<base>..head` |
 | `merge` | MERGE_APPROVAL | head＋CI run id＋基礎設施改動清單 |
 | `terraform_apply`／`db_migration` | MERGE_APPROVAL 時 PR 觸及 `.tf`／migration 檔案；在 `merge` 之前逐一請求。核准的意義是「知道 merge 後需要這個動作並同意」，autopilot 不執行它 | head＋基礎設施改動清單 |
 
@@ -155,7 +155,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 | `blocked: followup_conflict` | merge 之後 main 又改到同一處，修復差異無法乾淨套用，或本機已有不是本次產生的同名 `followup/` 分支；需要人類手動整合或改名 |
 | `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` |
 | `blocked: invalid_data` | agent 結果檔或 gh 輸出格式不符（`blocking`／`deferred` 必須是字串陣列）。修正結果檔後再 `run` |
-| `blocked: ci_fix_limit` | CI 自動派修已達上限（3 次）。人類修好並推送後 `accept-head` |
+| `blocked: ci_fix_limit` | CI 自動派修已達上限（`max_ci_fixes`，固定預設 3，CLI 目前無法調整）。人類修好並推送後 `accept-head` |
 | `blocked: retro_unavailable` | 查不到 retro 是否存在（例如 `mycelium` 不在 PATH）；**不可**當作「沒有 retro」 |
 | 狀態檔在哪 | `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`（PR 建立前是 `branch-<slug>.json`）；清理 worktree 不會刪到它 |
 | 想從頭來過 | 不要刪狀態檔；用 `status` 看現況。確實要重置請讓人類手動處理 |

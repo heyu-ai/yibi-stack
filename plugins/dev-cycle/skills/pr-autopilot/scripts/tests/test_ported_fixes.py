@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import dataclasses
+import io
+import json
 from pathlib import Path
 
 import pytest
 from fakes import BRANCH, FakeWorld, SimulatedCrash, make_config
 from harness import drive, new_store, run_once
-from pr_autopilot import resolve
+from pr_autopilot import cli, resolve
 from pr_autopilot.phases import Phase
 from pr_autopilot.ports import AgentResultError, WorkResult
 from pr_autopilot.state import State, StateStore, Status
@@ -79,6 +82,73 @@ def test_accept_head_after_review_requires_human_review_and_never_reuses_old_rev
     assert len(world.pr["comments"]) == comments
     assert not any(new_head in c["body"] for c in world.pr["comments"])
     assert not s.pause["request"]["diff_range"].startswith("None")
+
+
+def test_accept_head_while_awaiting_manual_merge_goes_back_through_every_gate(
+    tmp_path: Path,
+) -> None:
+    """核准後、人類 merge 前 head 被推進：accept-head 不可只重綁 head 就請求 merge 核准。"""
+    world, store, config = scenario(tmp_path), new_store(tmp_path), make_config()
+    world.changed_paths = ["infra/main.tf"]
+    drive(
+        world,
+        store,
+        config,
+        stop_on=lambda r: r.phase is Phase.MERGED and r.status is Status.WAITING_HUMAN,
+    )
+    new_head = world.external_push()
+    world.local_head = new_head
+    assert run_once(world, store, config).status is Status.BLOCKED
+    accept(store, world, new_head)
+    assert load(store).phase is Phase.CI_REGISTERED
+
+    asked: list[str] = []
+
+    def human(st: StateStore, w: FakeWorld) -> str:
+        from fakes import auto_human
+
+        asked.append(str((load(st).pause or {}).get("kind")))
+        return auto_human(st, w)
+
+    drive(
+        world,
+        store,
+        config,
+        human=human,
+        stop_on=lambda r: r.phase is Phase.MERGED and r.status is Status.WAITING_HUMAN,
+    )
+    assert [k for k in asked if k != "None"][:3] == ["human_review", "terraform_apply", "merge"]
+    assert new_head in load(store).ci
+
+
+def test_cli_accept_head_race_returns_json_error_not_traceback(tmp_path: Path) -> None:
+    """鎖外檢查通過、鎖內狀態已改變：CLI 回 exit 2 與 JSON，不噴 traceback。"""
+    world = scenario(tmp_path)
+    store = StateStore(tmp_path / "state" / "pr-101.json", durable=False)
+    _stale_at_merge_approval(world, store)
+
+    def factory(_config: object) -> object:
+        ports = world.ports()
+        real = ports.github.view_pr
+
+        class GH:
+            def view_pr(self, pr: int) -> object:
+                live = real(pr)
+                accept(store, world, live.head_sha)  # 另一個人先 accept 了
+                return live
+
+        return dataclasses.replace(ports, github=GH())
+
+    out = io.StringIO()
+    rc = cli.main(
+        ["accept-head", "--repo", "acme/widgets", "--state-dir", str(store.path.parent),
+         "--pr", "101", "--statement", "看過了"],
+        ports_factory=factory,
+        out=out,
+        cwd=tmp_path,
+    )  # fmt: skip
+    assert rc == 2
+    assert "stale_head" in json.loads(out.getvalue().strip().splitlines()[-1])["error"]
 
 
 def test_accept_head_outside_stale_head_is_refused(tmp_path: Path) -> None:
@@ -219,11 +289,13 @@ def test_resumed_followup_does_not_adopt_a_branch_it_did_not_build(tmp_path: Pat
         store,
         make_config(),
         hooks=plant,
-        stop_on=lambda r: r.phase is Phase.RETRO_WRITTEN,
+        stop_on=lambda r: r.status in (Status.BLOCKED, Status.DONE),
     )
 
-    assert world.counts["followup_branch"] == 1
-    assert world.followup is not None and world.followup["head"] != "b0"
+    s = load(store)
+    assert s.status is Status.BLOCKED
+    assert s.pause is not None and s.pause["reason"] == "followup_conflict"
+    assert world.counts["followup_branch"] == 0 and world.followup is None
 
 
 # ------------------------------------------------------------ 結果檔 schema

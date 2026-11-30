@@ -18,6 +18,9 @@ _REVERIFY_PHASES = frozenset(
         Phase.REVIEW_ROUND_N,
         Phase.CONVERGED,
         Phase.MERGE_APPROVAL,
+        # 等人類手動 merge 時 head 變動：PR 仍 OPEN（已 merge 不會是 stale_head），只重綁 head 的話
+        # 下一步直接請求 merge 核准，跳過 CI、human_review 與 infra gate
+        Phase.MERGED,
     }
 )
 
