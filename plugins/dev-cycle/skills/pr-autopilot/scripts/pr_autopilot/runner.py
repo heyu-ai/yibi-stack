@@ -384,6 +384,7 @@ class Runner:
         return live
 
     def _stale(self, expected: str, actual: str) -> NoReturn:
+        self._restore_label()  # 請求 merge 時撤掉的 label：沒審過的新 head 要重新擋住
         self._halt(
             Status.BLOCKED,
             "stale_head",
@@ -408,7 +409,14 @@ class Runner:
                 return {"status": "missing"}
             return {"status": "removed"}
 
+        self.state.effects.pop("label:add", None)  # 之後可能要貼回
         self.effect("label:remove", do)
+
+    def _restore_label(self) -> None:
+        """label 曾為了 merge 撤掉（或貼回做到一半被中斷）就貼回去。"""
+        effects = self.state.effects
+        if "label:remove" in effects or effects.get("label:add", {}).get("status") == "intent":
+            self._add_label()
 
     # ======================================================= mid-review merge
 
@@ -762,6 +770,7 @@ class Runner:
                 return {"status": "missing"}
             return {"status": "added"}
 
+        self.state.effects.pop("label:remove", None)  # merge 前要能再撤一次
         result = self.effect("label:add", do)
         if result["status"] == "missing":
             return (
@@ -808,6 +817,7 @@ class Runner:
 
     def _h_ci_registered(self) -> None:
         head = self._head()
+        self._restore_label()  # accept-head 退回重驗時
         while True:
             self._guard_live()
             verdict = self._observe_ci(head)
@@ -1284,6 +1294,8 @@ class Runner:
         if not approvals.is_granted(s, "merge", require_extras=("version_bump",)):
             self._need_approval("merge", {"head_sha": head}, "merge 核准已失效（head 變動）")
         merger = self.ports.merger
+        # 有 Review Gate 的 repo 以此 label 擋 merge：請求 merge 之前就要撤掉，否則兩邊互等
+        self._remove_label()
         if cfg.merge_mode == "auto" and merger.auto:
             gh = self.ports.github
             key = f"merge:{pr}:{head}"

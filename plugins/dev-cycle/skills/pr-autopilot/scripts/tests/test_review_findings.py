@@ -900,3 +900,63 @@ def test_the_cli_reports_unexpected_errors_as_json(tmp_path: Path, error: Except
 
     assert code == 2
     assert type(error).__name__ in json.loads(out.getvalue().strip().splitlines()[-1])["error"]
+
+
+# ------------------------------------------------------------ I13 review 阻擋 label 與 merge
+
+LABEL = "review-in-progress"
+
+
+def _until_manual_merge(world: FakeWorld, store: StateStore) -> None:
+    drive(
+        world,
+        store,
+        make_config(),
+        stop_on=lambda r: r.phase is Phase.MERGED and r.status is Status.WAITING_HUMAN,
+    )
+
+
+def test_the_review_label_is_off_while_the_human_is_asked_to_merge(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+
+    _until_manual_merge(world, store)
+
+    assert (load(store).pause or {}).get("reason") == "awaiting_manual_merge"
+    assert LABEL not in world.pr["labels"], "有 Review Gate 的 repo 會讓人類永遠 merge 不了"
+
+
+def test_a_head_change_puts_the_label_back_until_the_next_merge_request(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    _until_manual_merge(world, store)
+    new_head = world.external_push()
+    world.local_head = new_head
+
+    assert run_once(world, store, make_config()).reason == "stale_head"
+    assert LABEL in world.pr["labels"], "沒審過的新 head 要重新擋住 merge"
+    with store.lock():
+        store.save(
+            resolve.accept_remote_head(load(store), live_head=new_head, statement="看過", now=1.0)
+        )
+    drive(
+        world,
+        store,
+        make_config(),
+        stop_on=lambda r: r.status is Status.WAITING_HUMAN,
+    )
+    assert LABEL in world.pr["labels"], "重驗期間仍要擋住"
+    _until_manual_merge(world, store)
+    assert LABEL not in world.pr["labels"]
+
+
+def test_auto_merge_removes_the_label_before_merging(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    seen: list[bool] = []
+    world.on(
+        "merger.merge",
+        lambda w: seen.append(LABEL in w.pr["labels"]),
+        when=lambda _w: True,
+    )
+
+    drive(world, store, make_config(merge_mode="auto"), auto_merge=True)
+
+    assert seen == [False]
