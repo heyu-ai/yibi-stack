@@ -1249,6 +1249,22 @@ def test_a_local_branch_that_cannot_prove_the_fix_still_halts(tmp_path: Path, ca
 
 
 @needs_git
+@pytest.mark.parametrize("case", ["merge_commit_head_advanced", "squash_head_advanced"])
+def test_findings_survive_a_merge_when_no_fix_was_reported(tmp_path: Path, case: str) -> None:
+    """review 中被 merge：沒有任何修復回報，本機分支停在被 merge head 的祖先也不算解決。"""
+    world, store, ports = _merged_history(tmp_path, case)
+    pushed = load(store).head_sha
+    findings = {"1": {"blocking": ["F1"], "deferred": [], "summary": ""}}
+    seed(store, head_sha=pushed, round=1, findings=findings, phase=Phase.REVIEW_ROUND_N)
+
+    run(store, ports)
+
+    s = load(store)
+    tracked = [*s.carryover, *(s.followup["findings"] if s.followup else [])]
+    assert tracked == ["F1"], (s.pause, s.evidence)
+
+
+@needs_git
 def test_an_unreadable_merged_head_still_opens_the_followup(tmp_path: Path) -> None:
     _, store, ports = _merged_history(tmp_path, "squash_unknown_head")
 

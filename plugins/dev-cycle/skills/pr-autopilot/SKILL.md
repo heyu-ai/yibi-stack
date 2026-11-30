@@ -162,7 +162,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 | `blocked: ci_never_registered` | 超過期限都沒有任何 check（這不是 CI 失敗）。確認 workflow 有被觸發；不要派人去「修 CI」 |
 | `blocked: retries_exhausted` | 暫時性錯誤重試用盡。確認 GitHub 狀態後再 `run`，已落地的寫入會被 probe 認出，不會重複 |
 | `blocked: followup_conflict` | merge 之後 base 分支又改到同一處，修復差異無法乾淨套用，或本機已有不是本次產生的同名 `followup/` 分支；需要人類手動整合或改名 |
-| `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。（本機分支是已推送 head 的後代、且包含在被 merge 的 head 裡，視為已併入，不會停在這裡。rebase 後才 merge 時分支已不是後代，runner 分不出修復在不在裡面，仍會停下：請人類確認，已併入的修復在下述 `ok: false` 路徑仍會列進 issue，需手動勾銷。）用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` 後再 `run`（findings 併入 follow-up issue，即使部分 commit 已併入也一樣；分支上若有未推送的 commit 也不搬，SHA 記在 evidence 的 `abandoned_commit`） |
+| `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。（修復回報完成、本機分支是已推送 head 的後代、且包含在被 merge 的 head 裡，視為已併入，不會停在這裡。rebase 後才 merge 時分支已不是後代，runner 分不出修復在不在裡面，仍會停下：請人類確認，已併入的修復在下述 `ok: false` 路徑仍會列進 issue，需手動勾銷。）用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` 後再 `run`（findings 併入 follow-up issue，即使部分 commit 已併入也一樣；分支上若有未推送的 commit 也不搬，SHA 記在 evidence 的 `abandoned_commit`） |
 | `blocked: invalid_data` | agent 結果檔格式不符（非 UTF-8、非合法 JSON，或 `blocking`／`deferred` 不是字串陣列）。修正結果檔後再 `run` |
 | `blocked: fatal_error` | 指令或環境錯誤（gh／git 失敗、gh 輸出格式不符、detached HEAD、檔案讀寫失敗等），看 `pause.detail`；排除後再 `run` |
 | `blocked: ci_fix_limit` | CI 自動派修已達上限（`max_ci_fixes`，固定預設 3，CLI 目前無法調整）。人類修好並推送後，先 `run` 一次（會回 `stale_head`），再 `accept-head`，然後 `run` |

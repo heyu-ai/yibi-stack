@@ -433,8 +433,9 @@ class Runner:
         s.merged_at = live.merged_at
         s.merged_mid_review = s.phase is not Phase.PREFLIGHT
         pushed = s.head_sha
-        source, delivered = self._unpushed_fix(pushed, live)
         result = self._fix_result()
+        reported_done = result is not None and result.ok
+        source, delivered = self._unpushed_fix(pushed, live, reported_done=reported_done)
         failed = result is not None and not result.ok
         abandoned: str | None = None
         if source is not None and failed:
@@ -473,7 +474,9 @@ class Runner:
             followup=followup,
         )
 
-    def _unpushed_fix(self, pushed: str | None, live: PRView) -> tuple[str | None, bool]:
+    def _unpushed_fix(
+        self, pushed: str | None, live: PRView, *, reported_done: bool
+    ) -> tuple[str | None, bool]:
         """回傳（尚未送達的修復 commit, 修復是否已在 merge 內容裡）。
 
         讀 PR 分支的 ref，不讀目前 checkout 的 HEAD：人類 merge 之後 checkout 通常已切到 base，
@@ -489,7 +492,8 @@ class Runner:
         # 先要求 local 是已推送 head 的後代：退回 base 或分岔的分支不能證明任何修復
         if not self._read(lambda: git.is_ancestor(pushed, local)):
             return None, False
-        if local == live.head_sha or self._contained_in(local, live.head_sha):
+        # 只是 head 的祖先（head 又前進）要有修復回報完成才算：否則會把沒人修的 findings 清掉
+        if local == live.head_sha or (reported_done and self._contained_in(local, live.head_sha)):
             return None, True
         # 後代卻落在 base 上、又不是被 merge 的 head 或它的祖先（例如 merge commit 之後
         # 重設到 base）：分不出修復有沒有進去，當成找不到，由呼叫端停下

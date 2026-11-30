@@ -92,7 +92,8 @@ PREFLIGHT 查到 PR 已 merge -> MERGED（merged_mid_review=false）
    套不上就 `followup_conflict` 交人類，不留下半成品（global CLAUDE.md：squash 後不 cherry-pick）。
    修復來源讀 **PR 分支的 ref**，不讀目前 checkout 的 HEAD（人類 merge 後 checkout 通常已切走）；
    修復回報完成卻找不到來源時停在 `followup_source_unverified`，不可只列成 issue 就結束。
-   分支 tip 是已推送 head 的後代，且等於被 merge 的 head 或是它的祖先時，視為修復已併入，不建 follow-up；
+   分支 tip 是已推送 head 的後代，且等於被 merge 的 head，或（修復已回報完成時）是它的祖先時，
+   視為修復已併入，不建 follow-up；
    本機缺少被 merge 的 head 物件時判不了祖先關係，不算已併入。分支不是已推送 head 的後代
    （含 rebase 後才 merge）一律不算：ref 上分不出改寫後的歷史有沒有帶著修復。
    fix 結果是 `ok: false` 時，即使 commit 已併入，findings 仍進 `carryover`，併入 follow-up issue。
