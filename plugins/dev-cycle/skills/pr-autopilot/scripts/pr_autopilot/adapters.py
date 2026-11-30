@@ -698,6 +698,8 @@ class FileAgentWork:
             raw = result_file.read_text(encoding="utf-8")
         except FileNotFoundError:
             return None
+        except UnicodeDecodeError as exc:
+            raise AgentResultError(f"result 檔案不是 UTF-8：{result_file}") from exc
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:

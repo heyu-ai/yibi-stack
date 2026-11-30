@@ -589,3 +589,14 @@ def test_malformed_gh_output_quoting_a_timeout_branch_is_fatal() -> None:
         GhCli(shell, repo=REPO).view_pr(PR_NUMBER)
 
     assert classify(info.value) == "fatal"
+
+
+# ------------------------------------------------------------ I2 非 UTF-8 的結果檔
+
+
+def test_a_result_file_that_is_not_utf8_blocks_as_invalid_data(tmp_path: Path) -> None:
+    raw = json.dumps({"ok": True, "payload": {}}).encode("utf-16")
+
+    result = _bad_fix_result(tmp_path, BRANCH, raw)
+
+    assert (result.status, result.reason) == (Status.BLOCKED, "invalid_data"), result
