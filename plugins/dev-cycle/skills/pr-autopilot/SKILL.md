@@ -109,7 +109,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `review_contract` | PUSH 之前（含既有 PR） | PR body 的 sha256 |
 | `human_review` | 第二輪之後的修正 head（沒有第三輪可審），或 `accept-head` 之後本輪已審過 | head＋`reviewed_head..head`；沒有可沿用的已審 head 時為 `origin/<base>..head` |
 | `merge` | MERGE_APPROVAL | head＋CI run id＋基礎設施改動清單 |
-| `terraform_apply`／`db_migration` | MERGE_APPROVAL 時 PR 觸及 `.tf`／migration 檔案；在 `merge` 之前逐一請求。核准的意義是「知道 merge 後需要這個動作並同意」，autopilot 不執行它 | head＋基礎設施改動清單 |
+| `terraform_apply`／`db_migration` | MERGE_APPROVAL 時 PR 觸及 Terraform（`.tf`、`.tfvars`、`.tf.json`、`.tfvars.json`）／migration 檔案；在 `merge` 之前逐一請求。核准的意義是「知道 merge 後需要這個動作並同意」，autopilot 不執行它 | head＋基礎設施改動清單 |
 | `destructive_cleanup` | CLEANED，只請求「此 PR 的分支」 | head＋分支名、清理會移除的 worktree 路徑與其中每一個 ignored 檔案；清單改變就要重新核准，讀不到清單則停在 blocked |
 
 `guard.GuardedShell` 是供「要執行任意指令的呼叫端」使用的守衛函式庫（認得 Terraform、migration、

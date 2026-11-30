@@ -79,7 +79,7 @@ def classify_paths(paths: list[str]) -> list[str]:
     kinds: set[str] = set()
     for path in paths:
         low = path.lower()
-        if low.endswith((".tf", ".tfvars", ".tf.json")):
+        if low.endswith((".tf", ".tfvars", ".tf.json", ".tfvars.json")):
             kinds.add("terraform_apply")
         if (
             "alembic/versions/" in low

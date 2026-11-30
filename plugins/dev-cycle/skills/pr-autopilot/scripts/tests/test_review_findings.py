@@ -506,3 +506,20 @@ def test_a_failed_fix_on_an_open_pr_still_blocks(tmp_path: Path) -> None:
     world.agent_done[f"fix:pr-{PR_NUMBER}:{BRANCH}:1"] = WorkResult(ok=False, payload={})
 
     assert run(store, world.ports()).reason == "agent_failed"
+
+
+# ------------------------------------------------------------ K10 .tfvars.json
+
+
+def test_a_tfvars_json_only_change_needs_terraform_approval(tmp_path: Path) -> None:
+    world = FakeWorld(tmp_path, commits=1)
+    world.changed_paths = ["infra/prod.tfvars.json"]
+    store = new_store(tmp_path)
+    head = world.local_head
+    world._new_pr(BRANCH, head)
+    seed(store, head_sha=head, reviewed_head=head, round=1, phase=Phase.MERGE_APPROVAL)
+
+    run(store, world.ports())
+
+    pause = load(store).pause
+    assert pause is not None and pause["kind"] == "terraform_apply", pause

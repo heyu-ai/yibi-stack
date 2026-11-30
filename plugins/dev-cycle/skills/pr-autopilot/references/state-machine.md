@@ -90,7 +90,7 @@ FOLLOWUPS_FILED -> CLEANED
 6. **撞 usage limit → 暫停並寫 handover**，不重試、不丟狀態。
 7. **人類核准** 才可 merge、destructive cleanup（runner 請求）。核准綁 `kind`＋`head_sha`＋payload，
    head 變動即失效，記錄人類原話，agent 不得自簽（dry-run 亦同）。
-   PR 觸及 `.tf`／migration 時，merge 核准之前另需 `terraform_apply`／`db_migration` 核准。
+   PR 觸及 Terraform（`.tf`、`.tfvars`、`.tf.json`、`.tfvars.json`）／migration 檔案時，merge 核准之前另需 `terraform_apply`／`db_migration` 核准。
    這兩類動作 **autopilot 自己不執行**；`guard.GuardedShell` 備好了「認得並拒絕這類指令」的元件，
    但目前沒有任何呼叫端接線。
 8. **`accept-head` 不沿用舊 review。** reviewer job 與彙整以輪次為 key；本輪已彙整時，接受新 head
