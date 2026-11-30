@@ -43,7 +43,7 @@ class RuffFixer(BaseFixer):
             timeout=60,
         )
         diff = subprocess.run(  # nosec B603 B607
-            ["git", "--no-optional-locks", "diff", "--name-only", *py_files],
+            ["git", "diff", "--name-only", *py_files],
             capture_output=True,
             text=True,
             cwd=repo_root,
