@@ -2,6 +2,7 @@
 
 分類字串的來源與信心（見 references/state-machine.md §7）：
 
+- 只比對 ``GhError.stderr``；其他例外與 ``GhDataError``（輸出格式問題）一律 fatal。
 - GitHub 暫時性錯誤採 ``gh`` 的 ``HTTP <code>:`` 輸出格式（推論，未在本機人為製造 504 驗證）。
 - usage limit 的偵測字串在 repo 內沒有既有實作可沿用，**預設值屬假設**，撞到真實額度時再校正。
 - GitHub 主要 rate limit（``API rate limit exceeded``）要等到重置時間，原地退避沒有意義，
@@ -15,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
 
-from .ports import UsageLimitReached
+from .ports import GhDataError, GhError, UsageLimitReached
 
 T = TypeVar("T")
 
@@ -26,7 +27,9 @@ _USAGE_LIMIT = re.compile(
 _TRANSIENT = re.compile(
     r"HTTP 50[234]\b|bad gateway|gateway time-?out|service unavailable|"
     r"tls handshake timeout|connection reset|could not resolve host|"
-    r"timed out|timeout|secondary rate limit|temporary failure|unexpected eof",
+    # 不比對單獨的 "timeout"：分支名與檔名（如 fix/request-timeout）會出現在 stderr
+    r"timed out|(?:i/o|handshake|request|connection|operation) timeout|timeout exceeded|"
+    r"secondary rate limit|temporary failure|unexpected eof",
     re.IGNORECASE,
 )
 
@@ -51,10 +54,16 @@ class RetriesExhausted(Exception):  # noqa: N818
 
 
 def classify(exc: BaseException) -> str:
-    """回傳 ``transient``｜``usage_limit``｜``fatal``。"""
+    """回傳 ``transient``｜``usage_limit``｜``fatal``。
+
+    只看外部指令的 ``GhError.stderr``：例外訊息常帶分支名、檔案路徑或 PR 資料，拿來比對會把
+    格式錯誤判成暫時性錯誤。
+    """
     if isinstance(exc, UsageLimitReached):
         return "usage_limit"
-    text = f"{exc} {getattr(exc, 'stderr', '')}"
+    if not isinstance(exc, GhError) or isinstance(exc, GhDataError):
+        return "fatal"
+    text = exc.stderr
     if _USAGE_LIMIT.search(text):
         return "usage_limit"
     if _TRANSIENT.search(text):

@@ -30,6 +30,7 @@ from .ports import (
     CleanupResult,
     Comment,
     FollowupConflict,
+    GhDataError,
     GhError,
     HeadMovedError,
     Issue,
@@ -148,7 +149,7 @@ def _typed_gh_errors(cls: type) -> type:
             try:
                 return fn(*args, **kwargs)
             except (KeyError, TypeError, AttributeError, ValueError) as exc:
-                raise GhError(f"gh {fn.__name__} 的輸出格式不符：{exc!r}") from exc
+                raise GhDataError(f"gh {fn.__name__} 的輸出格式不符：{exc!r}") from exc
 
         return inner
 
@@ -210,19 +211,23 @@ class GhCli:
         try:
             return json.loads(text)
         except json.JSONDecodeError as exc:
-            raise GhError(f"gh {what} 輸出格式錯誤（malformed JSON）", stderr=text[:200]) from exc
+            raise GhDataError(
+                f"gh {what} 輸出格式錯誤（malformed JSON）", stderr=text[:200]
+            ) from exc
 
     @staticmethod
     def _rows(data: Any, what: str, **required: type) -> list[dict[str, Any]]:
         """清單裡**每一列**都要有指定型別的非空欄位；丟掉壞列會讓失敗的 check 消失而判綠。"""
         if not isinstance(data, list):
-            raise GhError(f"gh {what} 輸出格式錯誤（malformed：不是 list）", stderr=str(data)[:200])
+            raise GhDataError(
+                f"gh {what} 輸出格式錯誤（malformed：不是 list）", stderr=str(data)[:200]
+            )
         for row in data:
             if not isinstance(row, dict) or not all(
                 isinstance(row.get(key), kind) and row.get(key) != ""
                 for key, kind in required.items()
             ):
-                raise GhError(
+                raise GhDataError(
                     f"gh {what} 輸出格式錯誤（malformed：資料列缺少欄位或型別不符）",
                     stderr=str(row)[:200],
                 )
@@ -232,7 +237,9 @@ class GhCli:
     def _to_view(data: Any) -> PRView:
         needed = ("number", "state", "headRefOid", "headRefName", "baseRefName")
         if not isinstance(data, dict) or any(k not in data for k in needed):
-            raise GhError("gh pr 輸出格式錯誤（malformed：缺少必要欄位）", stderr=str(data)[:200])
+            raise GhDataError(
+                "gh pr 輸出格式錯誤（malformed：缺少必要欄位）", stderr=str(data)[:200]
+            )
         merge = data.get("mergeCommit")
         return PRView(
             number=int(data["number"]),
@@ -268,7 +275,7 @@ class GhCli:
         )  # fmt: skip
         data = self._json(out, "pr list")
         if not isinstance(data, list):
-            raise GhError("gh pr list 輸出格式錯誤（malformed：不是 list）")
+            raise GhDataError("gh pr list 輸出格式錯誤（malformed：不是 list）")
         views = [self._to_view(d) for d in data]
         if self.base is not None:
             views = [v for v in views if v.base_ref == self.base]
@@ -277,7 +284,7 @@ class GhCli:
         if self.head_owner is None:
             if views:
                 # 回 None 會讓呼叫端以為沒有 PR 而另開一張；owner 不明是環境問題，要講出來
-                raise GhError(
+                raise GhDataError(
                     f"無法確認 head repository owner（讀不到 origin 的 owner），"
                     f"不認領分支 {branch} 的任何 PR"
                 )
@@ -287,7 +294,7 @@ class GhCli:
         opens = [v for v in views if v.state == "OPEN"]
         if len(opens) > 1:
             numbers = ", ".join(f"#{v.number}" for v in opens)
-            raise GhError(f"分支 {branch} 有多個 open PR（ambiguous）：{numbers}")
+            raise GhDataError(f"分支 {branch} 有多個 open PR（ambiguous）：{numbers}")
         if opens:
             return opens[0]
         return max(views, key=lambda v: v.number) if views else None
@@ -302,7 +309,7 @@ class GhCli:
             )  # fmt: skip
         match = re.search(r"/pull/(\d+)", out)
         if not match:
-            raise GhError("gh pr create 沒有回傳 PR 網址", stderr=out[:200])
+            raise GhDataError("gh pr create 沒有回傳 PR 網址", stderr=out[:200])
         return self.view_pr(int(match.group(1)))
 
     def checks(self, pr: int, head_sha: str) -> ChecksSnapshot:
@@ -332,7 +339,7 @@ class GhCli:
             rows = self._rows(data, "pr checks", name=str, bucket=str)
             unknown = sorted({r["bucket"] for r in rows} - _CHECK_BUCKETS)
             if unknown:
-                raise GhError(
+                raise GhDataError(
                     "gh pr checks 輸出格式錯誤（malformed：不認得的 bucket）",
                     stderr=", ".join(unknown),
                 )
@@ -371,7 +378,7 @@ class GhCli:
             data = self._json(self._ok(["api", "user"]), "api user")
             login = data.get("login") if isinstance(data, dict) else None
             if not login:
-                raise GhError("gh api user 沒有回傳 login（malformed）")
+                raise GhDataError("gh api user 沒有回傳 login（malformed）")
             self._viewer = str(login)
         return self._viewer
 
@@ -382,7 +389,7 @@ class GhCli:
         )
         data = self._json(out, "api comments")
         if not isinstance(data, dict) or "id" not in data:
-            raise GhError("留言回應缺少 id（malformed）", stderr=out[:200])
+            raise GhDataError("留言回應缺少 id（malformed）", stderr=out[:200])
         return str(data["id"])
 
     def list_issues(self, since: str | None = None) -> list[Issue]:
@@ -410,7 +417,7 @@ class GhCli:
             )  # fmt: skip
         match = re.search(r"/issues/(\d+)", out)
         if not match:
-            raise GhError("gh issue create 沒有回傳 issue 網址", stderr=out[:200])
+            raise GhDataError("gh issue create 沒有回傳 issue 網址", stderr=out[:200])
         return int(match.group(1))
 
     # -- labels（沿用 review-label.sh 的做法：label list → edit → 回讀）
@@ -418,7 +425,7 @@ class GhCli:
         out = self._ok(["pr", "view", str(pr), "--json", "labels", *self._repo_flag()])
         data = self._json(out, "pr view labels")
         if not isinstance(data, dict):
-            raise GhError("gh pr view labels 輸出格式錯誤（malformed）", stderr=out[:200])
+            raise GhDataError("gh pr view labels 輸出格式錯誤（malformed）", stderr=out[:200])
         rows = self._rows(data.get("labels"), "pr view labels", name=str)
         return {d["name"] for d in rows}
 
@@ -434,7 +441,7 @@ class GhCli:
         flag = "--add-label" if present else "--remove-label"
         self._ok(["pr", "edit", str(pr), flag, label, *self._repo_flag()])
         if (label in self._pr_labels(pr)) != present:
-            raise GhError(f"label {label} 回讀（read-back）狀態不符：預期 present={present}")
+            raise GhDataError(f"label {label} 回讀（read-back）狀態不符：預期 present={present}")
 
 
 def _run_id_from(row: dict[str, Any]) -> str | None:

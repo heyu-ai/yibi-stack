@@ -25,6 +25,10 @@ class GhError(Exception):
         return f"{base}: {self.stderr}" if self.stderr else base
 
 
+class GhDataError(GhError):
+    """指令執行了，但輸出格式或內容不能用；訊息會引用 PR 資料，永遠不重試。"""
+
+
 class AgentResultError(ValueError):
     """agent 寫的結果檔無法解讀；由人類修正檔案後重跑。"""
 

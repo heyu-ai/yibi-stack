@@ -19,6 +19,7 @@ from pr_autopilot import approvals, resolve
 from pr_autopilot.adapters import FileAgentWork, GhCli, GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
 from pr_autopilot.ports import GhError, Ports, ShellResult, WorkResult
+from pr_autopilot.retry import classify
 from pr_autopilot.runner import Runner, RunResult
 from pr_autopilot.state import State, StateStore, Status
 from test_adapters_git import World as GitWorld
@@ -523,3 +524,68 @@ def test_a_tfvars_json_only_change_needs_terraform_approval(tmp_path: Path) -> N
 
     pause = load(store).pause
     assert pause is not None and pause["kind"] == "terraform_apply", pause
+
+
+# ------------------------------------------------------------ I1 分支名／檔名不影響錯誤分類
+
+
+def _bad_fix_result(tmp_path: Path, branch: str, raw: bytes) -> RunResult:
+    world, store = FakeWorld(tmp_path, commits=1), new_store(tmp_path)
+    world.branch = branch
+    head = world.local_head
+    world._new_pr(branch, head)
+    fix = {"kind": "review_fix", "findings": ["F1"], "seq": 1, "round": 1}
+    seed(
+        store,
+        branch=branch,
+        head_sha=head,
+        round=1,
+        fix=fix,
+        fix_seq=1,
+        phase=Phase.FIXES_PUSHED,
+    )
+    agent = FileAgentWork(tmp_path / "agent-work")
+    ports = dataclasses.replace(world.ports(), agent=agent)
+    assert run(store, ports, branch=branch).status is Status.WAITING_AGENT
+    request = next((tmp_path / "agent-work").glob("*.request.json"))
+    request.with_name(request.name.replace(".request.json", ".result.json")).write_bytes(raw)
+    try:
+        return run(store, ports, branch=branch)
+    except UnicodeDecodeError as exc:
+        pytest.fail(f"結果檔解碼例外穿出 runner：{exc}")
+
+
+def test_a_bad_result_file_blocks_as_invalid_data_whatever_its_name(tmp_path: Path) -> None:
+    result = _bad_fix_result(tmp_path, "fix/request-timeout", b"{bad")
+
+    assert (result.status, result.reason) == (Status.BLOCKED, "invalid_data"), result
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "! [remote rejected] fix/request-timeout -> fix/request-timeout (hook declined)",
+        "error: pathspec 'fix/timeout' did not match any file(s) known to git",
+    ],
+)
+def test_a_branch_name_in_stderr_does_not_make_an_error_transient(stderr: str) -> None:
+    assert classify(GhError("git push 失敗", stderr=stderr)) == "fatal"
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "dial tcp 140.82.112.6:443: i/o timeout",
+        "net/http: request canceled (Client.Timeout exceeded while awaiting headers)",
+    ],
+)
+def test_network_timeouts_are_still_transient(stderr: str) -> None:
+    assert classify(GhError("gh 失敗", stderr=stderr)) == "transient"
+
+
+def test_malformed_gh_output_quoting_a_timeout_branch_is_fatal() -> None:
+    shell = ReplyShell({("gh", "pr", "view"): {"headRefName": "chore/connection reset timeout"}})
+    with pytest.raises(GhError) as info:
+        GhCli(shell, repo=REPO).view_pr(PR_NUMBER)
+
+    assert classify(info.value) == "fatal"
