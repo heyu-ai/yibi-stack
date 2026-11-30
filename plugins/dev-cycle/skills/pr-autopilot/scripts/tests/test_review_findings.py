@@ -442,3 +442,21 @@ def test_auto_merge_that_leaves_the_pr_open_waits_instead_of_spinning(tmp_path: 
         assert (result.status, result.reason) == (Status.WAITING_EXTERNAL, "merge_pending")
 
     assert len(merged) == 1
+
+
+# ------------------------------------------------------------ K8 非 main 的 base
+
+
+@needs_git
+def test_followup_is_built_from_the_prs_own_base_branch(tmp_path: Path) -> None:
+    repo, world, store, _ = _merged_with_unpushed_fix(tmp_path, ["fix.txt"], base="develop")
+    ports = dataclasses.replace(world.ports(), git=MirrorGit(repo, world, base="develop"))
+
+    try:
+        run(store, ports, base="develop")
+    except ValueError as exc:
+        pytest.fail(f"base=develop 的 follow-up 建不起來：{exc}")
+
+    assert load(store).followup is not None, load(store).pause
+    assert "fix.txt" in _tree(repo, "followup/pr-101-fixes")
+    assert sh("rev-parse", "followup/pr-101-fixes^", cwd=repo.remote) == repo.remote_sha("develop")

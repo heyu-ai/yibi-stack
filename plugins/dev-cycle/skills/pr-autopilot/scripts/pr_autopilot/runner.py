@@ -499,17 +499,18 @@ class Runner:
         pr = s.pr
         assert pr is not None
         name = f"followup/pr-{pr}-fixes"
-        self._read(git.fetch)  # 從「剛 fetch 的」最新 origin/main 建分支
+        self._read(git.fetch)  # 從「剛 fetch 的」最新 base 分支建分支
+        base_ref = f"origin/{s.base}"
         paths = self._read(lambda: git.diff_paths(pushed, local))
 
         def make() -> str:
             return git.create_followup_branch(
-                name=name, from_ref="origin/main", source_ref=local, since_ref=pushed, paths=paths
+                name=name, from_ref=base_ref, source_ref=local, since_ref=pushed, paths=paths
             )
 
         def done() -> str | None:
             return git.followup_branch_sha(
-                name=name, from_ref="origin/main", source_ref=local, since_ref=pushed
+                name=name, from_ref=base_ref, source_ref=local, since_ref=pushed
             )
 
         try:

@@ -507,8 +507,8 @@ class _Git:
             self.followup_branch_sha(
                 name=name, from_ref=from_ref, source_ref=source_ref, since_ref=since_ref
             )
-            if from_ref != "origin/main":
-                raise AssertionError(f"follow-up 必須從 origin/main 建立，收到 {from_ref}")
+            if from_ref != f"origin/{self.w.base}":  # 真實 adapter 的行為
+                raise ValueError(f"follow-up 必須從 origin/{self.w.base} 建立，收到 {from_ref!r}")
             if self.w.fetched_main != self.w.origin_main:
                 raise AssertionError("follow-up 從過期的 origin/main 建立（沒有先 fetch）")
             # 真實 adapter 以獨立 worktree 建立，不動目前 checkout；fake 同樣不切換 branch／local_head

@@ -570,10 +570,10 @@ class GitCli:
     def create_followup_branch(
         self, *, name: str, from_ref: str, source_ref: str, since_ref: str, paths: list[str]
     ) -> str:
-        """從最新的 origin/main 建分支，只搬「修復差異」（since_ref..source_ref）。
+        """從最新的 ``origin/<base>`` 建分支，只搬「修復差異」（since_ref..source_ref）。
 
         不用 ``git checkout <ref> -- <path>``：squash merge 之後再整檔還原，會把 main 之後的新
-        改動蓋掉。這裡把差異當 patch 以 3-way 套到 origin/main；套不上就拒絕（FollowupConflict），
+        改動蓋掉。這裡把差異當 patch 以 3-way 套到 base；套不上就拒絕（FollowupConflict），
         不留下半成品。以獨立 worktree 操作，絕不動目前的 checkout。
         """
         if from_ref != f"{self.remote}/{self.base}":

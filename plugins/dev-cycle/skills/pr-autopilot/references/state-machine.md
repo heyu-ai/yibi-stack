@@ -78,9 +78,9 @@ FOLLOWUPS_FILED -> CLEANED
 2. **checks 尚未註冊前，不得判 CI 失敗。** `gh pr checks` 在無 check 時的輸出與工具錯誤不同；
    「0 個 check」是 `not_registered`。late registration：註冊集合必須穩定後才可判綠。
 3. **每次 push 與 merge 前 re-fetch PR。** 遠端 head ≠ 預期 head → 不推（對應 `preflight-pr-push.sh` exit 3）。
-4. **review 期間 PR 已 merge → 剩餘修復改開新 PR**，從 **剛 fetch 的 `origin/main`** 建分支，
-   只搬「修復差異」（已推送的 head..本地修復 head 的 patch，以 3-way 套到最新 origin/main）。
-   **不用** `checkout <舊 ref> -- <paths>`：squash 之後整檔還原會蓋掉 main 之後的新改動；
+4. **review 期間 PR 已 merge → 剩餘修復改開新 PR**，從 **剛 fetch 的 `origin/<base>`**（PR 的 base 分支）建分支，
+   只搬「修復差異」（已推送的 head..本地修復 head 的 patch，以 3-way 套到最新的 base）。
+   **不用** `checkout <舊 ref> -- <paths>`：squash 之後整檔還原會蓋掉 base 之後的新改動；
    套不上就 `followup_conflict` 交人類，不留下半成品（global CLAUDE.md：squash 後不 cherry-pick）。
    修復來源讀 **PR 分支的 ref**，不讀目前 checkout 的 HEAD（人類 merge 後 checkout 通常已切走）；
    修復回報完成卻找不到來源時停在 `followup_source_unverified`，不可只列成 issue 就結束。

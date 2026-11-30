@@ -35,7 +35,7 @@ description: >
 1. 還有 reviewer 未回報（含「回報成功但結果檔不存在」）時，**不彙整、不貼 summary**；逾時不自動降級，改等人類。
 2. checks 尚未註冊前**不判 CI 失敗**；且 check 名稱集合要穩定一段時間才算綠（防止晚到的 workflow 被漏掉）。CI 結論一律綁 head SHA。
 3. 每次 push 與 merge 前 re-fetch PR：head 被動過就停（`stale_head`），不採信新 head。
-4. review 期間 PR 被 merge：不推任何東西；未推送的修復從**剛 fetch 的 origin/main** 另開新 PR（只搬修復差異）。
+4. review 期間 PR 被 merge：不推任何東西；未推送的修復從**剛 fetch 的 `origin/<base>`** 另開新 PR（只搬修復差異）。
 5. GitHub 暫時性錯誤（502／503／504 等）指數退避；**非冪等寫入重試前先 probe**（504 時寫入可能已落地）。
 6. 撞到額度上限：暫停並寫 handover，不重試、不丟狀態。
 7. merge 與破壞性清理由 runner 請求人類核准；核准綁 kind＋head SHA＋payload，head 變動即失效。

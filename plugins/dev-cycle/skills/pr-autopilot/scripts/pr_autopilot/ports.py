@@ -51,7 +51,7 @@ class LabelMissing(Exception):  # noqa: N818
 
 
 class FollowupConflict(Exception):  # noqa: N818
-    """follow-up 的修復差異無法乾淨套用到最新的 origin/main。"""
+    """follow-up 的修復差異無法乾淨套用到最新的 base 分支。"""
 
 
 class CleanupError(Exception):
