@@ -1067,7 +1067,7 @@ def test_a_failed_label_restore_keeps_stale_head_and_accept_head_usable(
         assert (result.status, result.reason) == (Status.BLOCKED, "stale_head"), load(store).pause
 
     s = load(store)
-    assert s.pause is not None and shown in s.pause["detail"]
+    assert s.pause is not None and s.pause["detail"].count(shown) == 1, s.pause["detail"]
     assert shown in s.evidence[Phase.MERGED.value][-1]["label_restore_error"]
     assert s.effects["label:add"]["status"] == "intent"
 

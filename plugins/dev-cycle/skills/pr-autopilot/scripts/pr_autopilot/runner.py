@@ -390,10 +390,9 @@ class Runner:
             self._restore_label()  # 請求 merge 時撤掉的 label：沒審過的新 head 要重新擋住
         except (GhError, RetriesExhausted, OSError) as exc:
             # 貼回失敗不可蓋掉 stale_head（accept-head 只認它）；effect 停在 intent，之後的 run 再試
-            error = f"{exc} {getattr(exc, 'stderr', '')}".strip()
-            evidence["label_restore_error"] = error
+            evidence["label_restore_error"] = str(exc)
             detail += (
-                f"。review label 貼回失敗（{error}），PR 目前可能沒有被它擋住 merge；"
+                f"。review label 貼回失敗（{exc}），PR 目前可能沒有被它擋住 merge；"
                 "之後的 run 會再試"
             )
         self._halt(Status.BLOCKED, "stale_head", detail=detail, evidence=evidence)
