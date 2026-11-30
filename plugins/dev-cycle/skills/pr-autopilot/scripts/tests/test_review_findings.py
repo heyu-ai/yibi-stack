@@ -400,7 +400,7 @@ def test_a_malformed_check_row_blocks_instead_of_turning_ci_green(
         ),
         (
             lambda gh: gh.set_label(PR_NUMBER, "x", False),
-            {("gh", "pr", "edit"): "", ("gh", "pr", "view"): {}},
+            {("gh", "pr", "view"): {}},
         ),
     ],
     ids=["run-list", "issue-list", "label-list", "pr-labels"],
@@ -960,3 +960,35 @@ def test_auto_merge_removes_the_label_before_merging(tmp_path: Path) -> None:
     drive(world, store, make_config(merge_mode="auto"), auto_merge=True)
 
     assert seen == [False]
+
+
+# ------------------------------------------------------------ I14 撤除不在 PR 上的 label
+
+
+class MergedPRWithoutLabel:
+    """PR 已 merge、身上沒有 label；對它下 ``--remove-label`` 回失敗。"""
+
+    def __init__(self, head: str) -> None:
+        self.head = head
+        self.edits: list[list[str]] = []
+
+    def run(self, argv: list[str], **_kw: object) -> ShellResult:
+        if argv[1:3] == ["pr", "edit"]:
+            self.edits.append(argv)
+            return ShellResult(1, "", f"'{LABEL}' not found")
+        assert argv[1:3] == ["pr", "view"], argv
+        if argv[argv.index("--json") + 1] == "labels":
+            return ShellResult(0, json.dumps({"labels": []}), "")
+        view = _view_json(self.head, state="MERGED", mergeCommit={"oid": "m" * 40})
+        return ShellResult(0, json.dumps(view), "")
+
+
+def test_removing_a_label_the_pr_does_not_have_does_not_block_after_merge(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=1), new_store(tmp_path)
+    seed(store, head_sha=world.local_head, phase=Phase.MERGED)
+    shell = MergedPRWithoutLabel(world.local_head)
+
+    result = run(store, dataclasses.replace(world.ports(), github=GhCli(shell, repo=REPO)))
+
+    assert (result.phase, result.status) == (Phase.RETRO_WRITTEN, Status.WAITING_AGENT), result
+    assert shell.edits == []

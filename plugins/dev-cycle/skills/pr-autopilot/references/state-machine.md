@@ -151,7 +151,8 @@ FOLLOWUPS_FILED -> CLEANED
   `(無符合記錄)`（不是 JSON，不可當成「沒有」）。retro 資料庫是跨 project 共用的，所以要同時帶
   `--project` 並自行比對 `pr_number`。
 - 「repo 沒有 `review-in-progress` label」沿用 `review-label.sh` 的偵測：`gh label list --search`
-  找不到精確名稱，視為「沒有阻擋機制」（不是失敗），並在 PUSH 的 evidence 揭露。
+  找不到精確名稱，視為「沒有阻擋機制」（不是失敗），並在 PUSH 的 evidence 揭露。撤除前先回讀 PR 的
+  labels，不在 PR 上就不呼叫 `gh pr edit`（`gh` 對此情況的實際回應未實測，此做法不依賴它）。
 
 ## 9. 驗證紀錄
 

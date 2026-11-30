@@ -423,16 +423,18 @@ def test_add_label_readback_mismatch_is_an_error() -> None:
 
 def test_remove_label_edits_then_reads_back() -> None:
     shell = ScriptedShell(
+        (["gh", "pr", "view", "5"], labels(LABEL)),
         (["gh", "pr", "edit", "5"], ShellResult(0, "", "")),
         (["gh", "pr", "view", "5"], labels()),
     )
     gh(shell).set_label(5, LABEL, False)
-    assert "--remove-label" in shell.calls[0][0]
+    assert "--remove-label" in shell.calls[1][0]
     shell.done()
 
 
 def test_remove_label_that_is_still_there_is_an_error() -> None:
     shell = ScriptedShell(
+        (["gh", "pr", "view"], labels(LABEL)),
         (["gh", "pr", "edit"], ShellResult(0, "", "")),
         (["gh", "pr", "view"], labels(LABEL)),
     )

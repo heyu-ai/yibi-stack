@@ -438,6 +438,8 @@ class GhCli:
             rows = self._rows(self._json(out, "label list"), "label list", name=str)
             if label not in {d["name"] for d in rows}:
                 raise LabelMissing(label)
+        elif label not in self._pr_labels(pr):
+            return  # 本來就不在 PR 上（含 repo 沒定義）：不呼叫 edit
         flag = "--add-label" if present else "--remove-label"
         self._ok(["pr", "edit", str(pr), flag, label, *self._repo_flag()])
         if (label in self._pr_labels(pr)) != present:
