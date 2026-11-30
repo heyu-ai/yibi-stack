@@ -17,7 +17,7 @@ from .service import add_blocker, transition
 
 def _git(args: list[str], cwd: Path) -> str:
     r = subprocess.run(  # nosec B603 B607
-        ["git", *args],
+        ["git", "--no-optional-locks", *args],
         capture_output=True,
         text=True,
         cwd=cwd,
