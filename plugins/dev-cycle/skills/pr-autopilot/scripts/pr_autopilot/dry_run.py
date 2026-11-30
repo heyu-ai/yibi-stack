@@ -405,7 +405,7 @@ class _Git:
     def commits_ahead(self, base: str) -> int:
         return len(self.w.heads)
 
-    def changed_paths(self, base: str) -> list[str]:
+    def changed_paths(self, base: str, head: str) -> list[str]:
         return list(self.w.rec.changed_paths)
 
     def diff_paths(self, since_ref: str, until_ref: str) -> list[str]:

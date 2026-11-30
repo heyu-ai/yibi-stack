@@ -485,8 +485,8 @@ class GitCli:
     def commits_ahead(self, base: str) -> int:
         return int(self._ok(["rev-list", "--count", f"{self.remote}/{base}..HEAD"]).strip())
 
-    def changed_paths(self, base: str) -> list[str]:
-        out = self._ok(["diff", "--name-only", f"{self.remote}/{base}...HEAD"])
+    def changed_paths(self, base: str, head: str) -> list[str]:
+        out = self._ok(["diff", "--name-only", f"{self.remote}/{base}...{head}", "--"])
         return [line for line in out.splitlines() if line]
 
     def diff_paths(self, since_ref: str, until_ref: str) -> list[str]:

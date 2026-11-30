@@ -581,7 +581,8 @@ class Runner:
         if view is not None:
             s.pr = view.number
         ahead = self._read(lambda: git.commits_ahead(cfg.base))
-        infra = classify_paths(self._read(lambda: git.changed_paths(cfg.base)))
+        head = s.head_sha
+        infra = classify_paths(self._read(lambda: git.changed_paths(cfg.base, head)))
         evidence = {
             "branch": branch,
             "head": s.head_sha,
@@ -1112,7 +1113,9 @@ class Runner:
                 Status.BLOCKED, "needs_base_update", detail=f"mergeStateStatus={live.merge_state}"
             )
         self._recheck_ci(head)
-        infra = classify_paths(self._read(lambda: git.changed_paths(cfg.base)))
+        # 比的是 state 綁定的 PR head，不是目前 checkout 的 HEAD；讀不到該 commit 就停在 blocked
+        self._read(git.fetch)
+        infra = classify_paths(self._read(lambda: git.changed_paths(cfg.base, head)))
         for kind in infra:  # merge 核准不涵蓋 apply／migration：各自要人類明確核准
             infra_request = {"head_sha": head, "infra": infra, "kind": kind}
             if not approvals.is_granted(s, kind, payload=infra_request):

@@ -129,7 +129,7 @@ def test_commits_ahead_and_changed_paths_use_origin_main(world: World) -> None:
     write_commit(world.work, "a.txt", "L1\nline2\nline3\n", "c1")
     write_commit(world.work, "new.txt", "n\n", "c2")
     assert world.git.commits_ahead("main") == 2
-    assert sorted(world.git.changed_paths("main")) == ["a.txt", "new.txt"]
+    assert sorted(world.git.changed_paths("main", "HEAD")) == ["a.txt", "new.txt"]
 
 
 def test_changed_paths_ignore_main_commits_made_after_the_fork(world: World) -> None:
@@ -138,7 +138,7 @@ def test_changed_paths_ignore_main_commits_made_after_the_fork(world: World) -> 
     write_commit(world.work, "a.txt", "L1\nline2\nline3\n", "c1")
     world.main_advances("unrelated.txt", "u\n", "main moves")
     world.git.fetch()
-    assert world.git.changed_paths("main") == ["a.txt"]
+    assert world.git.changed_paths("main", "HEAD") == ["a.txt"]
 
 
 def test_is_ancestor(world: World) -> None:

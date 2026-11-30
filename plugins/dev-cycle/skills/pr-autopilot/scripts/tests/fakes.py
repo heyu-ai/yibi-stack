@@ -124,6 +124,7 @@ class FakeWorld:
         self.remote_branch: dict[str, str] = {}
         self.local_branches: set[str] = {BRANCH}
         self.changed_paths: list[str] = ["src/x.py"]
+        self.changed_paths_by_head: dict[str, list[str]] = {}
         self.commit_seq = 0
         for _ in range(commits):
             self.local_head = self._commit(self.local_head)
@@ -466,8 +467,10 @@ class _Git:
             cur = self.w.parent[cur]
         return n
 
-    def changed_paths(self, base: str) -> list[str]:
-        return list(self.w.changed_paths)
+    def changed_paths(self, base: str, head: str) -> list[str]:
+        if head not in self.w.parent:  # 真實 adapter：讀不到的 commit 是錯誤，不是空清單
+            raise GhError("git diff 失敗", stderr=f"fatal: bad revision {head}")
+        return list(self.w.changed_paths_by_head.get(head, self.w.changed_paths))
 
     def diff_paths(self, since_ref: str, until_ref: str) -> list[str]:
         return list(self.w.changed_paths)
