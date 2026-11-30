@@ -84,7 +84,11 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 
 ### 無人值守時
 
-排程或背景工作中呼叫 `run` 時**只讀、只回報**：遇到 `10` 一律停下並寫 handover，不得自行產生任何核准。
+`run` 沒有唯讀模式：它依目前 phase 執行寫入（push、開 PR、貼留言與 label、建 issue、建 follow-up
+分支與 PR；有對應核准時 `--merge-mode auto` 會 merge、清理會刪分支與 worktree）。只有任務明確要求
+推進這條流程時，排程或背景工作才可呼叫 `run`；只想看現況用唯讀的 `status`（只讀狀態檔）或
+`dry-run`（唯讀查詢）。遇到 `10` 一律停下回報（runner 只在撞到額度時寫 handover），
+不得自行產生任何核准。
 
 ## 人類的決定（不可 allow-list）
 
