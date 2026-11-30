@@ -72,6 +72,7 @@ _PR_FIELDS = (
 _CHECK_FIELDS = "name,state,bucket,link,workflow,startedAt,completedAt"
 _RUN_FIELDS = "databaseId,name,status,conclusion,headSha,workflowName"
 _SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
+_CHECK_BUCKETS = frozenset({"pass", "fail", "pending", "skipping", "cancel"})
 
 
 class SystemClock:
@@ -212,6 +213,22 @@ class GhCli:
             raise GhError(f"gh {what} 輸出格式錯誤（malformed JSON）", stderr=text[:200]) from exc
 
     @staticmethod
+    def _rows(data: Any, what: str, **required: type) -> list[dict[str, Any]]:
+        """清單裡**每一列**都要有指定型別的非空欄位；丟掉壞列會讓失敗的 check 消失而判綠。"""
+        if not isinstance(data, list):
+            raise GhError(f"gh {what} 輸出格式錯誤（malformed：不是 list）", stderr=str(data)[:200])
+        for row in data:
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(key), kind) and row.get(key) != ""
+                for key, kind in required.items()
+            ):
+                raise GhError(
+                    f"gh {what} 輸出格式錯誤（malformed：資料列缺少欄位或型別不符）",
+                    stderr=str(row)[:200],
+                )
+        return data
+
+    @staticmethod
     def _to_view(data: Any) -> PRView:
         needed = ("number", "state", "headRefOid", "headRefName", "baseRefName")
         if not isinstance(data, dict) or any(k not in data for k in needed):
@@ -312,7 +329,14 @@ class GhCli:
         # 只能靠 stderr 區分；有 JSON 時（exit 0／1／8）一律以 JSON 為準。
         if result.stdout.strip().startswith("["):
             data = self._json(result.stdout, "pr checks")
-            return [d for d in data if isinstance(d, dict) and "name" in d and "bucket" in d]
+            rows = self._rows(data, "pr checks", name=str, bucket=str)
+            unknown = sorted({r["bucket"] for r in rows} - _CHECK_BUCKETS)
+            if unknown:
+                raise GhError(
+                    "gh pr checks 輸出格式錯誤（malformed：不認得的 bucket）",
+                    stderr=", ".join(unknown),
+                )
+            return rows
         if result.returncode == 1 and "no checks reported" in result.stderr:
             return []
         raise GhError(
@@ -326,12 +350,8 @@ class GhCli:
             ["run", "list", "--commit", head_sha, "--json", _RUN_FIELDS, "--limit", "50",
              *self._repo_flag()]
         )  # fmt: skip
-        data = self._json(out, "run list")
-        return tuple(
-            str(r["databaseId"])
-            for r in data
-            if isinstance(r, dict) and r.get("headSha") == head_sha and "databaseId" in r
-        )
+        data = self._rows(self._json(out, "run list"), "run list", databaseId=int, headSha=str)
+        return tuple(str(r["databaseId"]) for r in data if r["headSha"] == head_sha)
 
     # -- comments / issues
     def list_comments(self, pr: int) -> list[Comment]:
@@ -377,8 +397,8 @@ class GhCli:
                 body=str(i.get("body") or ""),
                 author=str((i.get("user") or {}).get("login", "")),
             )
-            for i in _decode_concatenated_json(out)
-            if isinstance(i, dict) and "pull_request" not in i
+            for i in self._rows(_decode_concatenated_json(out), "api issues", number=int)
+            if "pull_request" not in i
         ]
 
     def create_issue(self, *, title: str, body: str, labels: tuple[str, ...]) -> int:
@@ -394,23 +414,26 @@ class GhCli:
         return int(match.group(1))
 
     # -- labels（沿用 review-label.sh 的做法：label list → edit → 回讀）
+    def _pr_labels(self, pr: int) -> set[str]:
+        out = self._ok(["pr", "view", str(pr), "--json", "labels", *self._repo_flag()])
+        data = self._json(out, "pr view labels")
+        if not isinstance(data, dict):
+            raise GhError("gh pr view labels 輸出格式錯誤（malformed）", stderr=out[:200])
+        rows = self._rows(data.get("labels"), "pr view labels", name=str)
+        return {d["name"] for d in rows}
+
     def set_label(self, pr: int, label: str, present: bool) -> None:
         if present:
             out = self._ok(
                 ["label", "list", "--search", label, "--limit", "100", "--json", "name",
                  *self._repo_flag()]
             )  # fmt: skip
-            names = {
-                str(d.get("name")) for d in self._json(out, "label list") if isinstance(d, dict)
-            }
-            if label not in names:
+            rows = self._rows(self._json(out, "label list"), "label list", name=str)
+            if label not in {d["name"] for d in rows}:
                 raise LabelMissing(label)
         flag = "--add-label" if present else "--remove-label"
         self._ok(["pr", "edit", str(pr), flag, label, *self._repo_flag()])
-        out = self._ok(["pr", "view", str(pr), "--json", "labels", *self._repo_flag()])
-        data = self._json(out, "pr view labels")
-        have = {str(d.get("name")) for d in data.get("labels", []) if isinstance(d, dict)}
-        if (label in have) != present:
+        if (label in self._pr_labels(pr)) != present:
             raise GhError(f"label {label} 回讀（read-back）狀態不符：預期 present={present}")
 
 

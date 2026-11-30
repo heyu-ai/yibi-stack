@@ -16,9 +16,9 @@ import pytest
 from fakes import BRANCH, PR_NUMBER, REPO, FakeWorld, make_config
 from harness import drive, new_store, run_once
 from pr_autopilot import resolve
-from pr_autopilot.adapters import FileAgentWork, GitCli, SubprocessShell
+from pr_autopilot.adapters import FileAgentWork, GhCli, GitCli, SubprocessShell
 from pr_autopilot.phases import Phase
-from pr_autopilot.ports import Ports
+from pr_autopilot.ports import GhError, Ports, ShellResult
 from pr_autopilot.runner import Runner, RunResult
 from pr_autopilot.state import State, StateStore, Status
 from test_adapters_git import World as GitWorld
@@ -298,3 +298,99 @@ def test_two_prs_in_one_repo_do_not_share_fix_work_items(tmp_path: Path) -> None
     assert second.status is Status.WAITING_AGENT, second
     keys = {json.loads(f.read_text(encoding="utf-8"))["key"] for f in work.glob("*.request.json")}
     assert len(keys) == 2, keys
+
+
+# ------------------------------------------------------------ K6 格式不符的 check 資料列
+
+
+class ReplyShell:
+    """依 argv 前綴固定回應的 shell；讓真實 GhCli 走完整的解析路徑。"""
+
+    def __init__(self, replies: dict[tuple[str, ...], object]) -> None:
+        self.replies = replies
+        self.calls: list[list[str]] = []
+
+    def run(self, argv: list[str], **_kw: object) -> ShellResult:
+        self.calls.append(argv)
+        for prefix, reply in self.replies.items():
+            if tuple(argv[: len(prefix)]) == prefix:
+                return ShellResult(returncode=0, stdout=json.dumps(reply), stderr="")
+        raise AssertionError(f"沒有設定回應：{argv}")
+
+
+def _view_json(head: str, **over: object) -> dict[str, object]:
+    return {
+        "number": PR_NUMBER,
+        "state": "OPEN",
+        "headRefOid": head,
+        "headRefName": BRANCH,
+        "baseRefName": "main",
+        **over,
+    }
+
+
+PASS_ROW = {"name": "lint", "bucket": "pass"}
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [
+        {"name": "security", "state": "FAILURE"},
+        {"bucket": "fail"},
+        {"name": "security", "bucket": None},
+        {"name": "security", "bucket": "exploded"},
+        {"name": "", "bucket": "fail"},
+        "security",
+    ],
+)
+def test_a_malformed_check_row_blocks_instead_of_turning_ci_green(
+    tmp_path: Path, bad_row: object
+) -> None:
+    world, store = FakeWorld(tmp_path, commits=1), new_store(tmp_path)
+    head = world.local_head
+    seed(store, head_sha=head, phase=Phase.CI_GREEN)
+    shell = ReplyShell(
+        {
+            ("gh", "pr", "view"): _view_json(head),
+            ("gh", "pr", "checks"): [PASS_ROW, bad_row],
+            ("gh", "run", "list"): [],
+        }
+    )
+    ports = dataclasses.replace(world.ports(), github=GhCli(shell, repo=REPO))
+
+    result = run(store, ports)
+
+    assert (result.phase, result.reason) == (Phase.CI_GREEN, "fatal_error"), result
+
+
+@pytest.mark.parametrize(
+    ("call", "replies"),
+    [
+        (
+            lambda gh: gh.checks(PR_NUMBER, "abc"),
+            {
+                ("gh", "pr", "view"): _view_json("abc"),
+                ("gh", "pr", "checks"): [PASS_ROW],
+                ("gh", "run", "list"): [{"databaseId": 1}],
+            },
+        ),
+        (
+            lambda gh: gh.list_issues(),
+            {("gh", "api"): ["not-an-issue"]},
+        ),
+        (
+            lambda gh: gh.set_label(PR_NUMBER, "x", True),
+            {("gh", "label", "list"): [{"title": "x"}]},
+        ),
+        (
+            lambda gh: gh.set_label(PR_NUMBER, "x", False),
+            {("gh", "pr", "edit"): "", ("gh", "pr", "view"): {}},
+        ),
+    ],
+    ids=["run-list", "issue-list", "label-list", "pr-labels"],
+)
+def test_malformed_rows_are_errors_not_silently_dropped(
+    call: Any, replies: dict[tuple[str, ...], object]
+) -> None:
+    with pytest.raises(GhError, match="格式|malformed"):
+        call(GhCli(ReplyShell(replies), repo=REPO))
