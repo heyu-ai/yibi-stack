@@ -1119,3 +1119,118 @@ def test_an_interrupted_label_restore_is_finished_by_the_next_run(tmp_path: Path
     result = run_once(world, store, make_config())
 
     assert result.reason == "stale_head" and LABEL in world.pr["labels"]
+
+
+# ------------------------------------------------------------ J2 已併入的修復（真實 git）
+
+
+def _merged_history(tmp_path: Path, case: str) -> tuple[FakeWorld, StateStore, Ports]:
+    """PR commit E、A 已推送（A 是 state.head_sha），修復 B 回報完成後 PR 被 merge。
+
+    ``case`` 決定 base 怎麼併入、被 merge 的 head（H）以及本機 PR 分支停在哪裡（L）。
+    """
+    repo = GitWorld(tmp_path)
+
+    def commit_on(branch: str, start: str, name: str) -> str:
+        sh("checkout", "-q", "-B", branch, start, cwd=repo.work)
+        return write_commit(repo.work, name, f"{name}\n", name)
+
+    def merge_into_main(head: str) -> str:
+        sh("checkout", "-q", "-B", "m", "origin/main", cwd=repo.work)
+        sh("merge", "-q", "--no-ff", "-m", "merge PR", head, cwd=repo.work)
+        sh("push", "-q", "origin", "m:main", cwd=repo.work)
+        return sh("rev-parse", "HEAD", cwd=repo.work)
+
+    def squash_into_main() -> None:
+        commit_on("squash", "origin/main", "squashed.txt")
+        sh("push", "-q", "origin", "squash:main", cwd=repo.work)
+
+    old_base = sh("rev-parse", "origin/main", cwd=repo.work)
+    earlier = commit_on(BRANCH, "origin/main", "e.txt")
+    pushed = commit_on(BRANCH, earlier, "a-change.txt")
+    repo.git.push(BRANCH)
+    fix = commit_on(BRANCH, pushed, "fix.txt")
+    unknown = "f" * 40
+
+    if case in ("merge_commit_head_advanced", "squash_head_advanced"):
+        head = commit_on("other", fix, "c.txt")  # 他人在修復之上再推 C
+        if case == "merge_commit_head_advanced":
+            merge_into_main(head)
+        else:
+            squash_into_main()
+        local = fix
+    elif case in ("reset_to_old_base", "reset_to_earlier_pr_commit"):
+        squash_into_main()
+        head = pushed
+        local = old_base if case == "reset_to_old_base" else earlier
+    elif case in ("reset_to_merge_commit", "reset_to_merge_commit_unknown_head"):
+        local = merge_into_main(pushed)  # base tip 是 A 的後代，但不是 H 或 H 的祖先
+        head = unknown if case.endswith("unknown_head") else pushed
+    elif case in ("rebased_reset_to_new_base", "rewritten_without_the_fix"):
+        new_base = commit_on("newbase", "origin/main", "base-moved.txt")
+        sh("push", "-q", "origin", "newbase:main", cwd=repo.work)
+        sh("checkout", "-q", "-B", "rewrite", pushed, cwd=repo.work)
+        sh("rebase", "-q", "origin/main", cwd=repo.work)  # 他人改寫的歷史不含 B
+        head = sh("rev-parse", "HEAD", cwd=repo.work)
+        merge_into_main(head)
+        local = new_base if case == "rebased_reset_to_new_base" else head
+    else:
+        assert case == "squash_unknown_head"
+        squash_into_main()
+        head, local = unknown, fix
+    sh("checkout", "-q", "main", cwd=repo.work)
+    sh("branch", "-f", BRANCH, local, cwd=repo.work)
+
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    world.agent_latency_polls = 0
+    world._new_pr(BRANCH, pushed)
+    world.external_merge()
+    world.pr["head"] = head
+    request = {"kind": "review_fix", "findings": ["F1"], "seq": 1, "round": 1}
+    seed(store, head_sha=pushed, round=1, fix=request, fix_seq=1, phase=Phase.FIXES_PUSHED)
+    return world, store, dataclasses.replace(world.ports(), git=MirrorGit(repo, world))
+
+
+@needs_git
+@pytest.mark.parametrize("case", ["merge_commit_head_advanced", "squash_head_advanced"])
+def test_a_fix_contained_in_the_merged_head_counts_as_delivered(tmp_path: Path, case: str) -> None:
+    world, store, ports = _merged_history(tmp_path, case)
+
+    result = run(store, ports)
+
+    assert result.status is Status.DONE, load(store).pause
+    s = load(store)
+    assert s.followup is None and s.carryover == [] and world.counts["pr_create"] == 0
+    merged = s.evidence[Phase.FIXES_PUSHED.value][-1]
+    assert (merged["unpushed_fix"], merged["findings"]) == (False, [])
+
+
+@needs_git
+@pytest.mark.parametrize(
+    "case",
+    [
+        "reset_to_old_base",
+        "reset_to_earlier_pr_commit",
+        "reset_to_merge_commit",
+        "reset_to_merge_commit_unknown_head",
+        "rebased_reset_to_new_base",
+        # 與「rebase 帶著修復再 merge」在 ref 上無法區分：本機分支 == 被 merge 的 head、非 A 的後代
+        "rewritten_without_the_fix",
+    ],
+)
+def test_a_local_branch_that_cannot_prove_the_fix_still_halts(tmp_path: Path, case: str) -> None:
+    _, store, ports = _merged_history(tmp_path, case)
+
+    result = run(store, ports)
+
+    pause = load(store).pause
+    assert (result.status, result.reason) == (Status.BLOCKED, "followup_source_unverified"), pause
+
+
+@needs_git
+def test_an_unreadable_merged_head_still_opens_the_followup(tmp_path: Path) -> None:
+    _, store, ports = _merged_history(tmp_path, "squash_unknown_head")
+
+    run(store, ports)
+
+    assert load(store).followup is not None, load(store).pause

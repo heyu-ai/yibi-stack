@@ -487,13 +487,23 @@ class Runner:
         # 先要求 local 是已推送 head 的後代：退回 base 或分岔的分支不能證明任何修復
         if not self._read(lambda: git.is_ancestor(pushed, local)):
             return None, False
-        if local == live.head_sha:
+        if local == live.head_sha or self._contained_in(local, live.head_sha):
             return None, True
-        # 後代卻落在 base 上、又不是被 merge 的 head（例如 merge commit 之後重設到 base）：
-        # 分不出修復有沒有進去，當成找不到，由呼叫端停下
+        # 後代卻落在 base 上、又不是被 merge 的 head 或它的祖先（例如 merge commit 之後
+        # 重設到 base）：分不出修復有沒有進去，當成找不到，由呼叫端停下
         if self._read(lambda: git.is_ancestor(local, f"origin/{s.base}")):
             return None, False
         return local, False
+
+    def _contained_in(self, commit: str, merged_head: str) -> bool:
+        """``commit`` 是否可證明包含在被 merge 的 head 裡。
+
+        本機沒有那個 head 物件（squash 且遠端分支已刪）時 git 判不了：當成無法證明。
+        """
+        try:
+            return bool(self._read(lambda: self.ports.git.is_ancestor(commit, merged_head)))
+        except GhError:
+            return False
 
     def _fix_result(self) -> WorkResult | None:
         """進行中修復的交辦結果；沒有修復或 agent 尚未回報時回 None。"""
