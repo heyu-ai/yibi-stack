@@ -84,7 +84,7 @@ FOLLOWUPS_FILED -> CLEANED
    套不上就 `followup_conflict` 交人類，不留下半成品（global CLAUDE.md：squash 後不 cherry-pick）。
    修復來源讀 **PR 分支的 ref**，不讀目前 checkout 的 HEAD（人類 merge 後 checkout 通常已切走）；
    修復回報完成卻找不到來源時停在 `followup_source_unverified`，不可只列成 issue 就結束。
-   follow-up 分支在 commit 完成後才建立，probe 另驗證它領先 base 且含本次搬移標記。
+   follow-up 分支在 commit 完成後才建立（暫時 worktree 全程 detached、用完即移除，不占住分支），probe 另驗證它領先 base 且含本次搬移標記。
 5. **已知暫時性錯誤（GitHub 502／503／504 等）指數退避重試；非冪等寫入重試前先 probe**
    ——504 時寫入可能已落地。分類只看 gh／git 失敗時的 stderr；例外訊息裡的分支名與檔名、
    以及「輸出格式不符」（`GhDataError`）一律不重試。

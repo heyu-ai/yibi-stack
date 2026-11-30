@@ -579,7 +579,7 @@ class GitCli:
     ) -> str:
         """從最新的 ``origin/<base>`` 建分支，只搬「修復差異」（since_ref..source_ref）。
 
-        不用 ``git checkout <ref> -- <path>``：squash merge 之後再整檔還原，會把 main 之後的新
+        不用 ``git checkout <ref> -- <path>``：squash merge 之後再整檔還原，會把 base 之後的新
         改動蓋掉。這裡把差異當 patch 以 3-way 套到 base；套不上就拒絕（FollowupConflict），
         不留下半成品。以獨立 worktree 操作，絕不動目前的 checkout。
         """
@@ -618,14 +618,14 @@ class GitCli:
                     f"{self._followup_marker(since_ref, source_ref)} 的修復差異。",
                 ],
             )  # fmt: skip
-            # 分支最後才建立：ref 一旦存在就代表 commit 已完成，probe 才可信
-            self._wt(worktree, ["checkout", "-b", name])
-            return self._wt(worktree, ["rev-parse", "HEAD"]).strip()
-        except BaseException:
-            # 只清理「這次呼叫剛建立」的暫時 worktree；分支此時尚未建立或已隨 worktree 一併失效
-            if self.local_branch_sha(name) is None:
-                self._run(["worktree", "remove", "--force", str(worktree)])
-            raise
+            sha = self._wt(worktree, ["rev-parse", "HEAD"]).strip()
+            # 分支最後才建立：ref 一旦存在就代表 commit 已完成，probe 才可信。在主 repo 建 ref，
+            # 暫時 worktree 全程 detached，不會占住分支
+            self._ok(["branch", name, sha])
+            return sha
+        finally:
+            # 只清理「這次呼叫剛建立」的暫時 worktree；移除失敗無害（detached），下次呼叫會再清
+            self._run(["worktree", "remove", "--force", str(worktree)])
 
     def _wt(self, worktree: Path, args: list[str]) -> str:
         result = self.shell.run(["git", *args], cwd=str(worktree))

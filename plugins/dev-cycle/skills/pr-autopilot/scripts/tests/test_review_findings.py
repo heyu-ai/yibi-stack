@@ -600,3 +600,18 @@ def test_a_result_file_that_is_not_utf8_blocks_as_invalid_data(tmp_path: Path) -
     result = _bad_fix_result(tmp_path, BRANCH, raw)
 
     assert (result.status, result.reason) == (Status.BLOCKED, "invalid_data"), result
+
+
+# ------------------------------------------------------------ I3 follow-up 暫時 worktree
+
+
+@needs_git
+def test_the_followup_branch_can_be_checked_out_afterwards(tmp_path: Path) -> None:
+    repo, world, store, _ = _merged_with_unpushed_fix(tmp_path, ["fix.txt"])
+    run(store, dataclasses.replace(world.ports(), git=MirrorGit(repo, world)))
+    assert load(store).followup is not None, load(store).pause
+
+    listed = sh("worktree", "list", "--porcelain", cwd=repo.work)
+
+    assert listed.count("worktree ") == 1, f"暫時 worktree 沒有移除：\n{listed}"
+    sh("checkout", "followup/pr-101-fixes", cwd=repo.work)  # 子 PR 要能接續
