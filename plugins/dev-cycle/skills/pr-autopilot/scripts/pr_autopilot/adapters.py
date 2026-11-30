@@ -42,6 +42,7 @@ from .ports import (
     ShellResult,
     WorkRequest,
     WorkResult,
+    WorktreeRemoval,
 )
 
 __all__ = [
@@ -254,9 +255,18 @@ class GhCli:
         views = [self._to_view(d) for d in data]
         if self.base is not None:
             views = [v for v in views if v.base_ref == self.base]
-        if self.head_owner is not None:
-            # head repository 被刪掉（owner 未知）時也不採信：寧可當成「沒有」也不要認錯 PR
-            views = [v for v in views if v.head_owner == self.head_owner]
+        # 已關閉未 merge 的 PR 不認領：後續的 label、留言與 merge 不可落到它上面
+        views = [v for v in views if v.state != "CLOSED"]
+        if self.head_owner is None:
+            if views:
+                # 回 None 會讓呼叫端以為沒有 PR 而另開一張；owner 不明是環境問題，要講出來
+                raise GhError(
+                    f"無法確認 head repository owner（讀不到 origin 的 owner），"
+                    f"不認領分支 {branch} 的任何 PR"
+                )
+            return None
+        # head repository 被刪掉（owner 未知）時也不採信：寧可當成「沒有」也不要認錯 PR
+        views = [v for v in views if v.head_owner == self.head_owner]
         opens = [v for v in views if v.state == "OPEN"]
         if len(opens) > 1:
             numbers = ", ".join(f"#{v.number}" for v in opens)
@@ -812,9 +822,16 @@ class CleanWtCleaner:
     _DELETED = re.compile(r"^\s*\[OK\] 分支已刪除：(.+?)\s*$")
 
     def __init__(
-        self, shell: Shell, script: Path, *, base: str = "main", stale_days: int = 30
+        self,
+        shell: Shell,
+        script: Path,
+        *,
+        base: str = "main",
+        stale_days: int = 30,
+        cwd: Path | None = None,
     ) -> None:
         self.shell = shell
+        self.cwd = str(cwd) if cwd is not None else None
         self.script = Path(script)
         self.base = base
         self.stale_days = stale_days
@@ -823,7 +840,9 @@ class CleanWtCleaner:
         return ["--base", self.base, "--stale-days", str(self.stale_days)]
 
     def report(self) -> CleanupReport:
-        result = self.shell.run(["bash", str(self.script), *self._common()], timeout=180.0)
+        result = self.shell.run(
+            ["bash", str(self.script), *self._common()], cwd=self.cwd, timeout=180.0
+        )
         if result.returncode != 0:
             raise CleanupError(
                 f"clean_wt.sh 報告失敗：{(result.stderr or result.stdout).strip()[:300]}"
@@ -848,6 +867,48 @@ class CleanWtCleaner:
             review=tuple(sections.get("REVIEW", [])),
         )
 
+    def inventory(self, branch: str) -> tuple[WorktreeRemoval, ...]:
+        """唯讀列出清理 ``branch`` 時會移除的 worktree 與其中的 ignored 檔案。
+
+        任何一步讀不到都丟 ``CleanupError``：空清單只代表「確認過沒有東西」。
+        """
+        listing = self._inventory_git(["worktree", "list", "--porcelain"])
+        paths: list[str] = []
+        current = ""
+        for line in listing.splitlines():
+            if line.startswith("worktree "):
+                current = line.removeprefix("worktree ")
+            elif line == f"branch refs/heads/{branch}":
+                paths.append(current)
+        removals: list[WorktreeRemoval] = []
+        for path in paths:
+            if not Path(path).is_dir():
+                raise CleanupError(f"worktree 已註冊但路徑不存在，無法列出內容：{path}")
+            top = self._inventory_git(["-C", path, "rev-parse", "--show-toplevel"]).rstrip("\n")
+            # .git 連結不見時 git 會往上走到主 repo，回一份看起來正常的空清單
+            if Path(top).resolve() != Path(path).resolve():
+                raise CleanupError(f"{path} 不是有效的 worktree（git 回答的是 {top}）")
+            ignored = self._inventory_git(
+                [
+                    "-C", path, "-c", "core.quotePath=true",
+                    "ls-files", "--others", "--ignored", "--exclude-standard",
+                ]
+            )  # fmt: skip
+            removals.append(WorktreeRemoval(path=path, ignored=tuple(sorted(ignored.splitlines()))))
+        return tuple(removals)
+
+    def _inventory_git(self, args: list[str]) -> str:
+        # 繼承的 GIT_DIR 等變數會蓋過 -C，讓清單回答到別的 repo
+        argv = ["env"]
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+            argv += ["-u", name]
+        result = self.shell.run([*argv, "git", *args], cwd=self.cwd)
+        if result.returncode != 0:
+            raise CleanupError(
+                f"無法列出清理內容：{(result.stderr or result.stdout).strip()[:300]}"
+            )
+        return result.stdout
+
     def apply(self, only: list[str]) -> CleanupResult:
         if not only:
             raise ValueError(
@@ -856,7 +917,7 @@ class CleanWtCleaner:
         argv = ["bash", str(self.script), "--apply", *self._common()]
         for branch in only:
             argv += ["--only", branch]
-        result = self.shell.run(argv, timeout=300.0)
+        result = self.shell.run(argv, cwd=self.cwd, timeout=300.0)
         deleted = tuple(
             m.group(1) for line in result.stdout.splitlines() if (m := self._DELETED.match(line))
         )

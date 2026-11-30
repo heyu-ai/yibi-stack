@@ -107,7 +107,7 @@ class ScriptedShell:
 
 
 def gh(shell: ScriptedShell, repo: str | None = REPO) -> GhCli:
-    return GhCli(shell, repo=repo)
+    return GhCli(shell, repo=repo, head_owner="heyu-ai")
 
 
 # ------------------------------------------------------------------ view_pr
@@ -269,7 +269,7 @@ def test_checks_for_a_head_the_pr_no_longer_has_is_refused_before_reading() -> N
 
 
 def _list(*prs: dict[str, object]) -> ShellResult:
-    return ok(list(prs))
+    return ok([{**p, "headRepositoryOwner": {"login": "heyu-ai"}} for p in prs])
 
 
 def test_find_pr_by_head_prefers_the_open_one() -> None:

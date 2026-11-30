@@ -273,12 +273,14 @@ def test_pr_already_merged_at_start_goes_straight_to_merged(tmp_path: Path) -> N
     assert s is not None and s.phase is Phase.CLEANED
 
 
-def test_closed_pr_is_abandoned_not_pushed_to(tmp_path: Path) -> None:
+def test_closed_pr_is_not_claimed_and_nothing_is_pushed_without_approval(tmp_path: Path) -> None:
     world = FakeWorld(tmp_path, commits=1, pr_exists=True)
     world.pr["state"] = "CLOSED"
     store, config = new_store(tmp_path), make_config()
     res = run_once(world, store, config)
-    assert res.status is Status.ABANDONED
+    s = store.load()
+    assert s is not None and s.pr is None
+    assert res.status is Status.WAITING_HUMAN and s.pause["kind"] == "review_contract"
     assert world.summary()["push"] == 0
 
 

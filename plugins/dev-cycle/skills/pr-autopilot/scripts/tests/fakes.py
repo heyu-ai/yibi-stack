@@ -34,6 +34,7 @@ from pr_autopilot.ports import (
     PRView,
     WorkRequest,
     WorkResult,
+    WorktreeRemoval,
 )
 from pr_autopilot.retry import RetryPolicy
 from pr_autopilot.state import StateStore
@@ -160,6 +161,7 @@ class FakeWorld:
 
         self.cleanup_safe: set[str] = set()
         self.cleanup_keep: set[str] = set()
+        self.cleanup_worktrees: dict[str, list[tuple[str, list[str]]]] = {}
         self.handovers: list[str] = []
         self.branch_heads: dict[str, str] = {}
         self.followup: dict[str, Any] | None = None
@@ -338,7 +340,9 @@ class _GitHub:
 
     def find_pr_by_head(self, branch: str) -> PRView | None:
         def effect() -> PRView | None:
-            matches = [p for p in self.w.prs.values() if p["head_ref"] == branch]
+            matches = [
+                p for p in self.w.prs.values() if p["head_ref"] == branch and p["state"] != "CLOSED"
+            ]
             if not matches:
                 return None
             return self._view(max(matches, key=lambda p: p["number"]))
@@ -619,6 +623,15 @@ class _Cleaner:
             return CleanupReport(safe=tuple(safe), keep=tuple(sorted(self.w.cleanup_keep)))
 
         return self.w.call("cleaner.report", effect)  # type: ignore[no-any-return]
+
+    def inventory(self, branch: str) -> tuple[WorktreeRemoval, ...]:
+        def effect() -> tuple[WorktreeRemoval, ...]:
+            return tuple(
+                WorktreeRemoval(path=path, ignored=tuple(ignored))
+                for path, ignored in self.w.cleanup_worktrees.get(branch, [])
+            )
+
+        return self.w.call("cleaner.inventory", effect)  # type: ignore[no-any-return]
 
     def apply(self, only: list[str]) -> CleanupResult:
         def effect() -> CleanupResult:

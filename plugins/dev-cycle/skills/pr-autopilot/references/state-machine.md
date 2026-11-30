@@ -30,7 +30,7 @@
 | `MERGED` | Step 10（SKILL.md:1742-1827） | 核准成立 | **預設不執行 merge**：印出人類要執行的指令，輪詢直到 live 狀態為 `MERGED` 並取得 `mergeCommit.oid` | live `state == MERGED` 且 merge commit SHA 非空 |
 | `RETRO_WRITTEN` | `/pr-retro`（pr-retrospective Step 0–6，SKILL.md:59-298、822-831） | MERGED | 先 `mycelium retro search --pr-number`；沒有才交 `AgentWork`（需人類校準 Step 3） | `retro search` 讀回的紀錄 id／project 與 PR 相符 |
 | `FOLLOWUPS_FILED` | Step 10b（SKILL.md:1829-1850）：每個 PR 至多一張 issue，首段 `來源：PR #N（merge commit SHA）` | RETRO_WRITTEN | 先以 list endpoint 找首段標記；沒有才 `gh issue create` | 讀回 issue 號碼，或 `deferred-issue.md` 為空而記 `none` |
-| `CLEANED` | `/clean-wt`（`commands/clean-wt.md:23-38`） | FOLLOWUPS_FILED | 報告模式 → 取得 `destructive_cleanup` 核准 → `--apply --only <核准名單>` | 核准名單內的分支皆已消失；呼叫端分支與被 lock 的 worktree 為 KEEP（明確終止，不重試） |
+| `CLEANED` | `/clean-wt`（`commands/clean-wt.md:23-38`） | FOLLOWUPS_FILED | 報告模式 → 列出 worktree 與 ignored 檔案 → 取得綁定該清單的 `destructive_cleanup` 核准 → `--apply --only <核准名單>` | 核准名單內的分支皆已消失；呼叫端分支與被 lock 的 worktree 為 KEEP（明確終止，不重試） |
 
 `REVIEW_ROUND_N` 的 N 是 **bounded re-review pass**（1／2），不是 R1／R2 debate（SKILL.md:1466-1468）。
 不存在 Round 3（SKILL.md:1474）。
@@ -178,7 +178,7 @@ autopilot 另建於 `plugins/dev-cycle/skills/pr-autopilot/`，**不擴充** `ta
 | 問題 | 為什麼成立 | 修正 |
 | --- | --- | --- |
 | manual merge 指令沒有綁 head | 核准綁了 head，但人類照貼的指令沒綁，最後一哩路沒有擋 | 指令加 `--match-head-commit <核准的 head>`；merge 之後若實際被 merge 的 head 與核准不同，在 MERGED 的 evidence 記 `head_matches_approval: false` 並寫入 history 警告（merge 已無法撤銷，不阻擋後續 phase，但不可靜默） |
-| `gh pr list --head` 只比對分支名 | fork 的同名分支 PR 會被當成我們的 PR | `GhCli` 以 `headRepositoryOwner`（等於 origin 的 owner）與 `baseRefName` 過濾；head repo 被刪、owner 未知時也不採信 |
+| `gh pr list --head` 只比對分支名 | fork 的同名分支 PR 會被當成我們的 PR | `GhCli` 以 `headRepositoryOwner`（等於 origin 的 owner）與 `baseRefName` 過濾；head repo 被刪、owner 未知時也不採信。讀不到 origin 的 owner 時停在 blocked，不認領任何 PR。CLOSED 的 PR 一律不認領：同分支只剩已關閉的 PR 時視為沒有 PR，推送前仍要 `review_contract` 核准 |
 | probe 以內容比對判斷自己的寫入已落地 | 公開 repo 任何人都能貼含標記的留言／issue，讓 autopilot 以為 summary 或 follow-up issue 已存在而略過 | probe 另外驗證作者等於目前登入的 gh 帳號（`viewer_login`，讀不到就報錯，不當成「不驗證」） |
 
 三項都先寫測試，並以 mutation 驗證（5 個 mutation 全被殺）。

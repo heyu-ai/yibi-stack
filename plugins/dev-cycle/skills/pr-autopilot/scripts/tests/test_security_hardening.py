@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from fakes import BRANCH, PR_NUMBER, FakeWorld, make_config
 from harness import drive, new_store
 from pr_autopilot.adapters import GhCli, ManualMerger
@@ -129,9 +130,9 @@ def test_a_deleted_fork_with_no_owner_is_not_trusted_when_the_owner_is_configure
     assert find([pr(9, None)], head_owner="acme", base="main") is None
 
 
-def test_without_configuration_the_behaviour_is_unchanged() -> None:
-    got = find([pr(9, "mallory")])
-    assert got is not None and got.number == 9  # type: ignore[attr-defined]
+def test_without_a_confirmed_owner_nothing_is_claimed() -> None:
+    with pytest.raises(GhError, match="owner"):
+        find([pr(9, "mallory")])
 
 
 # ---------------------------------------- 3. probe 不可被第三方內容欺騙

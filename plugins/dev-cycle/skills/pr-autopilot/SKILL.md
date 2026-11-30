@@ -70,7 +70,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `11` | `waiting_agent` | 需要 LLM 判斷的工作（實作、修復、彙整、retro） | 讀 `<state_dir>/agent-work/` 下對應的 `.md`，完成後寫 `.result.json`，再執行一次 `run` |
 | `12` | `waiting_external` | 在等 CI 或 reviewer（輪詢預算用完） | 稍後再執行 `run`（可搭配 `/loop`） |
 | `13` | `blocked` | 需要排除的問題（`pause.reason`） | 回報原因，不要自行繞過；見 FAQ |
-| `14` | `abandoned` | PR 已關閉，或人類裁決 redesign | 停止 |
+| `14` | `abandoned` | 已認領的 PR 被關閉，或人類裁決 redesign | 停止 |
 | `75` | `paused_usage_limit` | 撞到額度上限，handover 已寫 | 額度恢復後再執行 `run` |
 | `2` | — | 參數、鎖、狀態檔損毀等錯誤 | 回報 `error`，**不得**刪除或改寫狀態檔 |
 
@@ -110,10 +110,10 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `human_review` | 第二輪之後的修正 head（沒有第三輪可審），或 `accept-head` 之後本輪已審過 | head＋`reviewed_head..head`；沒有可沿用的已審 head 時為 `origin/<base>..head` |
 | `merge` | MERGE_APPROVAL | head＋CI run id＋基礎設施改動清單 |
 | `terraform_apply`／`db_migration` | MERGE_APPROVAL 時 PR 觸及 `.tf`／migration 檔案；在 `merge` 之前逐一請求。核准的意義是「知道 merge 後需要這個動作並同意」，autopilot 不執行它 | head＋基礎設施改動清單 |
+| `destructive_cleanup` | CLEANED，只請求「此 PR 的分支」 | head＋分支名、清理會移除的 worktree 路徑與其中每一個 ignored 檔案；清單改變就要重新核准，讀不到清單則停在 blocked |
 
 `guard.GuardedShell` 是供「要執行任意指令的呼叫端」使用的守衛函式庫（認得 Terraform、migration、
 強制推送、推到 base 分支等並拒絕）。**目前沒有任何呼叫端接線**，它只是備好的元件，不是已生效的防線。
-| `destructive_cleanup` | CLEANED，只請求「此 PR 的分支」 | head＋`{"branches": [...]}` |
 
 ## 與子流程的銜接
 

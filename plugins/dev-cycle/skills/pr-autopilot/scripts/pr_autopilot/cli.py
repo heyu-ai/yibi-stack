@@ -310,7 +310,7 @@ def _explicit_run_config(args: argparse.Namespace) -> dict[str, Any]:
 
 def _origin_owner(cwd: Path) -> str | None:
     """我們實際推送的 remote（origin）的 owner：PR 的 head repository 必須是它，
-    否則 fork 的同名分支會被誤認成我們的 PR。讀不到就不設限（None），維持舊行為。"""
+    否則 fork 的同名分支會被誤認成我們的 PR。讀不到（None）時 find_pr_by_head 不認領任何 PR。"""
     try:
         return parse_repo_slug(_git(["remote", "get-url", "origin"], cwd)).split("/")[0]
     except (CliError, ValueError):
@@ -342,7 +342,9 @@ def _production_ports(
         reviewers=CommandReviewers(state_dir / "jobs", commands),
         agent=FileAgentWork(state_dir / "agent-work" / slug),
         retro=MyceliumRetroStore(shell, project=config.repo.split("/")[-1]),
-        cleaner=CleanWtCleaner(shell, Path(args.clean_wt_script).expanduser(), base=config.base),
+        cleaner=CleanWtCleaner(
+            shell, Path(args.clean_wt_script).expanduser(), base=config.base, cwd=cwd
+        ),
         merger=GhMerger(shell, repo=config.repo) if config.merge_mode == "auto" else ManualMerger(),
         clock=SystemClock(),
         handover=FileHandover(state_dir, shell=shell),

@@ -150,6 +150,14 @@ class CleanupReport:
 
 
 @dataclass(frozen=True)
+class WorktreeRemoval:
+    """清理會移除的一個 worktree，以及會一併消失的 ignored 檔案。"""
+
+    path: str
+    ignored: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class CleanupResult:
     deleted: tuple[str, ...] = ()
     kept: tuple[str, ...] = ()
@@ -253,6 +261,10 @@ class RetroStore(Protocol):
 
 class Cleaner(Protocol):
     def report(self) -> CleanupReport: ...
+
+    def inventory(self, branch: str) -> tuple[WorktreeRemoval, ...]:
+        """唯讀；讀不到時丟 ``CleanupError``，不回空清單。"""
+        ...
 
     def apply(self, only: list[str]) -> CleanupResult: ...
 

@@ -453,7 +453,7 @@ def test_cleanup_deletes_nothing_without_approval(tmp_path: Path) -> None:
     s = store.load()
     assert s is not None
     assert s.pause["kind"] == "destructive_cleanup"
-    assert s.pause["request"] == {"branches": [BRANCH]}
+    assert s.pause["request"] == {"branches": [BRANCH], "worktrees": []}
     assert world.counts["cleanup_delete"] == 0
     run_once(world, store, config)
     assert world.counts["cleanup_delete"] == 0

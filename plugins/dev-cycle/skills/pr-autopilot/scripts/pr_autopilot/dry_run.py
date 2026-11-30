@@ -39,6 +39,7 @@ from .ports import (
     ShellResult,
     WorkRequest,
     WorkResult,
+    WorktreeRemoval,
 )
 from .runner import Runner
 from .state import StateStore, Status
@@ -487,6 +488,9 @@ class _Cleaner:
 
     def report(self) -> CleanupReport:
         return CleanupReport() if self.w.branch_gone else CleanupReport(safe=(self.w.rec.branch,))
+
+    def inventory(self, branch: str) -> tuple[WorktreeRemoval, ...]:
+        return ()  # 歷史紀錄裡沒有 worktree 內容
 
     def apply(self, only: list[str]) -> CleanupResult:
         self.w.bump("cleanup_delete")

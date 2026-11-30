@@ -47,6 +47,7 @@ from .ports import (
     UsageLimitReached,
     WorkRequest,
     WorkResult,
+    WorktreeRemoval,
 )
 from .retry import RetriesExhausted, call_with_retry
 from .state import State, StateStore, Status
@@ -593,8 +594,6 @@ class Runner:
             s.merged_at = view.merged_at
             self._complete(evidence, Phase.MERGED, merged_externally=True)
             return
-        if view is not None and view.state == "CLOSED":
-            self._halt(Status.ABANDONED, "pr_closed", detail="PR 已關閉", evidence=evidence)
         target = Phase.PUSH if (view is not None or ahead > 0) else Phase.IMPLEMENT
         self._complete(evidence, target)
 
@@ -1295,12 +1294,14 @@ class Runner:
         detail = ""
         hint = ""
         if branch in report.safe:
-            request = {"branches": [branch]}
+            removals = self._read(lambda: cleaner.inventory(branch))
+            request = {
+                "branches": [branch],
+                "worktrees": [{"path": w.path, "ignored": list(w.ignored)} for w in removals],
+            }
             if not approvals.is_granted(s, "destructive_cleanup", payload=request):
                 self._need_approval(
-                    "destructive_cleanup",
-                    request,
-                    f"clean_wt.sh --apply --only {branch}（只刪此 PR 的分支）",
+                    "destructive_cleanup", request, _cleanup_detail(branch, removals)
                 )
 
             def probe() -> dict[str, Any] | None:
@@ -1342,6 +1343,17 @@ class Runner:
         s.pause = None
         s.record("done", detail=f"cleanup:{outcome}", now=self._now())
         self._save()
+
+
+def _cleanup_detail(branch: str, removals: tuple[WorktreeRemoval, ...]) -> str:
+    """給人類看的清理清單：核准前要看得到實際會消失的東西。"""
+    lines = [f"clean_wt.sh --apply --only {branch}（只刪此 PR 的分支）", f"分支：{branch}"]
+    if not removals:
+        lines.append("worktree：無")
+    for w in removals:
+        lines.append(f"worktree：{w.path}（{len(w.ignored)} 個 ignored 檔案會一併刪除）")
+        lines.extend(f"  {name}" for name in w.ignored)
+    return "\n".join(lines)
 
 
 def _pr_ref(view: PRView | None) -> dict[str, Any] | None:
