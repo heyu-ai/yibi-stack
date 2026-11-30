@@ -635,6 +635,11 @@ class Runner:
         """
         current = self._read(self.ports.git.current_branch)
         if current != self.state.branch:
+            if self.state.pr is not None:  # merge 之後 checkout 常已切走：先認出 merge
+                live = self._live()
+                if live.state == "MERGED":
+                    self._external_merge(live)
+                    raise _Restart
             self._halt(
                 Status.BLOCKED,
                 "wrong_branch",

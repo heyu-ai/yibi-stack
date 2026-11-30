@@ -992,3 +992,17 @@ def test_removing_a_label_the_pr_does_not_have_does_not_block_after_merge(tmp_pa
 
     assert (result.phase, result.status) == (Phase.RETRO_WRITTEN, Status.WAITING_AGENT), result
     assert shell.edits == []
+
+
+def test_a_merged_pr_is_noticed_even_when_the_checkout_has_moved_on(tmp_path: Path) -> None:
+    """人類 merge 之後 checkout 通常已切到 base：要處理 merge，不可卡在 wrong_branch。"""
+    world, store = FakeWorld(tmp_path, pr_exists=True), new_store(tmp_path)
+    world.agent_latency_polls = 0
+    seed(store, head_sha=world.local_head, phase=Phase.PUSH)
+    world.external_merge()
+    world.branch, world.local_head = "main", world.origin_main
+
+    result = run(store, world.ports())
+
+    assert result.status is Status.DONE, result
+    assert load(store).merged_mid_review and world.counts["push"] == 0
