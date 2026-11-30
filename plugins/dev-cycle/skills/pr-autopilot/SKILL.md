@@ -150,7 +150,8 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 ```
 
 只用唯讀指令（allow-list 強制，任何寫入都會被拒絕）重播一個**已 merge**的 PR，輸出規劃路徑與
-「與實際歷史的差異」。核准一律是 `[assumed]`，不是真實核准，也不會留下任何狀態檔。
+「與實際歷史的差異」。核准一律是 `[assumed]`，不是真實核准；模擬用的狀態檔只寫在 `--work-dir`（預設是新的系統暫存目錄），
+不碰正式的狀態目錄。
 
 ## FAQ
 
@@ -160,14 +161,14 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 | `blocked: stale_head` | 有人在 review／修復期間推了新 commit。把它整合進本地並看過後，才 `accept-head`；不要重新綁定 head 來繞過 |
 | `blocked: ci_never_registered` | 超過期限都沒有任何 check（這不是 CI 失敗）。確認 workflow 有被觸發；不要派人去「修 CI」 |
 | `blocked: retries_exhausted` | 暫時性錯誤重試用盡。確認 GitHub 狀態後再 `run`，已落地的寫入會被 probe 認出，不會重複 |
-| `blocked: followup_conflict` | merge 之後 main 又改到同一處，修復差異無法乾淨套用，或本機已有不是本次產生的同名 `followup/` 分支；需要人類手動整合或改名 |
+| `blocked: followup_conflict` | merge 之後 base 分支又改到同一處，修復差異無法乾淨套用，或本機已有不是本次產生的同名 `followup/` 分支；需要人類手動整合或改名 |
 | `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` 後再 `run`（findings 併入 follow-up issue；分支上若有未推送的 commit 也不搬，SHA 記在 evidence 的 `abandoned_commit`） |
 | `blocked: invalid_data` | agent 結果檔格式不符（非 UTF-8、非合法 JSON，或 `blocking`／`deferred` 不是字串陣列）。修正結果檔後再 `run` |
 | `blocked: fatal_error` | 指令或環境錯誤（gh／git 失敗、gh 輸出格式不符、detached HEAD、檔案讀寫失敗等），看 `pause.detail`；排除後再 `run` |
-| `blocked: ci_fix_limit` | CI 自動派修已達上限（`max_ci_fixes`，固定預設 3，CLI 目前無法調整）。人類修好並推送後 `accept-head` |
+| `blocked: ci_fix_limit` | CI 自動派修已達上限（`max_ci_fixes`，固定預設 3，CLI 目前無法調整）。人類修好並推送後，先 `run` 一次（會回 `stale_head`），再 `accept-head`，然後 `run` |
 | `waiting_human: no_successful_voice` | 所有聲部都失敗或不可用。排除原因（看 `<state_dir>/jobs/<job>/stdout.log`，重派時會覆寫）後再 `run`，失敗的聲部會重派；人類以 `mark-unavailable` 宣告的聲部不重派 |
 | `blocked: cleanup_failed` | `pause.detail` 是 `clean_wt.sh` 的錯誤。排除原因後再 `run` 會重新執行清理；清理清單若已改變，需要重新核准 |
 | `blocked: retro_unavailable` | 查不到 retro 是否存在（例如 `mycelium` 不在 PATH）；**不可**當作「沒有 retro」 |
-| 狀態檔在哪 | `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`（PR 建立前是 `branch-<slug>.json`）；清理 worktree 不會刪到它 |
+| 狀態檔在哪 | `<git-common-dir>/pr-autopilot/<owner>__<repo>/`。沒帶 `--pr` 建立的是 `branch-<slug>.json`（PR 建立後沿用原檔名）；帶 `--pr` 建立的與 follow-up 子 PR 是 `pr-<N>.json`。清理 worktree 不會刪到它 |
 | 想從頭來過 | 不要刪狀態檔；用 `status` 看現況。確實要重置請讓人類手動處理 |
 | 為什麼 merge 預設只印指令 | runner 的 subprocess 不經過 PreToolUse hook，由它 merge 會繞過 `protect-push`。`--merge-mode auto` 才會用 `gh pr merge --match-head-commit`，且仍需 merge 核准 |

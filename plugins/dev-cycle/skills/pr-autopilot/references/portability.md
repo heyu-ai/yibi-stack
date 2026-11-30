@@ -1,7 +1,7 @@
 # 讓其他專案使用 PR Autopilot
 
-結論：**可以**。引擎本身不依賴本 repo；要注意的是它**編排**的三個 skill 分屬兩個 plugin，
-以及哪些 adapter 是本 repo 專屬。
+結論：**可以**。引擎本身不依賴本 repo；要注意的是它**編排**的元件來自兩個 plugin 與本 repo 的
+`commands/`，以及哪些 adapter 是本 repo 專屬。
 
 ## 為什麼引擎可以直接搬
 
@@ -16,7 +16,7 @@
 | autopilot 編排的對象 | 所在 plugin | 其他專案要怎麼取得 |
 | --- | --- | --- |
 | `pr-cycle-deep`（mob review 的 lead 步驟與 `review_checkpoint.py`） | `dev-cycle` | 與 autopilot 同一個 plugin，自動具備 |
-| `clean-wt`（`commands/scripts/clean_wt.sh`） | `dev-cycle`（command） | 同上；路徑以 `--clean-wt-script` 指定（預設 `~/.claude/commands/scripts/clean_wt.sh`） |
+| `clean-wt`（`commands/scripts/clean_wt.sh`） | yibi-stack repo 根目錄的 `commands/` | **不隨 plugin 出貨**：在 yibi-stack 執行 `make install` 後位於預設路徑 `~/.claude/commands/scripts/clean_wt.sh`，或以 `--clean-wt-script` 指定；腳本不存在時 `CLEANED` 停在 `blocked: fatal_error` |
 | `pr-retrospective`（retro 的 agent 工作） | **`growth`** | 另外安裝 `growth@yibi-stack`；沒有時 retro 這個 phase 會停在 `waiting_agent`／`retro_unavailable` |
 | `mycelium` CLI（retro 查詢與 handover） | 本 repo `tasks/mycelium` 的安裝版 | 需要在 PATH；沒有就 `retro_unavailable`（**不會**當作「沒有 retro」），handover 退回只寫檔 |
 

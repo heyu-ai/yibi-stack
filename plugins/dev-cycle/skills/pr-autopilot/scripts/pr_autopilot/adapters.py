@@ -1,6 +1,7 @@
 """真實環境的 adapter：gh、git、檔案式 agent 交接、reviewer 子行程、clean-wt、mycelium。
 
-這些指令是固定且經過審視的集合；任意字串指令（例如 agent 提議的）要走 ``guard.GuardedShell``。
+這些指令是固定且經過審視的集合。``guard.GuardedShell`` 是給「要執行任意字串指令」的呼叫端用的
+守衛元件，目前沒有任何呼叫端接線。
 adapter 自己建立、自己負責清理的暫存物（follow-up 的暫時 worktree）不需要核准。
 """
 

@@ -34,10 +34,11 @@ def _require(text: str, what: str) -> str:
 def accept_remote_head(state: State, *, live_head: str, statement: str, now: float) -> State:
     """人類確認：遠端的新 head 是可接受的，之後以它為基準。
 
-    不會自動採信新 head：呼叫端必須提供人類原話。review／CI 驗證綁在舊 head 上，所以 merge 前
-    的 phase 會退回 CI_REGISTERED 在新 head 上重驗；``reviewed_head`` 清空，
-    之後必須走 human_review。
-    FIXES_PUSHED／PUSH 不退回（那裡的工作就是把本地修復推上去）。
+    不會自動採信新 head：呼叫端必須提供人類原話。``reviewed_head`` 一律清空。
+    ``_REVERIFY_PHASES``（CI、review、CONVERGED、MERGE_APPROVAL、MERGED）退回 CI_REGISTERED 在
+    新 head 上重驗：本輪還沒彙整完（或下一輪尚未開始）時，之後會重派 reviewer 審新 head；本輪
+    已彙整且不開新輪時跳過 review，改要求 human_review。
+    其他 phase（含 PUSH、FIXES_PUSHED）不退回。
     """
     _require(statement, "statement")
     if (state.pause or {}).get("reason") != "stale_head":  # 呼叫端在鎖內呼叫：這裡是最後一道
