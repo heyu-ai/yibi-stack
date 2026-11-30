@@ -227,8 +227,12 @@ def report_job(
     state_root: Path | None,
 ) -> None:
     """agent／人完成 job 後回報結果（寫 result.json；runner 下次 tick 讀取）。"""
-    from .gh_gateway import job_dirname
+    from .gh_gateway import check_sha, job_dirname
 
+    try:
+        check_sha(new_head, "--new-head")
+    except PermanentError as e:
+        raise click.ClickException(str(e)) from e
     d = _Ctx(repo_root, state_root).job_root() / job_dirname(key)
     if not (d / "spec.json").is_file():
         raise click.ClickException(f"找不到已派發的 job：{key}")

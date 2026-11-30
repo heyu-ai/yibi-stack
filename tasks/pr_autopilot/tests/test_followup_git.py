@@ -69,6 +69,73 @@ MAIN_OK_PLUS_FIX = "L1\nline2\nM3\nline4\nline5\nL6\n"
 FINDING = Finding(id="F1", severity=Severity.IMPORTANT, title="t", evidence="a.py:1")
 
 
+class FailOnceOnCommit:
+    """包住 `_run`：第一次遇到 `git commit` 就丟錯，模擬行程在 apply 與 commit 之間被殺。"""
+
+    def __init__(self, gw: GhGateway) -> None:
+        self.real = gw._run  # noqa: SLF001
+        self.fired = False
+
+    def __call__(self, argv: list[str], input_text: str | None = None) -> str:
+        if "commit" in argv and not self.fired:
+            self.fired = True
+            raise PermanentError("simulated kill before commit")
+        return self.real(argv, input_text)
+
+
+class TestFollowupResume:
+    def test_pauto_gw_063_resume_after_kill_between_apply_and_commit(self, tmp_path: Path) -> None:
+        """PAUTO-GW-063: apply 成功、commit 前被殺 → 重跑直接 commit，不重複 apply，結果正確"""
+        repo, base, source = make_world(tmp_path, main_edit=MAIN_OK)
+        gw = GhGateway("acme/widgets", repo, tmp_path / "jobs")
+        killer = FailOnceOnCommit(gw)
+        with (
+            patch.object(gw, "_gh", return_value=URL),
+            patch.object(gw, "_run", side_effect=killer),
+            pytest.raises(PermanentError, match="simulated kill"),
+        ):
+            gw.create_followup("pr1-followup", base, source, [FINDING])
+        with (
+            patch.object(gw, "_gh", return_value=URL),
+            patch.object(gw, "_run", side_effect=killer),
+        ):
+            assert gw.create_followup("pr1-followup", base, source, [FINDING]) == 77
+        wt = repo / ".claude" / "worktrees" / "pr1-followup"
+        assert (wt / "a.py").read_text(encoding="utf-8") == MAIN_OK_PLUS_FIX
+        assert git(wt, "rev-list", "--count", "origin/main..HEAD") == "1"  # 恰好一個 commit
+
+    def test_pauto_gw_064_unresolved_conflict_on_resume_reports_conflict(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-GW-064: 衝突後直接重跑 → 明確回報「未解衝突」，不是 git 的 patch does not apply"""
+        repo, base, source = make_world(
+            tmp_path, main_edit="L1\nline2\nline3\nline4\nline5\nMAIN6\n"
+        )
+        gw = GhGateway("acme/widgets", repo, tmp_path / "jobs")
+        with patch.object(gw, "_gh", return_value=URL):
+            with pytest.raises(PermanentError, match="無法乾淨套用"):
+                gw.create_followup("pr1-followup", base, source, [FINDING])
+            with pytest.raises(PermanentError, match="未解衝突"):
+                gw.create_followup("pr1-followup", base, source, [FINDING])
+
+
+class TestRefValidation:
+    @pytest.mark.parametrize("bad", ["--output={out}", "-p", "HEAD~1", "abc", "main..feat"])
+    def test_pauto_vl_065_non_sha_refs_rejected_before_git(self, tmp_path: Path, bad: str) -> None:
+        """PAUTO-VL-065: base／source 必須是 40 位 SHA；選項與表達式一律拒絕（防參數注入）"""
+        out = tmp_path / "pwned"
+        bad = bad.format(out=out)
+        repo, base, source = make_world(tmp_path, main_edit=MAIN_OK)
+        gw = GhGateway("acme/widgets", repo, tmp_path / "jobs")
+        for b, s in ((bad, source), (base, bad)):
+            with (
+                patch.object(gw, "_gh", return_value=URL),
+                pytest.raises(PermanentError, match="SHA"),
+            ):
+                gw.create_followup("pr9-followup", b, s, [FINDING])
+        assert not out.exists()  # 修正前 `--output=` 會真的被 git diff 執行並寫出這個檔案
+
+
 class TestFollowupGit:
     def test_pauto_gw_060_moves_only_the_fix_and_keeps_later_main_changes(
         self, tmp_path: Path

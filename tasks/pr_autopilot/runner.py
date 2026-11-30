@@ -556,7 +556,10 @@ class Autopilot:
         fixed = [f for f in st.findings if f.id in ev.get("findings", [])]
         if merged:
             st.merged_during_review = True
-            return self._followup(st, st.head_sha, job.new_head, fixed)
+            source = self._retry(self.g.local_head)  # 本機 HEAD 才是權威；agent 可能沒回報 new_head
+            if source == st.head_sha:
+                return _Human("fix_produced_no_commit")  # 沒有新 commit，不建空的 follow-up
+            return self._followup(st, st.head_sha, source, fixed)
         if (h := self._push_if_needed(st, snap)) is not None:
             return h
         for f in fixed:

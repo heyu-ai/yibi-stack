@@ -447,6 +447,35 @@ class TestReviewHeadBinding:
         assert w.state().phase == Phase.CLEANED
 
 
+class TestFollowupSource:
+    def test_pauto_st_052_followup_uses_local_head_when_agent_omits_new_head(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-ST-052: agent 沒帶 --new-head 時，follow-up 仍以本機 HEAD 為來源（不掉資料）"""
+        gw = FakeGateway()
+        gw.omit_new_head = True
+        w = World(tmp_path, gw)
+        step_until(w, lambda s: s.phase == Phase.FIXES_PUSHED)
+        gw.merge()
+        drive(w)
+        assert len(gw.followups) == 1
+        assert gw.followups[0]["source_ref"] == "h2"  # 取自 local_head，不是空字串
+        assert gw.followups[0]["base_ref"] == "h1"
+
+    def test_pauto_st_053_fix_without_new_commit_stops_instead_of_empty_followup(
+        self, tmp_path: Path
+    ) -> None:
+        """PAUTO-ST-053: merge 後 fix 完成卻沒有新 commit → needs_human，不建空的 follow-up"""
+        gw = FakeGateway()
+        gw.fix_noop = True
+        w = World(tmp_path, gw)
+        step_until(w, lambda s: s.phase == Phase.FIXES_PUSHED)
+        gw.merge()
+        res = drive(w, human=False)
+        assert (res.status, res.reason) == (Status.NEEDS_HUMAN, "fix_produced_no_commit")
+        assert gw.followups == []
+
+
 class TestRetryAndBackoff:
     def test_pauto_st_060_transient_504_retried_with_exponential_backoff(
         self, tmp_path: Path

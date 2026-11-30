@@ -86,6 +86,8 @@ class FakeGateway:
         self.dispatches: dict[str, int] = {}
         self.cleanup_applied: list[list[str]] = []
         self.fix_n = 0
+        self.omit_new_head = False  # agent 回報時沒帶 --new-head
+        self.fix_noop = False  # fix job 完成了，但本機沒有新 commit
         # fault injection
         self.effect_count = 0
         self.crash_after_effect: int | None = None
@@ -208,8 +210,10 @@ class FakeGateway:
                 self.fix_n += 1
                 spec["_done"] = True
                 spec["_head"] = f"h{1 + self.fix_n}"
-                self.local = spec["_head"]
-            return JobSnapshot(key=key, status=JobStatus.DONE, new_head=spec["_head"])
+                if not self.fix_noop:
+                    self.local = spec["_head"]
+            head = "" if self.omit_new_head else spec["_head"]
+            return JobSnapshot(key=key, status=JobStatus.DONE, new_head=head)
         if kind == "review":
             fs = self.review_script.get((spec["round"], spec["voice"]), [])
             return JobSnapshot(key=key, status=JobStatus.DONE, findings=list(fs))

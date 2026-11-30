@@ -43,6 +43,15 @@ _INSTRUCTIONS = {
 }
 
 
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def check_sha(ref: str, what: str) -> None:
+    """ref 會變成 git 參數：只收 40 位 SHA，選項（`--output=...`）或表達式一律拒絕。"""
+    if ref and not _SHA.fullmatch(ref):
+        raise PermanentError(f"{what} 必須是 40 位 SHA：{ref!r}")
+
+
 def job_dirname(key: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "__", key)
 
@@ -253,6 +262,8 @@ class GhGateway:
         並保留 worktree 供檢查（不自動刪除，rule 15）。重跑安全：分支已有 commit 就不重套。
         `base_ref`／`source_ref` 皆空代表只有 findings、沒有程式碼：建空 commit。
         """
+        check_sha(base_ref, "base_ref")
+        check_sha(source_ref, "source_ref")
         branch = f"autopilot/{key}"
         wt = self.root / ".claude" / "worktrees" / key
         self._git("fetch", "origin", "main")
@@ -263,7 +274,12 @@ class GhGateway:
             return self._run(["git", "-C", str(wt), *a], input_text).strip()
 
         if int(run("rev-list", "--count", "origin/main..HEAD")) == 0:
-            if base_ref and source_ref:
+            staged = run("diff", "--cached", "--name-only")
+            if staged:
+                # 上次在 apply 之後、commit 之前被殺（或人類剛解完衝突）：不重套，檢查後直接 commit
+                if run("diff", "--name-only", "--diff-filter=U"):
+                    raise PermanentError(f"follow-up worktree 仍有未解衝突，請解完再重跑：{wt}")
+            elif base_ref and source_ref:
                 patch = self._run(
                     ["git", "-C", str(self.root), "diff", "--binary", base_ref, source_ref]
                 )
@@ -294,7 +310,12 @@ class GhGateway:
         text = _INSTRUCTIONS.get(str(spec.get("kind")), "")
         (d / "INSTRUCTIONS.md").write_text(
             f"# Job `{key}`\n\n{text}\n\n完成後執行：\n\n"
-            f"`uv run python -m tasks.pr_autopilot report-job --key '{key}' --status done`\n",
+            f"`uv run python -m tasks.pr_autopilot report-job --key '{key}' --status done`\n"
+            + (
+                "（implement／fix／cifix 另加 `--new-head <本機 HEAD 的 40 位 SHA>`）\n"
+                if spec.get("kind") in ("implement", "fix", "cifix")
+                else ""
+            ),
             encoding="utf-8",
         )
         tmp = d / "spec.json.tmp"
@@ -310,6 +331,7 @@ class GhGateway:
             return JobSnapshot(key=key, status=JobStatus.DISPATCHED)
         try:
             data = json.loads(res.read_text(encoding="utf-8"))
+            check_sha(str(data.get("new_head", "")), "new_head")
             return JobSnapshot(
                 key=key,
                 status=JobStatus(data.get("status", "failed")),

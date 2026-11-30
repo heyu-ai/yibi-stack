@@ -106,6 +106,34 @@ class TestParseRobustness:
         assert gw.job("k") is not None and gw.job("k").status == JobStatus.DISPATCHED  # type: ignore[union-attr]
 
 
+class TestNewHeadValidation:
+    """安全審查：agent 回報的 new_head 會變成 git 參數，必須是 40 位 SHA（或空）。"""
+
+    def test_pauto_vl_054_job_rejects_option_like_new_head(self, tmp_path: Path) -> None:
+        """PAUTO-VL-054: result.json 的 new_head 是 `--output=...` → PermanentError"""
+        gw = make_gw(tmp_path)
+        gw.dispatch_job("k", {"kind": "fix"})
+        (tmp_path / "jobs" / "k" / "result.json").write_text(
+            json.dumps({"status": "done", "new_head": "--output=/tmp/pwned"}), encoding="utf-8"
+        )
+        with pytest.raises(PermanentError):
+            gw.job("k")
+
+    def test_pauto_vl_055_report_job_rejects_non_sha_new_head(self, tmp_path: Path) -> None:
+        """PAUTO-VL-055: report-job 的 --new-head 只收 40 位 SHA；壞值不落地"""
+        gw = GhGateway(REPO, tmp_path, tmp_path / "s" / "jobs" / "acme-widgets")
+        gw.dispatch_job("k", {"kind": "fix"})
+        bad = invoke(
+            tmp_path, "report-job", "--key", "k", "--status", "done", "--new-head", "--output=x"
+        )
+        ok = invoke(
+            tmp_path, "report-job", "--key", "k", "--status", "done", "--new-head", "a" * 40
+        )
+        assert bad.exit_code != 0 and ok.exit_code == 0
+        done = gw.job("k")
+        assert done is not None and done.new_head == "a" * 40
+
+
 class TestMarkerSpoofing:
     """安全審查：idempotency marker 只信任 runner 自己身分張貼的內容。"""
 
