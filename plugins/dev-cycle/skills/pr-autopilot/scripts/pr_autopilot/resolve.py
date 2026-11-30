@@ -74,6 +74,16 @@ def accept_remote_head(state: State, *, live_head: str, statement: str, now: flo
 def mark_unavailable(state: State, *, voice: str, round: int, reason: str, now: float) -> State:
     """人類明確宣告某個 reviewer 聲部不可用；原因會被揭露在 review summary 中。"""
     _require(reason, "reason")
+    pause = state.pause or {}
+    if pause.get("reason") != "reviewer_outstanding":
+        raise ValueError("目前不是 reviewer_outstanding 狀態，沒有在等任何聲部")
+    request = pause.get("request") or {}
+    waiting = list(request.get("voices") or [])
+    if round != request.get("round") or voice not in waiting:
+        raise ValueError(
+            f"runner 在等的是第 {request.get('round')} 輪的 {', '.join(waiting)}，"
+            f"不是第 {round} 輪的 {voice}"
+        )
     new = state.clone()
     jobs = new.reviewers.setdefault(str(round), {})
     job = jobs.get(voice, {})
@@ -84,7 +94,10 @@ def mark_unavailable(state: State, *, voice: str, round: int, reason: str, now: 
         "reason": reason,
         "decided_by": "human",
     }
-    if new.pause and new.pause.get("reason") == "reviewer_outstanding":
+    remaining = [name for name in waiting if name != voice]
+    if remaining:  # 還有別的聲部沒回報：保留暫停，讓人類接著宣告下一個
+        new.pause = {**pause, "request": {**request, "voices": remaining}}
+    else:
         new.pause = None
         new.status = Status.RUNNING
     new.record("mark_unavailable", detail=f"{voice} round {round}: {reason}", now=now)

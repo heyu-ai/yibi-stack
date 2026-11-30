@@ -26,7 +26,14 @@ from pr_autopilot.adapters import (
     SubprocessShell,
 )
 from pr_autopilot.phases import Phase
-from pr_autopilot.ports import CleanupResult, GhError, Ports, ShellResult, WorkResult
+from pr_autopilot.ports import (
+    CleanupResult,
+    GhError,
+    JobStatus,
+    Ports,
+    ShellResult,
+    WorkResult,
+)
 from pr_autopilot.retry import classify
 from pr_autopilot.runner import Runner, RunResult
 from pr_autopilot.state import State, StateStore, Status
@@ -787,3 +794,57 @@ def test_an_unrelated_corrupt_file_does_not_block_a_new_state(tmp_path: Path, na
     code, out = _cli(["run", "--branch", BRANCH], world, state_dir)
 
     assert (code, out["status"]) == (10, "waiting_human"), out
+
+
+# ------------------------------------------------------------ I8 mark-unavailable 打錯
+
+
+@pytest.mark.parametrize(
+    ("voice", "rnd"),
+    [("typo", "1"), ("codex", "9"), ("claude", "1")],
+    ids=["unknown-voice", "wrong-round", "already-reported"],
+)
+def test_mark_unavailable_only_accepts_what_the_runner_is_waiting_for(
+    tmp_path: Path, voice: str, rnd: str
+) -> None:
+    world = FakeWorld(tmp_path, commits=0)
+    world.reviewer_plan[("codex", 1)] = [JobStatus(state="running")]
+    state_dir = tmp_path / "state"
+    store = StateStore(state_dir / "branch-feat-x.json", durable=False)
+    drive(
+        world,
+        store,
+        make_config(reviewer_timeout_s=300.0),
+        stop_on=lambda r: r.phase is Phase.REVIEW_ROUND_N and r.status is Status.WAITING_HUMAN,
+    )
+    before = load(store)
+    assert before.pause is not None and before.pause["request"]["voices"] == ["codex"]
+
+    code, out = _cli(
+        ["mark-unavailable", "--branch", BRANCH, "--voice", voice, "--round", rnd,
+         "--reason", "人類略過"],
+        world,
+        state_dir,
+    )  # fmt: skip
+
+    # claude 已經回報成功，不是 runner 在等的聲部：一樣拒絕
+    assert code == 2 and "codex" in out["error"], out
+    assert load(store).reviewers == before.reviewers
+
+
+def test_every_outstanding_voice_can_be_marked_one_after_another(tmp_path: Path) -> None:
+    world, store = FakeWorld(tmp_path, commits=0), new_store(tmp_path)
+    for voice in ("claude", "codex"):
+        world.reviewer_plan[(voice, 1)] = [JobStatus(state="running")]
+    drive(
+        world,
+        store,
+        make_config(reviewer_timeout_s=300.0),
+        stop_on=lambda r: r.phase is Phase.REVIEW_ROUND_N and r.status is Status.WAITING_HUMAN,
+    )
+    state = load(store)
+    for voice in ("claude", "codex"):
+        state = resolve.mark_unavailable(state, voice=voice, round=1, reason="人類略過", now=1.0)
+
+    assert state.pause is None and state.status is Status.RUNNING
+    assert {j["state"] for j in state.reviewers["1"].values()} == {"unavailable"}
