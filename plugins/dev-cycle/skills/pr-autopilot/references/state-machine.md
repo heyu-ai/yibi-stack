@@ -63,6 +63,9 @@ FOLLOWUPS_FILED -> CLEANED
   （PR 建立之前 PR 號未知，檔名是 `branch-<slug>.json`；之後以 `--pr` 或 `--branch` 都能定位到同一個檔）。
   放在 **git common dir** 而非工作樹：CLEANED 會刪 worktree，放在裡面狀態會跟著消失
   （`clean_wt.sh` 對 gitignored 內容一律視為可丟棄，`commands/clean-wt.md:155-175`）。
+- 損毀一律拒絕載入。定位狀態檔時，找不到且存在**可能就是它**的損毀檔（檔名為本次的 PR 或分支；
+  沒給 `--pr` 時任何損毀的 `pr-<N>.json`）同樣報錯，不另建新狀態。因此一個損毀的舊 `pr-<N>.json`
+  會擋住同 repo 還沒有狀態檔的分支，需由人類處理該檔。
 - 原子寫入：同目錄寫暫存檔 → `fsync` → `os.replace` → `fsync` 目錄。永遠不就地改寫。
 - 每個外部副作用 **write-ahead**：先持久化 `effects[key] = {status: "intent"}`，執行，再寫 `done`。
   resume 時遇到 `intent` 但沒有 `done`，**先對遠端 probe**，確認沒落地才重做。

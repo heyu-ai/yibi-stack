@@ -202,19 +202,39 @@ def state_file_name(*, pr: int | None, branch: str) -> str:
 
 
 def locate_state_file(directory: Path, *, pr: int | None, branch: str | None) -> Path | None:
-    """依 PR 號或分支名找到狀態檔；PR 號優先。壞掉的檔案略過（載入時才會報錯）。"""
+    """依 PR 號或分支名找到狀態檔；PR 號優先。
+
+    找不到、但有**可能就是它**的損毀檔時丟 ``StateCorruptError``：回 None 會讓呼叫端另建全新狀態，
+    原本的 effects 與核准等於遺失。可能是它＝檔名為這個 PR 或分支；沒給 PR 號時，任何損毀的
+    ``pr-<N>.json`` 都無法排除。其他損毀檔略過。
+    """
     by_branch: Path | None = None
+    suspects: list[Path] = []
     if not Path(directory).is_dir():
         return None
     for path in sorted(Path(directory).glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if not isinstance(data, dict):
+        except (OSError, ValueError):
+            data = None
+        if not isinstance(data, dict) or "branch" not in data:
+            if _may_be(path.name, pr=pr, branch=branch):
+                suspects.append(path)
             continue
         if pr is not None and data.get("pr") == pr:
             return path
         if branch is not None and data.get("branch") == branch and by_branch is None:
             by_branch = path
+    own = [s for s in suspects if pr is not None and s.name == state_file_name(pr=pr, branch="")]
+    if own or (by_branch is None and suspects):
+        names = ", ".join(str(s) for s in own or suspects)
+        raise StateCorruptError(f"狀態檔損毀，拒絕另建新狀態：{names}")
     return by_branch
+
+
+def _may_be(name: str, *, pr: int | None, branch: str | None) -> bool:
+    if branch is not None and name == state_file_name(pr=None, branch=branch):
+        return True
+    if pr is not None:
+        return name == state_file_name(pr=pr, branch="")
+    return re.fullmatch(r"pr-\d+\.json", name) is not None

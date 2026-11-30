@@ -7,6 +7,7 @@ git 相關的缺陷用 **真實 git**（暫存 repo＋bare remote）驗證：記
 from __future__ import annotations
 
 import dataclasses
+import io
 import json
 import shutil
 import time
@@ -16,7 +17,7 @@ from typing import Any
 import pytest
 from fakes import BRANCH, PR_NUMBER, REPO, FakeClock, FakeWorld, make_config
 from harness import drive, new_store, run_once
-from pr_autopilot import approvals, resolve
+from pr_autopilot import approvals, cli, resolve
 from pr_autopilot.adapters import (
     CommandReviewers,
     FileAgentWork,
@@ -737,3 +738,52 @@ def test_pre_merge_writes_require_the_requested_branch_to_be_checked_out(
 
     assert (result.status, result.reason) == (Status.BLOCKED, "wrong_branch"), result
     assert world.counts["push"] == 0 and world.counts["pr_create"] == 0
+
+
+# ------------------------------------------------------------ I7 損毀狀態檔
+
+
+def _cli(argv: list[str], world: FakeWorld, state_dir: Path) -> tuple[int, dict[str, Any]]:
+    out = io.StringIO()
+    code = cli.main(
+        [*argv, "--repo", REPO, "--state-dir", str(state_dir)],
+        ports_factory=lambda _config: world.ports(),
+        out=out,
+    )
+    return code, json.loads(out.getvalue().strip().splitlines()[-1])
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "extra"),
+    [
+        ("branch-feat-x.json", '{"pr": 7', []),
+        ("branch-feat-x.json", '{"pr": 7', ["--pr", "7"]),
+        ("pr-7.json", "", ["--pr", "7"]),
+        ("pr-7.json", "[]", []),  # 沒帶 --pr：無法排除它就是這個分支的狀態
+    ],
+)
+def test_a_corrupt_state_file_that_may_be_ours_is_not_replaced_by_a_fresh_one(
+    tmp_path: Path, name: str, content: str, extra: list[str]
+) -> None:
+    world = FakeWorld(tmp_path, commits=1)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / name).write_text(content, encoding="utf-8")
+
+    code, out = _cli(["run", "--branch", BRANCH, *extra], world, state_dir)
+
+    assert code == 2 and "StateCorruptError" in out["error"], out
+    assert sorted(f.name for f in state_dir.glob("*.json")) == [name]
+    assert (state_dir / name).read_text(encoding="utf-8") == content
+
+
+@pytest.mark.parametrize("name", ["branch-feat-other.json", "handover-pr-3.mycelium.json"])
+def test_an_unrelated_corrupt_file_does_not_block_a_new_state(tmp_path: Path, name: str) -> None:
+    world = FakeWorld(tmp_path, commits=1)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / name).write_text("{", encoding="utf-8")
+
+    code, out = _cli(["run", "--branch", BRANCH], world, state_dir)
+
+    assert (code, out["status"]) == (10, "waiting_human"), out
