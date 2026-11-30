@@ -709,3 +709,31 @@ def test_rerunning_redispatches_failed_reviewers(
     jobs = load(store).reviewers["1"]
     assert jobs["claude"]["state"] == "success"
     assert jobs["codex"]["state"] == ("unavailable" if one_voice_left_unavailable else "success")
+
+
+# ------------------------------------------------------------ I6 --branch 與 checkout 不符
+
+
+@pytest.mark.parametrize(
+    "phase", [Phase.PREFLIGHT, Phase.IMPLEMENT, Phase.PUSH, Phase.FIXES_PUSHED]
+)
+def test_pre_merge_writes_require_the_requested_branch_to_be_checked_out(
+    tmp_path: Path, phase: Phase
+) -> None:
+    world, store = FakeWorld(tmp_path, commits=1), new_store(tmp_path)
+    world.agent_latency_polls = 0
+    pushed = world.local_head
+    fields: dict[str, Any] = {"phase": phase, "head_sha": pushed, "pr": None}
+    if phase is Phase.FIXES_PUSHED:
+        world._new_pr(BRANCH, pushed)
+        world.remote_branch[BRANCH] = pushed
+        fix = {"kind": "review_fix", "findings": ["F1"], "seq": 1, "round": 1}
+        fields.update(pr=PR_NUMBER, fix=fix, fix_seq=1, round=1)
+    seed(store, **fields)
+    world.branch = "feat/unchecked"  # 目前 checkout 的是別的分支
+    world.local_head = world._commit(pushed)
+
+    result = run(store, world.ports())
+
+    assert (result.status, result.reason) == (Status.BLOCKED, "wrong_branch"), result
+    assert world.counts["push"] == 0 and world.counts["pr_create"] == 0

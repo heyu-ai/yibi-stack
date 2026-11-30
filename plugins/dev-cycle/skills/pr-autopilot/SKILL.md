@@ -149,6 +149,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 
 | 問題 | 處理 |
 | --- | --- |
+| `blocked: wrong_branch` | 目前 checkout 不是這個流程的分支（或在 base 分支上）。切到該分支（follow-up 子 PR 要切到 `followup/pr-<N>-fixes`）後再 `run`；merge 之後的 phase 不受限 |
 | `blocked: stale_head` | 有人在 review／修復期間推了新 commit。把它整合進本地並看過後，才 `accept-head`；不要重新綁定 head 來繞過 |
 | `blocked: ci_never_registered` | 超過期限都沒有任何 check（這不是 CI 失敗）。確認 workflow 有被觸發；不要派人去「修 CI」 |
 | `blocked: retries_exhausted` | 暫時性錯誤重試用盡。確認 GitHub 狀態後再 `run`，已落地的寫入會被 probe 認出，不會重複 |

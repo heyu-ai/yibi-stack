@@ -591,6 +591,7 @@ class Runner:
         branch = self._read(git.current_branch)
         if branch in (cfg.base, "main", "master"):
             self._halt(Status.BLOCKED, "wrong_branch", detail=f"目前在 base 分支 {branch}")
+        self._require_checkout()
         if not self._read(git.is_clean):
             self._halt(Status.BLOCKED, "dirty_worktree", detail="工作樹有未提交或 untracked 的內容")
         s.head_sha = self._read(git.head)
@@ -614,6 +615,19 @@ class Runner:
             return
         target = Phase.PUSH if (view is not None or ahead > 0) else Phase.IMPLEMENT
         self._complete(evidence, target)
+
+    def _require_checkout(self) -> None:
+        """merge 前的寫入讀的是目前 checkout 的 HEAD，推的是 ``state.branch``：兩者必須是同一個。
+
+        merge 之後不檢查（從 base 分支接續是正常用法）。
+        """
+        current = self._read(self.ports.git.current_branch)
+        if current != self.state.branch:
+            self._halt(
+                Status.BLOCKED,
+                "wrong_branch",
+                detail=f"目前 checkout 是 {current}，這個流程的分支是 {self.state.branch}",
+            )
 
     # -- agent 工作（LLM 判斷的步驟：實作、修復、彙整、retro）
 
@@ -639,6 +653,7 @@ class Runner:
         key = f"implement:{s.branch}"
         self._submit("implement", key, {"branch": s.branch, "base": cfg.base})
         self._collect(key)
+        self._require_checkout()
         ahead = self._read(lambda: git.commits_ahead(cfg.base))
         if ahead < 1 or not self._read(git.is_clean):
             self._halt(Status.BLOCKED, "implement_incomplete", detail=f"commits_ahead={ahead}")
@@ -654,6 +669,7 @@ class Runner:
 
     def _h_push(self) -> None:
         s, cfg, git, gh = self.state, self.config, self.ports.git, self.ports.github
+        self._require_checkout()
         request = {"body_sha256": hashlib.sha256(self._pr_body().encode("utf-8")).hexdigest()}
         if not approvals.is_granted(s, "review_contract", payload=request):
             self._need_approval(
@@ -1087,6 +1103,7 @@ class Runner:
         if live.state == "MERGED":  # 先處理 merge：此時目前 checkout 的 HEAD 不代表任何事
             self._external_merge(live)
             raise _Restart
+        self._require_checkout()
         local = self._read(git.head)
         expected = self._head()
         if local == expected:
