@@ -855,6 +855,8 @@ class Runner:
         rnd = s.round
         rk = str(rnd)
         jobs = s.reviewers.setdefault(rk, {})
+        if (self._prev_pause or {}).get("reason") == "no_successful_voice":
+            self._reset_failed_reviewers(jobs, rnd, head)  # 上次全部失敗，這次重跑就是重試
         for voice in cfg.voices:
             job_id = self.effect(
                 f"dispatch:{rnd}:{voice}:{head}",
@@ -878,7 +880,10 @@ class Runner:
             self._halt(
                 Status.WAITING_HUMAN,
                 "no_successful_voice",
-                detail="沒有任何 reviewer 成功；請選擇 Claude-only、改流程或稍後重試",
+                detail=(
+                    "沒有任何 reviewer 成功；排除原因後再執行一次 run 會重派失敗的聲部"
+                    "（人類宣告不可用的聲部除外），或改流程"
+                ),
             )
         agg = self._aggregate(rnd, head, jobs)
         # invariant 1：未收齊所有 reviewer 結果，不得彙整或貼 summary
@@ -900,6 +905,23 @@ class Runner:
             self._start_fix(evidence, blocking, pending_round_bump=True)
         else:
             self._circuit_breaker(evidence, rnd, head, blocking)
+
+    def _reset_failed_reviewers(self, jobs: dict[str, dict[str, Any]], rnd: int, head: str) -> None:
+        """清掉失敗聲部的 job、dispatch effect 與 adapter 端紀錄，讓下面重新派出。
+
+        人類宣告 ``unavailable`` 的聲部不重派。
+        """
+        failed = [voice for voice, job in jobs.items() if job["state"] == "failed"]
+        if not failed:
+            return
+        self._guard_live()  # PR 已 merge／關閉或 head 變了就不必重派
+        for voice in failed:
+            job_id = str(jobs[voice]["id"])
+            self.ports.reviewers.reset(job_id)
+            self.state.effects.pop(f"dispatch:{rnd}:{voice}:{head}", None)
+            del jobs[voice]
+        self.state.record("redispatch", detail=f"round {rnd}: {', '.join(failed)}", now=self._now())
+        self._save()
 
     def _start_fix(self, evidence: dict[str, Any], findings: list[str], **updates: Any) -> None:
         seq = self.state.fix_seq + 1
@@ -951,7 +973,7 @@ class Runner:
             out = outstanding_reviewers(jobs, cfg.voices)
             if not out:
                 return
-            oldest = min(j["dispatched_at"] for j in jobs.values())
+            oldest = min(jobs[voice]["dispatched_at"] for voice in out)
             if self._now() - oldest > cfg.reviewer_timeout_s:
                 self._halt(
                     Status.WAITING_HUMAN,

@@ -9,14 +9,21 @@ from __future__ import annotations
 import dataclasses
 import json
 import shutil
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import BRANCH, PR_NUMBER, REPO, FakeWorld, make_config
+from fakes import BRANCH, PR_NUMBER, REPO, FakeClock, FakeWorld, make_config
 from harness import drive, new_store, run_once
 from pr_autopilot import approvals, resolve
-from pr_autopilot.adapters import FileAgentWork, GhCli, GitCli, SubprocessShell
+from pr_autopilot.adapters import (
+    CommandReviewers,
+    FileAgentWork,
+    GhCli,
+    GitCli,
+    SubprocessShell,
+)
 from pr_autopilot.phases import Phase
 from pr_autopilot.ports import CleanupResult, GhError, Ports, ShellResult, WorkResult
 from pr_autopilot.retry import classify
@@ -658,3 +665,47 @@ def test_a_failed_cleanup_is_retried_on_the_next_run(tmp_path: Path) -> None:
 
     assert result.status is Status.DONE, result
     assert len(attempts) == 2 and world.counts["cleanup_delete"] == 1
+
+
+# ------------------------------------------------------------ I5 reviewer 全失敗後重派
+
+
+class SlowClock(FakeClock):
+    """假時間照走，另外真的睡一下，讓 reviewer 子行程有時間結束。"""
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(0.05)
+        super().sleep(seconds)
+
+
+@pytest.mark.parametrize("one_voice_left_unavailable", [False, True])
+def test_rerunning_redispatches_failed_reviewers(
+    tmp_path: Path, one_voice_left_unavailable: bool
+) -> None:
+    world, store = FakeWorld(tmp_path, commits=1), new_store(tmp_path)
+    world.clock = SlowClock()
+    head = world.local_head
+    world._new_pr(BRANCH, head)
+    seed(store, head_sha=head, round=1, phase=Phase.REVIEW_ROUND_N)
+    flaky = [
+        "bash",
+        "-c",
+        f'm="{tmp_path}/ran-$PR_AUTOPILOT_VOICE"; '
+        'if [ -f "$m" ]; then echo ok > "$PR_AUTOPILOT_RESULT"; else touch "$m"; exit 1; fi',
+    ]
+    reviewers = CommandReviewers(tmp_path / "jobs", {"claude": flaky, "codex": flaky})
+    ports = dataclasses.replace(world.ports(), reviewers=reviewers)
+    assert run(store, ports, poll_interval_s=1.0).reason == "no_successful_voice"
+    if one_voice_left_unavailable:  # 人類宣告過不可用的聲部：不重派，也不能拖垮逾時計算
+        with store.lock():
+            state = load(store)
+            state.reviewers["1"]["codex"].update(state="unavailable", reason="人類宣告")
+            store.save(state)
+    world.clock.t += 7200  # 超過 reviewer_timeout_s 之後才重跑
+
+    result = run(store, ports, poll_interval_s=1.0)
+
+    assert (result.status, result.reason) == (Status.WAITING_AGENT, "agent_work"), result
+    jobs = load(store).reviewers["1"]
+    assert jobs["claude"]["state"] == "success"
+    assert jobs["codex"]["state"] == ("unavailable" if one_voice_left_unavailable else "success")

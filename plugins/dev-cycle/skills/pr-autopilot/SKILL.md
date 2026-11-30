@@ -156,6 +156,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 | `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` 後再 `run`（findings 併入 follow-up issue；分支上若有未推送的 commit 也不搬，SHA 記在 evidence 的 `abandoned_commit`） |
 | `blocked: invalid_data` | agent 結果檔或 gh 輸出格式不符（`blocking`／`deferred` 必須是字串陣列）。修正結果檔後再 `run` |
 | `blocked: ci_fix_limit` | CI 自動派修已達上限（`max_ci_fixes`，固定預設 3，CLI 目前無法調整）。人類修好並推送後 `accept-head` |
+| `waiting_human: no_successful_voice` | 所有聲部都失敗或不可用。排除原因（看 `<state_dir>/jobs/<job>/stdout.log`，重派時會覆寫）後再 `run`，失敗的聲部會重派；人類以 `mark-unavailable` 宣告的聲部不重派 |
 | `blocked: cleanup_failed` | `pause.detail` 是 `clean_wt.sh` 的錯誤。排除原因後再 `run` 會重新執行清理；清理清單若已改變，需要重新核准 |
 | `blocked: retro_unavailable` | 查不到 retro 是否存在（例如 `mycelium` 不在 PATH）；**不可**當作「沒有 retro」 |
 | 狀態檔在哪 | `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`（PR 建立前是 `branch-<slug>.json`）；清理 worktree 不會刪到它 |

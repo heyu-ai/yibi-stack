@@ -254,6 +254,10 @@ class Reviewers(Protocol):
 
     def poll(self, job_id: str) -> JobStatus: ...
 
+    def reset(self, job_id: str) -> None:
+        """忘掉一個**已結束且失敗**的 job，讓下一次 dispatch 真的重跑。"""
+        ...
+
 
 class AgentWork(Protocol):
     def submit(self, request: WorkRequest) -> str: ...

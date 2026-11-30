@@ -812,6 +812,13 @@ class CommandReviewers:
         _write_atomic(job_dir / "pid", str(proc.pid))
         return job
 
+    def reset(self, job_id: str) -> None:
+        job_dir = self.work_dir / job_id
+        self._procs.pop(job_id, None)
+        # pid 最後刪：它是「已派出」的標記，中途被殺時下次仍會判為 failed 再重置一次
+        for name in ("exit", "result.md", "pid"):
+            (job_dir / name).unlink(missing_ok=True)
+
     def poll(self, job_id: str) -> JobStatus:
         job_dir = self.work_dir / job_id
         proc = self._procs.get(job_id)

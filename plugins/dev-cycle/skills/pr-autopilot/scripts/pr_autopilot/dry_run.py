@@ -436,6 +436,9 @@ class _Reviewers:
     def poll(self, job_id: str) -> JobStatus:
         return JobStatus(state="success", result_present=True)
 
+    def reset(self, job_id: str) -> None:
+        return None
+
 
 class _Agent:
     def __init__(self, w: _World) -> None:

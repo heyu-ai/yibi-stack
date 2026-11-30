@@ -555,6 +555,13 @@ class _Reviewers:
 
         return self.w.call("reviewers.poll", effect)  # type: ignore[no-any-return]
 
+    def reset(self, job_id: str) -> None:
+        def effect() -> None:
+            self.w.job_heads.pop(job_id, None)
+            self.w._reviewer_pos.pop(job_id, None)
+
+        self.w.call("reviewers.reset", effect)
+
 
 class _Agent:
     def __init__(self, w: FakeWorld) -> None:
