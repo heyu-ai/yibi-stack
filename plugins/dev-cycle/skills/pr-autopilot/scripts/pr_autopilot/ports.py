@@ -25,6 +25,10 @@ class GhError(Exception):
         return f"{base}: {self.stderr}" if self.stderr else base
 
 
+class AgentResultError(ValueError):
+    """agent 寫的結果檔無法解讀；由人類修正檔案後重跑。"""
+
+
 class UsageLimitReached(Exception):  # noqa: N818 - 對外名稱已在文件與測試中固定
     """撞到額度上限（Claude usage limit 或 GitHub 主要 rate limit）；不重試，改暫停。"""
 
@@ -219,6 +223,12 @@ class Git(Protocol):
     def local_branch_sha(self, name: str) -> str | None: ...
 
     def is_ancestor(self, ancestor: str, descendant: str) -> bool: ...
+
+    def followup_branch_sha(
+        self, *, name: str, from_ref: str, source_ref: str, since_ref: str
+    ) -> str | None:
+        """已完整建好本次 follow-up 的分支回傳其 SHA；不存在回 None；同名但非本次的分支丟例外。"""
+        ...
 
     def create_followup_branch(
         self, *, name: str, from_ref: str, source_ref: str, since_ref: str, paths: list[str]

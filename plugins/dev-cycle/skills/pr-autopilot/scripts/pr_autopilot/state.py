@@ -62,6 +62,7 @@ class State:
     pending_round_bump: bool = False
     skip_review: bool = False
     fix_seq: int = 0
+    ci_fix_count: int = 0
     fix: dict[str, Any] | None = None
     reviewers: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
     findings: dict[str, dict[str, Any]] = field(default_factory=dict)

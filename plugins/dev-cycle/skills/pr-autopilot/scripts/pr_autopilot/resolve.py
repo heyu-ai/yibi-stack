@@ -37,6 +37,8 @@ def accept_remote_head(state: State, *, live_head: str, statement: str, now: flo
     FIXES_PUSHED／PUSH 不退回（那裡的工作就是把本地修復推上去）。
     """
     _require(statement, "statement")
+    if (state.pause or {}).get("reason") != "stale_head":  # 呼叫端在鎖內呼叫：這裡是最後一道
+        raise ValueError("目前不是 stale_head 狀態，不需要 accept-head")
     new = state.clone()
     old = new.head_sha
     if new.phase in _REVERIFY_PHASES:
@@ -47,6 +49,14 @@ def accept_remote_head(state: State, *, live_head: str, statement: str, now: flo
             new.round -= 1
             new.pending_round_bump = new.round >= 1
         new.phase = Phase.CI_REGISTERED
+    # 本輪已彙整過、又不會開新輪：reviewer job 與彙整都以輪次為 key，重進 review 只會沿用舊結果
+    # 並把新 head 標成已審。改為跳過 review，讓 CONVERGED 要求 human_review。
+    if (
+        new.phase in (Phase.CI_REGISTERED, Phase.CI_GREEN)
+        and not new.pending_round_bump
+        and str(new.round) in new.findings
+    ):
+        new.skip_review = True
     new.head_sha = live_head
     new.reviewed_head = None
     new.pause = None

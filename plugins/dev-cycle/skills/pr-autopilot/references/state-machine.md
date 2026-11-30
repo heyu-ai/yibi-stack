@@ -82,14 +82,20 @@ FOLLOWUPS_FILED -> CLEANED
    只搬「修復差異」（已推送的 head..本地修復 head 的 patch，以 3-way 套到最新 origin/main）。
    **不用** `checkout <舊 ref> -- <paths>`：squash 之後整檔還原會蓋掉 main 之後的新改動；
    套不上就 `followup_conflict` 交人類，不留下半成品（global CLAUDE.md：squash 後不 cherry-pick）。
+   修復來源讀 **PR 分支的 ref**，不讀目前 checkout 的 HEAD（人類 merge 後 checkout 通常已切走）；
+   修復回報完成卻找不到來源時停在 `followup_source_unverified`，不可只列成 issue 就結束。
+   follow-up 分支在 commit 完成後才建立，probe 另驗證它領先 base 且含本次搬移標記。
 5. **已知暫時性錯誤（GitHub 502／503／504 等）指數退避重試；非冪等寫入重試前先 probe**
    ——504 時寫入可能已落地。
 6. **撞 usage limit → 暫停並寫 handover**，不重試、不丟狀態。
 7. **人類核准** 才可 merge、destructive cleanup（runner 請求）。核准綁 `kind`＋`head_sha`＋payload，
    head 變動即失效，記錄人類原話，agent 不得自簽（dry-run 亦同）。
-   **Terraform apply 與 DB migration autopilot 自己不執行**，所以 runner 不會為它們暫停；
-   `guard.GuardedShell` 備好了「認得並拒絕這類指令」的元件，但目前沒有任何呼叫端接線。
-   PR 觸及 `.tf`／migration 時，merge 請求的 `infra` 欄位會列出，提醒人類在 merge 後自行處理。
+   PR 觸及 `.tf`／migration 時，merge 核准之前另需 `terraform_apply`／`db_migration` 核准。
+   這兩類動作 **autopilot 自己不執行**；`guard.GuardedShell` 備好了「認得並拒絕這類指令」的元件，
+   但目前沒有任何呼叫端接線。
+8. **`accept-head` 不沿用舊 review。** reviewer job 與彙整以輪次為 key；本輪已彙整時，接受新 head
+   後跳過 review 並要求 `human_review`，不得把未審過的 head 記成 `reviewed_head`。
+9. **CI 自動派修有上限**（`max_ci_fixes`，預設 3），超過停在 `ci_fix_limit`。
 
 ## 5. 現行行為與指定 phase 順序的差異（實作照指定順序，差異在此留檔）
 

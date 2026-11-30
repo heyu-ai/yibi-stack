@@ -35,6 +35,7 @@ from .invariants import (
 )
 from .phases import Phase, can_transition
 from .ports import (
+    AgentResultError,
     CleanupError,
     FollowupConflict,
     GhError,
@@ -137,6 +138,8 @@ class Runner:
                 detail=f"預期 {exc.expected}，實際 {exc.actual}",
                 evidence={"event": "stale_head", "expected": exc.expected, "actual": exc.actual},
             )
+        except AgentResultError as exc:
+            self._halt_quietly(Status.BLOCKED, "invalid_data", detail=str(exc))
         except (GhError, CleanupError) as exc:
             self._halt_quietly(Status.BLOCKED, "fatal_error", detail=str(exc))
 
@@ -411,16 +414,23 @@ class Runner:
         s.merged_at = live.merged_at
         s.merged_mid_review = s.phase is not Phase.PREFLIGHT
         pushed = s.head_sha
-        local = self._read(self.ports.git.head)
-        unpushed = bool(
-            pushed
-            and local != pushed
-            and self._read(lambda: self.ports.git.is_ancestor(pushed, local))
-        )
-        findings = self._pending_findings()
+        source, delivered = self._unpushed_fix(pushed, live)
+        if source is None and not delivered and self._fix_reported_done():
+            self._halt(
+                Status.BLOCKED,
+                "followup_source_unverified",
+                detail=(
+                    f"修復已回報完成，但在本機分支 {s.branch} 上找不到 {pushed} 之後的 commit。"
+                    f"請把分支指回修復 commit（git branch -f {s.branch} <sha>，"
+                    "可查 reflog）後重跑；"
+                    "若確實沒有修復，把該 fix 的結果檔改為 ok=false 後重跑"
+                ),
+            )
+        unpushed = source is not None
+        findings = [] if delivered else self._pending_findings()
         followup: dict[str, Any] | None = None
-        if unpushed and pushed:
-            followup = self._open_followup(pushed, local, findings)
+        if source is not None and pushed:
+            followup = self._open_followup(pushed, source, findings)
         elif findings:
             s.carryover = [*s.carryover, *[f for f in findings if f not in s.carryover]]
         self._complete(
@@ -435,6 +445,34 @@ class Runner:
             merged_externally=True,
             followup=followup,
         )
+
+    def _unpushed_fix(self, pushed: str | None, live: PRView) -> tuple[str | None, bool]:
+        """回傳（尚未送達的修復 commit, 修復是否已在 merge 內容裡）。
+
+        讀 PR 分支的 ref，不讀目前 checkout 的 HEAD：人類 merge 之後 checkout 通常已切到 base，
+        或停在別的分支上。
+        """
+        s, git = self.state, self.ports.git
+        if not pushed:
+            return None, False
+        self._read(git.fetch)
+        local: str | None = self._read(lambda: git.local_branch_sha(s.branch))
+        if local is None or local == pushed:
+            return None, False
+        base_ref = f"origin/{s.base}"
+        if local == live.head_sha or self._read(lambda: git.is_ancestor(local, base_ref)):
+            return None, True
+        if self._read(lambda: git.is_ancestor(pushed, local)):
+            return local, False
+        return None, False
+
+    def _fix_reported_done(self) -> bool:
+        fix = self.state.fix
+        if not fix:
+            return False
+        key = f"fix:{fix['seq']}"
+        res: WorkResult | None = self._read(lambda: self.ports.agent.collect(key))
+        return res is not None and res.ok
 
     def _pending_findings(self) -> list[str]:
         s = self.state
@@ -459,10 +497,13 @@ class Runner:
                 name=name, from_ref="origin/main", source_ref=local, since_ref=pushed, paths=paths
             )
 
-        try:
-            sha = self.effect(
-                f"followup-branch:{pr}", make, probe=lambda: git.local_branch_sha(name)
+        def done() -> str | None:
+            return git.followup_branch_sha(
+                name=name, from_ref="origin/main", source_ref=local, since_ref=pushed
             )
+
+        try:
+            sha = self.effect(f"followup-branch:{pr}", make, probe=done)
         except FollowupConflict as exc:
             self._halt(Status.BLOCKED, "followup_conflict", detail=str(exc))
         self.effect(
@@ -763,6 +804,15 @@ class Runner:
                 )
                 return
             if verdict.kind == "failed":
+                if s.ci_fix_count >= self.config.max_ci_fixes:
+                    self._halt(
+                        Status.BLOCKED,
+                        "ci_fix_limit",
+                        detail=(
+                            f"已派修 {s.ci_fix_count} 次仍失敗：{', '.join(verdict.names)}；"
+                            "請人類修復並推送，再 accept-head"
+                        ),
+                    )
                 seq = s.fix_seq + 1
                 fix = {"kind": "ci_fix", "findings": list(verdict.names), "seq": seq}
                 self._complete(
@@ -770,6 +820,7 @@ class Runner:
                     Phase.FIXES_PUSHED,
                     fix=fix,
                     fix_seq=seq,
+                    ci_fix_count=s.ci_fix_count + 1,
                 )
                 return
             if verdict.kind in ("timeout", "never_registered"):
@@ -915,9 +966,18 @@ class Runner:
         }
         self._submit("aggregate", key, payload)
         res = self._collect(key)
+        blocking = res.payload.get("blocking")
+        deferred = res.payload.get("deferred", [])
+        for name, value in (("blocking", blocking), ("deferred", deferred)):
+            if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+                self._halt(
+                    Status.BLOCKED,
+                    "invalid_data",
+                    detail=f"{key} 的 payload.{name} 必須是字串陣列，收到 {value!r}",
+                )
         agg = {
-            "blocking": [str(x) for x in res.payload.get("blocking", [])],  # type: ignore[attr-defined]
-            "deferred": [str(x) for x in res.payload.get("deferred", [])],  # type: ignore[attr-defined]
+            "blocking": blocking,
+            "deferred": deferred,
             "summary": str(res.payload.get("summary", "")),
         }
         s.findings[rk] = agg
@@ -972,6 +1032,10 @@ class Runner:
             {"findings": fix["findings"], "head_sha": s.head_sha, "round": s.round},
         )
         self._collect(key)
+        live = self._live()
+        if live.state == "MERGED":  # 先處理 merge：此時目前 checkout 的 HEAD 不代表任何事
+            self._external_merge(live)
+            raise _Restart
         local = self._read(git.head)
         expected = self._head()
         if local == expected:
@@ -1026,7 +1090,8 @@ class Runner:
             request = {
                 "reviewed_head": s.reviewed_head,
                 "head_sha": head,
-                "diff_range": f"{s.reviewed_head}..{head}",
+                # 沒有可沿用的已審 head（accept-head 之後）時，讓人類看整個 PR 的差異
+                "diff_range": f"{s.reviewed_head or f'origin/{s.base}'}..{head}",
             }
             if not approvals.is_granted(s, "human_review", payload=request):
                 self._need_approval(
@@ -1049,6 +1114,14 @@ class Runner:
             )
         self._recheck_ci(head)
         infra = classify_paths(self._read(lambda: git.changed_paths(cfg.base)))
+        for kind in infra:  # merge 核准不涵蓋 apply／migration：各自要人類明確核准
+            infra_request = {"head_sha": head, "infra": infra, "kind": kind}
+            if not approvals.is_granted(s, kind, payload=infra_request):
+                self._need_approval(
+                    kind,
+                    infra_request,
+                    f"此 PR 改到需要 {kind} 的檔案；需人類核准後才進 merge 核准",
+                )
         request = {
             "head_sha": head,
             "ci_run_ids": s.ci[head]["run_ids"],

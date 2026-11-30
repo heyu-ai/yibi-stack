@@ -39,7 +39,8 @@ description: >
 5. GitHub 暫時性錯誤（502／503／504 等）指數退避；**非冪等寫入重試前先 probe**（504 時寫入可能已落地）。
 6. 撞到額度上限：暫停並寫 handover，不重試、不丟狀態。
 7. merge 與破壞性清理由 runner 請求人類核准；核准綁 kind＋head SHA＋payload，head 變動即失效。
-   Terraform apply 與 DB migration **autopilot 自己不執行**（見「核准種類」）。
+   PR 觸及 Terraform 或 DB migration 檔案時，merge 核准之前另需 `terraform_apply`／`db_migration`
+   核准；這兩類動作 **autopilot 自己不執行**（見「核准種類」）。
 
 ## 前置
 
@@ -95,7 +96,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `approval_required`／任一 kind | `autopilot.py approve --branch "$BRANCH" --kind <kind> --statement "<人類原話>"` |
 | merge 核准 | 同上，另加 `--extra version_bump=none\|patch\|minor\|major`（必填，沿用 pre-merge version bump 確認） |
 | `awaiting_manual_merge` | 人類在**主 repo 目錄**執行 `pause.detail` 印出的 `! gh pr merge …`，之後再 `run`（autopilot 只觀察，不執行 merge） |
-| `stale_head` | 人類看過遠端新 commit 並整合後：`autopilot.py accept-head --branch "$BRANCH" --statement "<原話>"` |
+| `stale_head` | 人類看過遠端新 commit 並整合後：`autopilot.py accept-head --branch "$BRANCH" --statement "<原話>"`。本輪已審過時不會重派 reviewer，改要求 `human_review` |
 | `reviewer_outstanding` | `autopilot.py mark-unavailable --branch "$BRANCH" --voice <v> --round <n> --reason "<原因>"`，原因會揭露在 review summary |
 | `circuit_breaker` | `autopilot.py rule --branch "$BRANCH" --choice false_positive\|continue_fixing\|redesign --statement "<原話>"` |
 
@@ -108,7 +109,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | `review_contract` | PUSH 之前（含既有 PR） | PR body 的 sha256 |
 | `human_review` | 第二輪之後的修正 head（沒有第三輪可審） | head＋`reviewed_head..head` |
 | `merge` | MERGE_APPROVAL | head＋CI run id＋基礎設施改動清單 |
-| `terraform_apply`／`db_migration` | **runner 不會為它們暫停，也無法經 `approve` 取得**：autopilot 不執行這兩類動作。PR 觸及 `.tf`／migration 時，merge 請求的 `infra` 欄位會列出，提醒人類在 merge 後自行處理 | — |
+| `terraform_apply`／`db_migration` | MERGE_APPROVAL 時 PR 觸及 `.tf`／migration 檔案；在 `merge` 之前逐一請求。核准的意義是「知道 merge 後需要這個動作並同意」，autopilot 不執行它 | head＋基礎設施改動清單 |
 
 `guard.GuardedShell` 是供「要執行任意指令的呼叫端」使用的守衛函式庫（認得 Terraform、migration、
 強制推送、推到 base 分支等並拒絕）。**目前沒有任何呼叫端接線**，它只是備好的元件，不是已生效的防線。
@@ -151,7 +152,10 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/autopilot.py" dry-run --pr 678 --repo heyu-
 | `blocked: stale_head` | 有人在 review／修復期間推了新 commit。把它整合進本地並看過後，才 `accept-head`；不要重新綁定 head 來繞過 |
 | `blocked: ci_never_registered` | 超過期限都沒有任何 check（這不是 CI 失敗）。確認 workflow 有被觸發；不要派人去「修 CI」 |
 | `blocked: retries_exhausted` | 暫時性錯誤重試用盡。確認 GitHub 狀態後再 `run`，已落地的寫入會被 probe 認出，不會重複 |
-| `blocked: followup_conflict` | merge 之後 main 又改到同一處，修復差異無法乾淨套用；需要人類手動整合 |
+| `blocked: followup_conflict` | merge 之後 main 又改到同一處，修復差異無法乾淨套用，或本機已有不是本次產生的同名 `followup/` 分支；需要人類手動整合或改名 |
+| `blocked: followup_source_unverified` | PR 已 merge、修復回報完成，但本機 PR 分支上找不到修復 commit。用 `git branch -f <分支> <sha>`（查 reflog）指回後再 `run`；確實沒有修復就把該 fix 結果檔改為 `ok: false` |
+| `blocked: invalid_data` | agent 結果檔或 gh 輸出格式不符（`blocking`／`deferred` 必須是字串陣列）。修正結果檔後再 `run` |
+| `blocked: ci_fix_limit` | CI 自動派修已達上限（3 次）。人類修好並推送後 `accept-head` |
 | `blocked: retro_unavailable` | 查不到 retro 是否存在（例如 `mycelium` 不在 PATH）；**不可**當作「沒有 retro」 |
 | 狀態檔在哪 | `<git-common-dir>/pr-autopilot/<owner>__<repo>/pr-<N>.json`（PR 建立前是 `branch-<slug>.json`）；清理 worktree 不會刪到它 |
 | 想從頭來過 | 不要刪狀態檔；用 `status` 看現況。確實要重置請讓人類手動處理 |

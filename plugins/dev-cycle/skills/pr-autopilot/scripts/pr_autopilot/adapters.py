@@ -7,17 +7,22 @@ adapter 自己建立、自己負責清理的暫存物（follow-up 的暫時 work
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
+import inspect
 import json
 import os
 import re
+import shutil
 import subprocess  # nosec B404
 import tempfile
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .ports import (
+    AgentResultError,
     CheckRun,
     ChecksSnapshot,
     CleanupError,
@@ -132,6 +137,26 @@ def _decode_concatenated_json(text: str) -> list[Any]:
 # ====================================================================== gh
 
 
+def _typed_gh_errors(cls: type) -> type:
+    """gh 輸出格式不符（缺欄位、型別錯、非 JSON）一律轉 GhError，讓 runner 停在 blocked。"""
+
+    def wrap(fn: Callable[..., Any]) -> Callable[..., Any]:
+        @functools.wraps(fn)
+        def inner(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return fn(*args, **kwargs)
+            except (KeyError, TypeError, AttributeError, ValueError) as exc:
+                raise GhError(f"gh {fn.__name__} 的輸出格式不符：{exc!r}") from exc
+
+        return inner
+
+    for name, attr in list(vars(cls).items()):
+        if not name.startswith("_") and inspect.isfunction(attr):
+            setattr(cls, name, wrap(attr))
+    return cls
+
+
+@_typed_gh_errors
 class GhCli:
     def __init__(
         self,
@@ -484,6 +509,28 @@ class GitCli:
             "user.email=pr-autopilot@users.noreply.github.com",
         ]
 
+    @staticmethod
+    def _followup_marker(since_ref: str, source_ref: str) -> str:
+        return f"搬移 {since_ref[:12]}..{source_ref[:12]}"
+
+    def followup_branch_sha(
+        self, *, name: str, from_ref: str, source_ref: str, since_ref: str
+    ) -> str | None:
+        """已完整建好本次 follow-up 的分支回傳其 SHA；不存在回 None。
+
+        分支 ref 是「commit 完成後」才建立的，但仍要確認它領先 base 且含本次的搬移標記：
+        不認領空分支，也不認領別人留下的同名分支。
+        """
+        sha = self.local_branch_sha(name)
+        if sha is None:
+            return None
+        messages = self._ok(["log", "--format=%B", f"{from_ref}..{sha}"])
+        if self._followup_marker(since_ref, source_ref) not in messages:
+            raise FollowupConflict(
+                f"本機已有同名分支 {name}，但不是本次 follow-up 產生的；請改名或刪除後重跑"
+            )
+        return sha
+
     def create_followup_branch(
         self, *, name: str, from_ref: str, source_ref: str, since_ref: str, paths: list[str]
     ) -> str:
@@ -495,7 +542,9 @@ class GitCli:
         """
         if from_ref != f"{self.remote}/{self.base}":
             raise ValueError(f"follow-up 必須從 {self.remote}/{self.base} 建立，收到 {from_ref!r}")
-        existing = self.local_branch_sha(name)
+        existing = self.followup_branch_sha(
+            name=name, from_ref=from_ref, source_ref=source_ref, since_ref=since_ref
+        )
         if existing:
             return existing
         patch = self._ok(["diff", "--binary", since_ref, source_ref, "--", *paths])
@@ -504,7 +553,11 @@ class GitCli:
         slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-")
         worktree = self._common_dir() / "pr-autopilot" / "worktrees" / slug
         worktree.parent.mkdir(parents=True, exist_ok=True)
-        self._ok(["worktree", "add", "--detach", str(worktree), from_ref])
+        # 上次在建立分支前被殺留下的暫存 worktree：內容可由 patch 重建，且位於本工具自己的目錄
+        self._run(["worktree", "remove", "--force", "--force", str(worktree)])
+        if worktree.exists():
+            shutil.rmtree(worktree)
+        self._ok(["worktree", "add", "--force", "--force", "--detach", str(worktree), from_ref])
         try:
             applied = self.shell.run(
                 ["git", "apply", "--3way", "--index"], cwd=str(worktree), input=patch
@@ -514,15 +567,16 @@ class GitCli:
                     f"修復差異無法乾淨套用到 {from_ref}（檔案：{', '.join(paths)}）："
                     f"{applied.stderr.strip()[:300]}"
                 )
-            self._wt(worktree, ["checkout", "-b", name])
             self._wt(
                 worktree,
                 [
                     *self._identity_args(), "commit", "-m",
-                    f"fix: follow-up of review findings\n\n由 pr-autopilot 自 {source_ref[:12]} "
-                    f"搬移 {since_ref[:12]}..{source_ref[:12]} 的修復差異。",
+                    f"fix: follow-up of review findings\n\n由 pr-autopilot "
+                    f"{self._followup_marker(since_ref, source_ref)} 的修復差異。",
                 ],
             )  # fmt: skip
+            # 分支最後才建立：ref 一旦存在就代表 commit 已完成，probe 才可信
+            self._wt(worktree, ["checkout", "-b", name])
             return self._wt(worktree, ["rev-parse", "HEAD"]).strip()
         except BaseException:
             # 只清理「這次呼叫剛建立」的暫時 worktree；分支此時尚未建立或已隨 worktree 一併失效
@@ -604,13 +658,13 @@ class FileAgentWork:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:
-            raise ValueError(f"result 檔案不是合法 JSON：{result_file}") from exc
+            raise AgentResultError(f"result 檔案不是合法 JSON：{result_file}") from exc
         if (
             not isinstance(data, dict)
             or not isinstance(data.get("ok"), bool)
             or not isinstance(data.get("payload"), dict)
         ):
-            raise ValueError(
+            raise AgentResultError(
                 f'result 格式無效（需要 {{"ok": bool, "payload": object}}）：{result_file}'
             )
         return WorkResult(ok=data["ok"], payload=data["payload"])

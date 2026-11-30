@@ -468,10 +468,22 @@ class _Git:
         return list(self.w.changed_paths)
 
     def local_branch_sha(self, name: str) -> str | None:
+        if name == self.w.branch:  # 目前 checkout 的分支：ref 就是 HEAD
+            return self.w.local_head
         return self.w.branch_heads.get(name)
 
+    def followup_branch_sha(
+        self, *, name: str, from_ref: str, source_ref: str, since_ref: str
+    ) -> str | None:
+        done = self.w.followup
+        if done and done["name"] == name and done["source"] == source_ref:
+            return self.w.branch_heads.get(name)
+        return None
+
     def is_ancestor(self, ancestor: str, descendant: str) -> bool:
-        cur: str | None = descendant
+        cur: str | None = (
+            self.w.origin_main if descendant == f"origin/{self.w.base}" else descendant
+        )
         while cur is not None:
             if cur == ancestor:
                 return True
