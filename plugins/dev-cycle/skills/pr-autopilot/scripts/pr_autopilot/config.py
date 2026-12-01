@@ -30,5 +30,7 @@ class Config:
     max_rounds: int = 2
     max_ci_fixes: int = 3  # CI 紅燈自動派修的次數上限
     review_label: str = "review-in-progress"
+    # review 阻擋用的 CI check 名稱：label 貼著時它本來就紅，擋 merge 交給 branch protection
+    review_gate_check: str = "Review Gate"
     deferred_labels: tuple[str, ...] = ()
     resume_command: str = "python3 -m pr_autopilot"

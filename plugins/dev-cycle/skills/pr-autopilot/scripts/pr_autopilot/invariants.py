@@ -76,6 +76,7 @@ def ci_verdict(
     register_deadline_s: float,
     timeout_s: float,
     required: Sequence[str] = (),
+    ignored: Sequence[str] = (),
 ) -> CIVerdict:
     """依「同一個 head SHA」的觀察序列判斷 CI 結論。
 
@@ -84,6 +85,13 @@ def ci_verdict(
     - 全部通過還不夠：check 名稱集合必須連續 ``stable_polls`` 次不變，且穩定期間 ≥ ``settle_s``
       （防止「第一個 check 已綠、第二個 workflow 才晚到註冊」被誤判為綠）。
     """
+    if ignored:
+        # 忽略的 check 完全不參與判定：只剩它們時等同尚未註冊，不會因此變綠
+        observations = [
+            CIObservation(at=o.at, checks=tuple(c for c in o.checks if c[0] not in ignored))
+            for o in observations
+        ]
+        required = [name for name in required if name not in ignored]
     registered = [o for o in observations if o.checks]
     if not registered:
         if now - started_at > register_deadline_s:

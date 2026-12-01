@@ -125,6 +125,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
   （`PR_AUTOPILOT_RESULT`／`_VOICE`／`_ROUND`／`_HEAD`），exit 0 且結果檔非空才算有結果。
   pr-cycle-deep 的 Step 1.5–1.7（前置檢查、事實掃描、red-first）與 prompt 準備**仍由 lead 在
   派出 reviewer 之前完成**；autopilot 不重新實作它們。
+- **review 阻擋 check**：名稱剛好是 `Review Gate` 的 CI check 不參與 autopilot 的 CI 判定（紅燈不派修、pending 不等待），擋 merge 交給 branch protection。名稱固定，CLI 無法調整；其他名稱的阻擋 check 仍會被當成一般 check。
 - **review label**：PUSH 時貼 `review-in-progress`；merge 核准通過、印出 merge 指令（或自動 merge）之前
   撤掉，之後偵測到 head 變動就貼回。只處理這個 label：以 **CI check** 實作的 review 阻擋 autopilot 無法
   辨認，會被當成一般紅燈派修，使用這類阻擋的 repo 需由人類處理。

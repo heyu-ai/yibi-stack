@@ -833,6 +833,7 @@ class Runner:
             register_deadline_s=cfg.ci_register_deadline_s,
             timeout_s=cfg.ci_timeout_s,
             required=cfg.required_checks,
+            ignored=(cfg.review_gate_check,),
         )
 
     def _head(self) -> str:
