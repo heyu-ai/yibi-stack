@@ -232,7 +232,9 @@ pr-orchestrator write-manifest --pr {{pr_number}} --repo-root "$REPO_ROOT"
 1. **code-review subagent**（`pr-review-toolkit:code-reviewer`）：review PR #{{pr_number}}，findings 直接回傳給 lead；
    3.0b 有 `[WEAK-RED]` 時把獨立 `.pr-review/red-first.md` 的那幾行與 captured HEAD／PR 附進 prompt
    （從 REVIEWING resume 時也讀同一份報告並先驗證，不從舊 comment 推定通過）
-2. **ci-monitor subagent**（`general-purpose`）：`gh pr checks {{pr_number}} --watch`，完成後回傳 CI_PASS 或 CI_FAIL
+2. **ci-monitor subagent**（`general-purpose`）：`python3 ~/.agents/skills/pr-cycle-deep/scripts/wait_for_checks.py --pr {{pr_number}}`
+   （有界等待 checks 註冊並跑完；exit 0 才算通過，2 代表逾時或沒有任何 check，不可當成通過）。
+   exit 0 回傳 CI_PASS，其餘回傳 CI_FAIL 並附輸出
 3. **conflict-detector subagent**（`general-purpose`）：`gh pr view {{pr_number}} --json mergeable,mergeStateStatus`，回傳 OK 或 CONFLICT
 
 > **若 `pr-review-toolkit:code-reviewer` 不可用**（本專案未安裝外部 pr-review-toolkit plugin）：
