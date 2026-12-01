@@ -127,8 +127,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
   派出 reviewer 之前完成**；autopilot 不重新實作它們。
 - **review 阻擋 check**：名稱剛好是 `Review Gate` 的 CI check 不參與 autopilot 的 CI 判定（紅燈不派修、pending 不等待），擋 merge 交給 branch protection。名稱固定，CLI 無法調整；其他名稱的阻擋 check 仍會被當成一般 check。
 - **review label**：PUSH 時貼 `review-in-progress`；merge 核准通過、印出 merge 指令（或自動 merge）之前
-  撤掉，之後偵測到 head 變動就貼回。只處理這個 label：以 **CI check** 實作的 review 阻擋 autopilot 無法
-  辨認，會被當成一般紅燈派修，使用這類阻擋的 repo 需由人類處理。
+  撤掉，之後偵測到 head 變動就貼回。autopilot 只貼撤這一個 label。
 - **retro**：先 `mycelium retro search --pr-number`，已存在就不重寫；否則交 agent 走 `/pr-retro`
   （需要人類校準），完成後讀回確認。`lessons add` 無條件 INSERT、`--park` 不可重試，所以 retro
   **不會被自動重做**。
