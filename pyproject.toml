@@ -70,6 +70,8 @@ select = ["E", "W", "F", "I", "B", "C4", "UP", "SIM"]
 "tests/**/*.py" = ["F841"]
 ".claude/hooks/tests/**/*.py" = ["F841", "E501"]
 "scripts/**/*.py" = ["E501"]
+# pr-autopilot 測試內嵌 gh／clean_wt 的實測輸出樣本，換行會破壞「逐字取自真實輸出」的證據
+"plugins/dev-cycle/skills/pr-autopilot/scripts/tests/**/*.py" = ["E501"]
 
 [tool.ruff.format]
 quote-style = "double"
@@ -107,7 +109,7 @@ ignore_missing_imports = true
 # 若未來 scripts/ 納入掃描而某套件確實缺 stub，屆時再依實測加條目——不要憑推測預填。
 
 [tool.pytest.ini_options]
-testpaths = ["tasks", ".claude/hooks/tests", "plugins/sdd/scripts/tests", "plugins/dev-cycle/skills/pr-cycle-deep/scripts/tests", "plugins/dev-cycle/skills/issue-triage/scripts/tests", "plugins/3rd-tools/skills/codex-cli/scripts/tests", "commands/scripts/tests", "scripts/tests"]
+testpaths = ["tasks", ".claude/hooks/tests", "plugins/sdd/scripts/tests", "plugins/dev-cycle/skills/pr-cycle-deep/scripts/tests", "plugins/dev-cycle/skills/pr-autopilot/scripts/tests", "plugins/dev-cycle/skills/issue-triage/scripts/tests", "plugins/3rd-tools/skills/codex-cli/scripts/tests", "commands/scripts/tests", "scripts/tests"]
 pythonpath = [".", "commands/scripts"]
 addopts = "-m 'not slow'"
 markers = [

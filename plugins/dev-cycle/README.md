@@ -35,6 +35,7 @@ claude plugin install dev-cycle@yibi-stack
 | `pr-review-cycle` skill | 完整 PR 生命週期：PR 建立 → review → fix → CI → merge → archive |
 | `pr-cycle-fast` skill | PR 生命週期快速版：Python state machine，1 reviewer，支援 resume |
 | `pr-cycle-deep` skill | PR 生命週期深度版：mob review（Codex + Gemini）+ SDD amplifier-verifier |
+| `pr-autopilot` skill | 可中斷、可恢復的 PR 全生命週期外層狀態機（13 個 phase）：狀態原子存檔，push／留言／建票／retro 恰好一次；merge、Terraform apply、DB migration、破壞性清理需人類核准；stdlib-only，可用於其他專案 |
 | `mob-code-review-only` skill | Mob review 別人的 PR（只給建議、不修改）：共用 pr-cycle-deep 引擎，產出彙整建議貼回 PR，不改 code / 不 merge |
 | `bump-version` skill | 語意化版本號遞增（semver），更新 CHANGELOG |
 | `local-port-manager` skill | 本機 port 登記與衝突檢查，避免多服務 port 撞號 |
