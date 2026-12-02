@@ -1336,7 +1336,11 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
    Step 6 的 `preflight-pr-push.sh` 守衛推送），不啟動 Round 3 重審，也不建立 issue。**推送前**先確認
    `resume` 的 next 是 Step 5c（還在 5b 就先 `advance --next "Step 5c"`），且 `state.md` 已有 `ci_command`
    （Step 5 的 `configure-ci`）；兩者缺一，推送後 `post-fix` 會被拒，而 checkpoint 的 head 與 live head 不符時
-   其他所有 helper 動作也都拒絕，沒有不必手改 `state.md` 的出口。推送成功後 MUST 立即執行
+   其他所有 helper 動作也都拒絕，沒有不必手改 `state.md` 的出口。第 2、3 路的修改 MUST 併成**同一個
+   commit、同一次推送**，且只做**一次** `post-fix`：第一次 `post-fix` 之後 next 已是 Step 7，第二次推送的
+   新 HEAD 無法再記錄（`post-fix` 被拒，其後所有 helper 動作也因 head 不符而被拒）。推送與 `post-fix` 是
+   Step 5c 的**最後一個動作**：先完成第 1、4 路的分流與 `deferred-issue.md` 的維護（候選檔的最終內容或刪除
+   都在推送前），因為 `post-fix` 之後 checkpoint 已在 Step 7，不會回到 5c。推送成功後 MUST 立即執行
    `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（不得手寫 `state.md`）。
    `post-fix` 只在本輪 `blocking set` 為空時收 Step 5c 的推送，並一律把 next 設為 Step 7：新 HEAD 尚未審查，
    pass 2 沒有第三輪，所以這段小修仍須經 Step 7 的 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
@@ -1344,8 +1348,8 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
 3. **進行中 Spectra change 優先承接**：若已確認的延後項目（含經 lead 驗證於 `main` 可重現的 `Outside contract`
    既有缺陷）隸屬當前未封存（active）、且**不在本 PR Step 11a 立即封存**（合併後仍維持 active）的 Spectra change
    （如後續開旗標前置條件、跨 PR 收尾項），MUST 直接**寫入該 change 的 `tasks.md`**，通過本地 `ci_command:` 後以
-   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，推送前後的規則同第 2 路（推送前 next 要是 Step 5c 且
-   已有 `ci_command`；推送成功後立即執行 `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD；
+   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，推送前後的規則同第 2 路（與第 2 路併成同一個 commit、
+   同一次推送、只做一次 `post-fix`；推送前 next 要是 Step 5c 且已有 `ci_command`；推送成功後立即執行 `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD；
    pass 1 因此要求 `new-pass` 重審，`baseline` 維持原始值，helper 不允許改寫）。**任一 pass** 的 `blocking set`
    非空時（含 circuit breaker 的 `Continue fixing`），helper 不收 Step 5c 的推送（它會跳過 Step 6，且
    `baseline..HEAD` 的重審看不到未修的 blocking；推送後 checkpoint 沒有不必手改 `state.md` 的出口）：先進
@@ -1604,7 +1608,7 @@ diff 後明確認證。post-fix 完成、`resume` 回 next=Step 7 後：
 
 1. 取得 `resume` 輸出的 `reviewed_head`（pass 2 mob 或上一次人類複查過的 HEAD），向人類展示
    `git diff <reviewed_head>..HEAD --stat` 與完整 diff 路徑，說明每個 commit 對應哪一個 blocking finding
-   （Step 5c 第 2 路的小修則對應哪一筆 Verified Deferred Important）。
+   （Step 5c 第 2、3 路的推送則對應哪一筆 Verified Deferred Important 或哪個 `tasks.md` 項目）。
 2. **等待人類對這段 diff 的明確表態**（例如「看過了，修正正確」）。沒有人類回覆、只有 agent 自評、
    或人類只說「繼續」而沒有表示看過 diff，都不算複查，不得執行下一步。
 3. 把人類的表態原文（不是 agent 的摘要）帶入 `--reason`：

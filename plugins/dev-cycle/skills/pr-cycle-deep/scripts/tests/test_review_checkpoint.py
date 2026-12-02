@@ -1042,10 +1042,11 @@ def test_human_certified_step8_final_drift_fails_closed_with_restore(tmp_path: P
     assert _ok(_run(root, env, "resume"))["next"] == "Step 8"
 
 
-def _pass2_no_blockers_at(
-    root: Path, env: dict[str, str], step: str, *, blocking: bool = False
-) -> str:
-    """走到 pass 2，停在 Step 5b 或 5c（blocking 預設為空）；回傳 pass 2 mob 審過的 HEAD。"""
+def _pass2_at(root: Path, env: dict[str, str], step: str, *, blocking: bool = False) -> str:
+    """走到 pass 2 並停在 Step 5a／5b／5c；blocking 是 pass 2 彙整時記錄的值（預設為空）。
+
+    回傳 pass 2 mob 審過的 HEAD。
+    """
     _late(root, env, blocking=True)
     _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
     _route(root, env, "Step 6")
@@ -1056,7 +1057,8 @@ def _pass2_no_blockers_at(
     _voices(root, env)
     _ok(_run(root, env, "advance", "--next", "Step 5"))
     mob_head = _aggregate(root, env, blocking=blocking)["head"]
-    for target in ("Step 5b", "Step 5c")[: 1 if step == "Step 5b" else 2]:
+    advances = {"Step 5a": (), "Step 5b": ("Step 5b",), "Step 5c": ("Step 5b", "Step 5c")}
+    for target in advances[step]:
         _ok(_run(root, env, "advance", "--next", target))
     assert _state(root)["next"] == step
     return mob_head
@@ -1067,11 +1069,11 @@ def test_pass2_step5c_route2_push_is_recorded_by_post_fix_then_human_review(
 ) -> None:
     """RCP-ST-012: pass 2 在 Step 5c 推送第 2 路小修後，經 post-fix → human-review 進 Step 8。
 
-    #304 與 yibi-firmware #309 都在這裡卡死：load() 對 head 不符一律拒絕，而 post-fix
+    yibi-firmware 的 #304、#309 都在這裡卡死：load() 對 head 不符一律拒絕，而 post-fix
     當時只開放 Step 6／9／10，checkpoint 永遠停在推送前的 HEAD。
     """
     root, env = _case(tmp_path)
-    mob_head = _pass2_no_blockers_at(root, env, "Step 5c")
+    mob_head = _pass2_at(root, env, "Step 5c")
     fixed = _move(root, env)
     # 推送後、記錄前：其他邊界一律拒絕新 HEAD，不能被繞過。
     _unchanged_failure(root, env, "resume")
@@ -1091,7 +1093,8 @@ def test_pass2_step5c_route2_push_is_recorded_by_post_fix_then_human_review(
         {"from": mob_head, "head": fixed, "mob_head": mob_head, "reason": reason}
     ]
     _unchanged_failure(root, env, "advance", "--next", "Step 9")
-    _ok(_run(root, env, "advance", "--next", "Step 9", "--ship-approved"))
+    shipped = _ok(_run(root, env, "advance", "--next", "Step 9", "--ship-approved"))
+    assert shipped["next"] == "Step 9" and shipped["ship_approved_head"] == fixed
 
 
 def test_pass1_step5c_push_still_requires_full_re_review(tmp_path: Path) -> None:
@@ -1109,12 +1112,35 @@ def test_pass1_step5c_push_still_requires_full_re_review(tmp_path: Path) -> None
     assert second["review_round"] == 2 and second["next"] == "Step 2"
 
 
+def _move_unrelated(root: Path, env: dict[str, str]) -> str:
+    """把 PR head 換成和 checkpoint 的 head 沒有祖孫關係的 commit（模擬 force-push／rebase）。"""
+    _git(root, env, "checkout", "-q", "--orphan", "rewritten")
+    _git(
+        root,
+        env,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-qm",
+        "rewritten",
+    )
+    head = _git(root, env, "rev-parse", "HEAD")
+    _metadata(env, headRefOid=head)
+    return head
+
+
 @pytest.mark.parametrize(
     "case",
     [
         "no-ci-command",
         "no-new-head",
+        "non-descendant",
         "step5b",
+        "step5b-pass2",
+        "step5a-pass2",
         "blocking-step5c-pass1",
         "blocking-step5c-pass2",
         "step5",
@@ -1124,21 +1150,34 @@ def test_pass1_step5c_push_still_requires_full_re_review(tmp_path: Path) -> None
 def test_post_fix_refuses_outside_fix_boundaries(tmp_path: Path, case: str) -> None:
     """RCP-ST-014: post-fix 只在 fix／CI 邊界可用。
 
-    缺 ci、沒推新 HEAD、Step 5b（5c 才有第 4 路對 deferred-issue.md 的清理，在 5b 推送會整段略過）、
+    缺 ci、沒推新 HEAD、新 HEAD 不是 checkpoint head 的後代（force-push／rebase 後
+    reviewed_head..head 的 diff 沒有意義）、Step 5b／5a（5c 才有第 4 路對 deferred-issue.md 的
+    清理，在 5b 推送會整段略過；pass 2 那條路還會讓未審的 HEAD 經 human-review 進 Step 8）、
     blocking 未修就在 Step 5c 推送（任一 pass；會跳過 Step 6，且 baseline..HEAD 的重審看不到它）、
     Step 5／5a，都拒絕。
     """
     root, env = _case(tmp_path)
     if case == "blocking-step5c-pass2":
-        _pass2_no_blockers_at(root, env, "Step 5c", blocking=True)
+        _pass2_at(root, env, "Step 5c", blocking=True)
         _move(root, env)
-    elif case in ("no-ci-command", "no-new-head", "step5b", "blocking-step5c-pass1"):
+    elif case in ("step5b-pass2", "step5a-pass2"):
+        _pass2_at(root, env, "Step 5b" if case == "step5b-pass2" else "Step 5a")
+        _move(root, env)
+    elif case in (
+        "no-ci-command",
+        "no-new-head",
+        "non-descendant",
+        "step5b",
+        "blocking-step5c-pass1",
+    ):
         _late(root, env, blocking=case == "blocking-step5c-pass1")
         if case != "no-ci-command":
             _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
         for step in ("Step 5b",) if case == "step5b" else ("Step 5b", "Step 5c"):
             _ok(_run(root, env, "advance", "--next", step))
-        if case != "no-new-head":
+        if case == "non-descendant":
+            _move_unrelated(root, env)
+        elif case != "no-new-head":
             _move(root, env)
     else:
         _review_boundary(root, env)
@@ -1149,7 +1188,9 @@ def test_post_fix_refuses_outside_fix_boundaries(tmp_path: Path, case: str) -> N
         _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
         _move(root, env)
     result = _unchanged_failure(root, env, "post-fix")
-    expected = "新 fix HEAD" if case == "no-new-head" else "post-fix 僅可在"
+    expected = {"no-new-head": "新 fix HEAD", "non-descendant": "git 失敗"}.get(
+        case, "post-fix 僅可在"
+    )
     assert expected in result.stderr
 
 
@@ -1161,7 +1202,7 @@ def test_pass2_post_fix_at_step7_cannot_overwrite_reviewed_head(tmp_path: Path) 
     mob_head 到中間 HEAD 那一段。
     """
     root, env = _case(tmp_path)
-    mob_head = _pass2_no_blockers_at(root, env, "Step 5c")
+    mob_head = _pass2_at(root, env, "Step 5c")
     fixed = _move(root, env)
     assert _ok(_run(root, env, "post-fix"))["reviewed_head"] == mob_head
     _move(root, env)
