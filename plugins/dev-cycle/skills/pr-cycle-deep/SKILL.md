@@ -1333,20 +1333,23 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
 2. **Round 2 單檔小修當場結清**：`## Verified Deferred Important` 中已確認在現行架構可觸發的 Round 2 缺陷，
    當本輪準備進 Step 8 時，若修改範圍在**單一檔案**、**15 行以內**且**不改變公開介面或 Review Contract**，
    lead SHOULD 在進 Step 8 前直接修完、**通過本地與遠端 CI**（先跑過 `state.md` 的 `ci_command:`，再以
-   Step 6 的 `preflight-pr-push.sh` 守衛推送），不啟動 Round 3 重審，也不建立 issue。推送成功後 MUST 立即
-   執行 `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（不得手寫 `state.md`；沒有這一步，
-   helper 會因 checkpoint 的 head 與 live head 不符而拒絕其他所有動作，checkpoint 就永遠停在推送前的 HEAD）。
-   `post-fix` 只在本輪 `blocking set` 為空時收 Step 5b／5c 的推送，並一律把 next 設為 Step 7：新 HEAD 尚未審查，
+   Step 6 的 `preflight-pr-push.sh` 守衛推送），不啟動 Round 3 重審，也不建立 issue。**推送前**先確認
+   `resume` 的 next 是 Step 5c（還在 5b 就先 `advance --next "Step 5c"`），且 `state.md` 已有 `ci_command`
+   （Step 5 的 `configure-ci`）；兩者缺一，推送後 `post-fix` 會被拒，而 checkpoint 的 head 與 live head 不符時
+   其他所有 helper 動作也都拒絕，沒有不必手改 `state.md` 的出口。推送成功後 MUST 立即執行
+   `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（不得手寫 `state.md`）。
+   `post-fix` 只在本輪 `blocking set` 為空時收 Step 5c 的推送，並一律把 next 設為 Step 7：新 HEAD 尚未審查，
    pass 2 沒有第三輪，所以這段小修仍須經 Step 7 的 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
    （`human-review`，由人類看過這段 diff）才進 Step 8。
 3. **進行中 Spectra change 優先承接**：若已確認的延後項目（含經 lead 驗證於 `main` 可重現的 `Outside contract`
    既有缺陷）隸屬當前未封存（active）、且**不在本 PR Step 11a 立即封存**（合併後仍維持 active）的 Spectra change
    （如後續開旗標前置條件、跨 PR 收尾項），MUST 直接**寫入該 change 的 `tasks.md`**，通過本地 `ci_command:` 後以
-   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，推送成功後立即執行
-   `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（規則與落點同第 2 路：pass 1 因此要求
-   `new-pass` 重審，`baseline` 維持原始值，helper 不允許改寫）。Round 1 的 `blocking set` 非空時，helper 不收
-   Step 5c 的推送（它會跳過 Step 6，且 `baseline..HEAD` 的重審看不到未修的 blocking）：先進 Step 6，把
-   `tasks.md` 的寫入併進 Step 6 的修復批次一起推送。交由後續該 change 的 `spectra archive` 閘門把關，
+   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，推送前後的規則同第 2 路（推送前 next 要是 Step 5c 且
+   已有 `ci_command`；推送成功後立即執行 `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD；
+   pass 1 因此要求 `new-pass` 重審，`baseline` 維持原始值，helper 不允許改寫）。**任一 pass** 的 `blocking set`
+   非空時（含 circuit breaker 的 `Continue fixing`），helper 不收 Step 5c 的推送（它會跳過 Step 6，且
+   `baseline..HEAD` 的重審看不到未修的 blocking；推送後 checkpoint 沒有不必手改 `state.md` 的出口）：先進
+   Step 6，把 `tasks.md` 的寫入併進 Step 6 的修復批次一起推送。交由後續該 change 的 `spectra archive` 閘門把關，
    禁止另建 issue。若該 change 將在本 PR 的 Step 11a 封存，不得寫入未勾選待辦（應於本 PR 修完，否則改走第 4 路）。
 4. **獨立跨範圍問題留待合併後具名建票**：僅通過上述三道過濾後仍需獨立追蹤的 `## Verified Deferred Important`
    （或經 lead 驗證於 `main` 可重現的獨立 `Outside contract` 既有缺陷），
@@ -1587,19 +1590,21 @@ stay unmergeable while they decide. Wait for explicit instruction, then act on t
   exit: **Stop** and report to the user, do not resume fixing). Then（resume 的 next 仍為 Step 5b 時先
   `advance --next "Step 5c"`）**完整執行 Step 5c 四路過濾**——circuit breaker 是在 5b 之後跳出的，5c 尚未做；
   特別是第 4 路要合併 Round 1 候選並維護 `$REVIEW_DIR/deferred-issue.md`，否則 Step 10b 合併後不會建延後票。
-  完成後 `advance --next "Step 6"`（blocking set 非空的合法路由）→ Step 6 修正、CI、guarded push、
+  此時 `blocking set` 非空，第 2、3 路**不得**在 5c 推送（helper 會拒絕 `post-fix`，推送後 checkpoint 無出口）；
+  需要寫入 `tasks.md` 就併進 Step 6 的修復批次。完成後 `advance --next "Step 6"`（blocking set 非空的合法路由）→ Step 6 修正、CI、guarded push、
   live recheck → `post-fix`（next=Step 7）→ 依下方 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
   取得人類複查後進 Step 8。不得 `new-pass`、不得 `advance --next "Step 8"`、不得手改 state.md。
 - **Return to redesign**: **Stop** the cycle; the label stays off.
 
 #### Pass 2 人類複查邊界（human-review）
 
-pass 2 已是最後一輪 mob review，之後任何 fix push（Continue fixing、Step 8 後的 concern 修正、
-Step 9 CI 修正、base update）的新 HEAD 都沒有第三輪可審，必須由人類看過修正 diff 後明確認證。
-post-fix 完成、`resume` 回 next=Step 7 後：
+pass 2 已是最後一輪 mob review，之後任何 fix push（Continue fixing、Step 5c 第 2、3 路的推送、
+Step 8 後的 concern 修正、Step 9 CI 修正、base update）的新 HEAD 都沒有第三輪可審，必須由人類看過修正
+diff 後明確認證。post-fix 完成、`resume` 回 next=Step 7 後：
 
 1. 取得 `resume` 輸出的 `reviewed_head`（pass 2 mob 或上一次人類複查過的 HEAD），向人類展示
-   `git diff <reviewed_head>..HEAD --stat` 與完整 diff 路徑，說明每個 commit 對應哪一個 blocking finding。
+   `git diff <reviewed_head>..HEAD --stat` 與完整 diff 路徑，說明每個 commit 對應哪一個 blocking finding
+   （Step 5c 第 2 路的小修則對應哪一筆 Verified Deferred Important）。
 2. **等待人類對這段 diff 的明確表態**（例如「看過了，修正正確」）。沒有人類回覆、只有 agent 自評、
    或人類只說「繼續」而沒有表示看過 diff，都不算複查，不得執行下一步。
 3. 把人類的表態原文（不是 agent 的摘要）帶入 `--reason`：
