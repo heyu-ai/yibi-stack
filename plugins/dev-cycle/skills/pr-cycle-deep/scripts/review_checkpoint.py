@@ -829,10 +829,21 @@ def main() -> int:
                     and bool(reviews)
                     and reviews[-1]["head"] == state["head"]
                 )
+                # Step 5b／5c：SKILL.md 的第 2、3 路要求在這裡推送小修或 tasks.md。load() 對
+                # head 不符一律拒絕，若 post-fix 不收，推送後所有 helper 動作都失敗，checkpoint
+                # 永遠停在推送前的 HEAD（yibi-firmware #304、#309）。post-fix 一律落在 Step 7：
+                # pass 1 必須 new-pass 重審，pass 2 必須 human-review。只收 blocking 為空的情形：
+                # blocking 未修時推送再 post-fix，會跳過 Step 6，且 baseline..HEAD 的重審看不到它。
+                route_push = state["next"] in ("Step 5b", "Step 5c") and state["blocking"] is False
                 if (
-                    state["next"] not in ("Step 6", "Step 9", "Step 10") and not human_step8
+                    state["next"] not in ("Step 6", "Step 9", "Step 10")
+                    and not route_push
+                    and not human_step8
                 ) or not state.get("ci_command"):
-                    raise ValueError("post-fix 僅可在有 ci_command 的 fix／CI 邊界")
+                    raise ValueError(
+                        "post-fix 僅可在有 ci_command 的 fix／CI 邊界"
+                        "（Step 6／9／10、blocking 為空的 Step 5b／5c，或人類認證後的 Step 8）"
+                    )
                 if live["headRefOid"] == state["head"]:
                     raise ValueError("post-fix 需要已推送的新 fix HEAD")
                 command(

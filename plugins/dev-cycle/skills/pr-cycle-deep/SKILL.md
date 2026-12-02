@@ -1333,13 +1333,20 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
 2. **Round 2 單檔小修當場結清**：`## Verified Deferred Important` 中已確認在現行架構可觸發的 Round 2 缺陷，
    當本輪準備進 Step 8 時，若修改範圍在**單一檔案**、**15 行以內**且**不改變公開介面或 Review Contract**，
    lead SHOULD 在進 Step 8 前直接修完、**通過本地與遠端 CI**（先跑過 `state.md` 的 `ci_command:`，再以
-   Step 6 的 `preflight-pr-push.sh` 守衛推送，推送成功後立即更新 `state.md` 的 `head:`），不啟動 Round 3 重審，
-   也不建立 issue。
+   Step 6 的 `preflight-pr-push.sh` 守衛推送），不啟動 Round 3 重審，也不建立 issue。推送成功後 MUST 立即
+   執行 `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（不得手寫 `state.md`；沒有這一步，
+   helper 會因 checkpoint 的 head 與 live head 不符而拒絕其他所有動作，checkpoint 就永遠停在推送前的 HEAD）。
+   `post-fix` 只在本輪 `blocking set` 為空時收 Step 5b／5c 的推送，並一律把 next 設為 Step 7：新 HEAD 尚未審查，
+   pass 2 沒有第三輪，所以這段小修仍須經 Step 7 的 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
+   （`human-review`，由人類看過這段 diff）才進 Step 8。
 3. **進行中 Spectra change 優先承接**：若已確認的延後項目（含經 lead 驗證於 `main` 可重現的 `Outside contract`
    既有缺陷）隸屬當前未封存（active）、且**不在本 PR Step 11a 立即封存**（合併後仍維持 active）的 Spectra change
    （如後續開旗標前置條件、跨 PR 收尾項），MUST 直接**寫入該 change 的 `tasks.md`**，通過本地 `ci_command:` 後以
-   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，並立即更新 `state.md` 的 `head:`（若在 Round 1 進入
-   Step 6 前推送，同步更新 Round 1 `baseline` SHA），交由後續該 change 的 `spectra archive` 閘門把關，
+   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，推送成功後立即執行
+   `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（規則與落點同第 2 路：pass 1 因此要求
+   `new-pass` 重審，`baseline` 維持原始值，helper 不允許改寫）。Round 1 的 `blocking set` 非空時，helper 不收
+   Step 5c 的推送（它會跳過 Step 6，且 `baseline..HEAD` 的重審看不到未修的 blocking）：先進 Step 6，把
+   `tasks.md` 的寫入併進 Step 6 的修復批次一起推送。交由後續該 change 的 `spectra archive` 閘門把關，
    禁止另建 issue。若該 change 將在本 PR 的 Step 11a 封存，不得寫入未勾選待辦（應於本 PR 修完，否則改走第 4 路）。
 4. **獨立跨範圍問題留待合併後具名建票**：僅通過上述三道過濾後仍需獨立追蹤的 `## Verified Deferred Important`
    （或經 lead 驗證於 `main` 可重現的獨立 `Outside contract` 既有缺陷），
@@ -1353,8 +1360,9 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
    rm -f "$REVIEW_DIR/deferred-issue.md"
    ```
 
-完成分流後更新 `state.md` 的 `next:`（有守衛推送時確認 `head:` 已同步）：Round 1 `blocking set` 非空 → 進 Step 6；
-`blocking set` 為空（或經 circuit breaker `False positive`）→ 進 Step 8。
+完成分流後依下方 helper 命令推進，不手寫 `state.md`：Round 1 `blocking set` 非空 → 進 Step 6；
+`blocking set` 為空（或經 circuit breaker `False positive`）→ 進 Step 8。第 2、3 路若有推送，已由 `post-fix`
+回到 Step 7，改走 Step 7（pass 1 `new-pass` 重審、pass 2 人類複查），不再執行下一段的 `advance`。
 
 Step 5c 完成（無需開票亦同）後，依本輪 blocking boolean 執行
 `review_checkpoint.py advance --pr {{pr_number}} --next "Step 6"`（有 blockers）或 `--next "Step 8"`（無 blockers）。

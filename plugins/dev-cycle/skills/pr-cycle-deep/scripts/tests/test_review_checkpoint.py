@@ -1040,3 +1040,100 @@ def test_human_certified_step8_final_drift_fails_closed_with_restore(tmp_path: P
         assert "還原" in result.stderr
     final.write_bytes(original)
     assert _ok(_run(root, env, "resume"))["next"] == "Step 8"
+
+
+def _pass2_no_blockers_at(root: Path, env: dict[str, str], step: str) -> str:
+    """走到 pass 2、blocking 為空，並停在 Step 5b 或 5c；回傳 pass 2 mob 審過的 HEAD。"""
+    _late(root, env, blocking=True)
+    _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
+    _route(root, env, "Step 6")
+    _move(root, env)
+    _ok(_run(root, env, "post-fix"))
+    _ok(_run(root, env, "new-pass"))
+    _ok(_run(root, env, "advance", "--next", "Step 3"))
+    _voices(root, env)
+    _ok(_run(root, env, "advance", "--next", "Step 5"))
+    mob_head = _aggregate(root, env, blocking=False)["head"]
+    for target in ("Step 5b", "Step 5c")[: 1 if step == "Step 5b" else 2]:
+        _ok(_run(root, env, "advance", "--next", target))
+    assert _state(root)["next"] == step
+    return mob_head
+
+
+@pytest.mark.parametrize("step", ["Step 5b", "Step 5c"])
+def test_pass2_step5_route2_push_is_recorded_by_post_fix_then_human_review(
+    tmp_path: Path, step: str
+) -> None:
+    """RCP-ST-012: pass 2 在 Step 5b／5c 推送第 2 路小修後，經 post-fix → human-review 進 Step 8。
+
+    #304 與 yibi-firmware #309 都在這裡卡死：load() 對 head 不符一律拒絕，而 post-fix
+    當時只開放 Step 6／9／10，checkpoint 永遠停在推送前的 HEAD。
+    """
+    root, env = _case(tmp_path)
+    mob_head = _pass2_no_blockers_at(root, env, step)
+    fixed = _move(root, env)
+    # 推送後、記錄前：其他邊界一律拒絕新 HEAD，不能被繞過。
+    _unchanged_failure(root, env, "resume")
+    _unchanged_failure(root, env, "advance", "--next", "Step 5c" if step == "Step 5b" else "Step 8")
+    post = _ok(_run(root, env, "post-fix"))
+    assert post["head"] == fixed and post["reviewed_head"] == mob_head
+    assert post["next"] == "Step 7" and post["review_round"] == 2
+    # pass 2 沒有第三輪：不能 new-pass、不能直接進 Step 8，只能經人類複查。
+    _unchanged_failure(root, env, "new-pass")
+    _unchanged_failure(root, env, "advance", "--next", "Step 8")
+    assert _ok(_run(root, env, "resume"))["final_identity"]["head"] == mob_head
+    reason = "human read the step 5c fix diff"
+    reviewed = _ok(_run(root, env, "human-review", "--reason", reason))
+    assert reviewed["next"] == "Step 8" and reviewed["head"] == fixed
+    assert reviewed["blocking"] is False and reviewed["reviewed_head"] == fixed
+    assert reviewed["human_reviews"] == [
+        {"from": mob_head, "head": fixed, "mob_head": mob_head, "reason": reason}
+    ]
+    _unchanged_failure(root, env, "advance", "--next", "Step 9")
+    _ok(_run(root, env, "advance", "--next", "Step 9", "--ship-approved"))
+
+
+def test_pass1_step5c_push_still_requires_full_re_review(tmp_path: Path) -> None:
+    """RCP-ST-013: 放寬 post-fix 的起點，不能讓 pass 1 借 Step 5c 的推送跳過重審。"""
+    root, env = _case(tmp_path)
+    _late(root, env, blocking=False)
+    _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
+    for step in ("Step 5b", "Step 5c"):
+        _ok(_run(root, env, "advance", "--next", step))
+    _move(root, env)
+    assert _ok(_run(root, env, "post-fix"))["next"] == "Step 7"
+    _unchanged_failure(root, env, "human-review", "--reason", "human read diff")
+    _unchanged_failure(root, env, "advance", "--next", "Step 8")
+    second = _ok(_run(root, env, "new-pass"))
+    assert second["review_round"] == 2 and second["next"] == "Step 2"
+
+
+@pytest.mark.parametrize(
+    "case", ["no-ci-command", "no-new-head", "blocking-step5c", "step5", "step5a"]
+)
+def test_post_fix_refuses_outside_fix_boundaries(tmp_path: Path, case: str) -> None:
+    """RCP-ST-014: post-fix 只在 fix／CI 邊界可用。
+
+    缺 ci、沒推新 HEAD、blocking 未修就在 Step 5c 推送（會跳過 Step 6，且 baseline..HEAD
+    的重審看不到它）、Step 5／5a，都拒絕。
+    """
+    root, env = _case(tmp_path)
+    if case in ("no-ci-command", "no-new-head", "blocking-step5c"):
+        _late(root, env, blocking=case == "blocking-step5c")
+        if case != "no-ci-command":
+            _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
+        for step in ("Step 5b", "Step 5c"):
+            _ok(_run(root, env, "advance", "--next", step))
+        if case != "no-new-head":
+            _move(root, env)
+    else:
+        _review_boundary(root, env)
+        _voices(root, env)
+        _ok(_run(root, env, "advance", "--next", "Step 5"))
+        if case == "step5a":
+            _aggregate(root, env)
+        _ok(_run(root, env, "configure-ci", "--ci-command", "make ci"))
+        _move(root, env)
+    result = _unchanged_failure(root, env, "post-fix")
+    expected = "新 fix HEAD" if case == "no-new-head" else "post-fix 僅可在"
+    assert expected in result.stderr

@@ -21,19 +21,19 @@
 | `PREFLIGHT` | pr-cycle-deep Step 0（`detect_voices.py`、`mob-detection-cache`，SKILL.md:65-180）、`git branch --show-current`（global CLAUDE.md）、`setup-review-dir.sh` 的 fresh fetch | runner 啟動 | 取得 per-PR 鎖、`git fetch`、讀 PR／分支現況、分類 diff 是否碰 Terraform／migration | 目前 checkout 就是流程分支且不是 base／`main`／`master`、工作樹乾淨；evidence 記 `branch`、`head`、`pr`、`commits_ahead`、`infra`。查到已 merge 的 PR 時直接進 `MERGED` |
 | `IMPLEMENT` | **現行流程沒有此步**（pr-cycle-deep 從已存在的分支開始）；pr-cycle-fast 同樣假設有 PR | 分支相對 base 沒有 commit 且沒有 PR | `AgentWork` handoff（LLM 實作） | 工作樹乾淨、相對 base 有 ≥1 commit |
 | `PUSH` | Step 1：commit、`git push -u origin HEAD`、`gh pr create --body-file`、`review-label.sh add`（SKILL.md:206-331） | 有 commit、PR 尚未存在或本地領先遠端 | 先查 PR 是否已存在（by head 分支）→ `git push origin <branch>:<branch>` → `gh pr create` → 加 `review-in-progress` label | 遠端 head SHA == 本地 HEAD；PR 為 OPEN |
-| `CI_REGISTERED` | Step 1.5 只把 CI 當資訊（`pre_review_check.py`，SKILL.md:385）；Step 9 才真正等 CI（SKILL.md:1724-1738） | PUSH 完成或 FIXES_PUSHED | 只讀：輪詢 checks | 針對 **此 head SHA** 至少註冊 1 個 check（狀態不拘）即進 `CI_GREEN`；超過期限仍沒有任何 check 則 `ci_never_registered`。名稱集合穩定與否在 `CI_GREEN` 判定 |
+| `CI_REGISTERED` | Step 1.5 只把 CI 當資訊（`pre_review_check.py`，SKILL.md:385）；Step 9 才真正等 CI（SKILL.md:1732-1746） | PUSH 完成或 FIXES_PUSHED | 只讀：輪詢 checks | 針對 **此 head SHA** 至少註冊 1 個 check（狀態不拘）即進 `CI_GREEN`；超過期限仍沒有任何 check 則 `ci_never_registered`。名稱集合穩定與否在 `CI_GREEN` 判定 |
 | `CI_GREEN` | Step 9 `gh pr checks --watch`＋`review_checkpoint.py ci` | CI_REGISTERED 完成 | 只讀 | 針對 **此 head SHA** 的 check 全部通過且名稱集合穩定（連續 `stable_polls` 次、至少 `ci_settle_s` 秒）；任一失敗 → 交 `AgentWork`（CI 修復）→ `FIXES_PUSHED` |
-| `REVIEW_ROUND_N` | Step 1.5/1.7 前置 gate → Step 3 R1 → 3.4 gate → Step 4 R2 → Step 5/5a/5b/5c（SKILL.md:527-1363）；N ∈ {1,2}（Step 7，SKILL.md:1461-1475） | CI_GREEN | 派 reviewer job、收結果、`final.md` 彙整（AgentWork）、貼 summary 留言（標記冪等） | **所有 reviewer job 皆終態** → 彙整 → summary 已貼；blocking set 為空 → `CONVERGED`，否則第一輪 → 修復、第二輪停在 `circuit_breaker`。全部聲部失敗時停下，再 `run` 重派失敗的聲部 |
-| `FIXES_PUSHED` | Step 6：fix subagent＋`preflight-pr-push.sh && git push`＋live recheck＋`review_checkpoint.py post-fix`（SKILL.md:1365-1457） | blocking set 非空，或 CI 失敗 | `AgentWork`（修復）→ preflight（re-fetch PR）→ `git push origin <branch>:<branch>` | 遠端 head == 新本地 HEAD；舊 SHA 的 CI／review 證據全數作廢（round 在下一次 CI 綠燈時才 +1，上限 2） |
-| `CONVERGED` | Step 7 Convergence condition（SKILL.md:1544-1550）＋Step 8 人類 quick pass（SKILL.md:1625-1707） | blocking set 為空、人類裁決 `false_positive`，或沒有下一輪可審且 CI 綠 | 無（只讀 state） | `reviewed_head` 不等於目前 head（第二輪之後的修正，或 `accept-head` 之後）→ 需 `human_review` 核准；否則直接進 `MERGE_APPROVAL` |
-| `MERGE_APPROVAL` | Step 8 `ship`（`--ship-approved`，SKILL.md:1719-1720）＋pre-merge version bump 確認（SKILL.md:1772-1788）＋`preflight-pr-merge.sh`（SKILL.md:1744-1763） | CONVERGED | 即時重查 PR（OPEN、非 draft、非 DIRTY／BEHIND）與 CI | 一筆 `merge` 核准，綁定 `head_sha`＋version bump 決定＋人類原話 |
-| `MERGED` | Step 10（SKILL.md:1742-1827） | 核准成立 | 先撤 `review-in-progress` label（否則有 Review Gate 的 repo 會互等；之後 head 變動會貼回）。**預設不執行 merge**：印出人類要執行的指令，之後的 `run` 觀察 live 狀態直到 `MERGED` 並取得 `mergeCommit.oid` | live `state == MERGED` 且 merge commit SHA 非空 |
+| `REVIEW_ROUND_N` | Step 1.5/1.7 前置 gate → Step 3 R1 → 3.4 gate → Step 4 R2 → Step 5/5a/5b/5c（SKILL.md:527-1371）；N ∈ {1,2}（Step 7，SKILL.md:1469-1483） | CI_GREEN | 派 reviewer job、收結果、`final.md` 彙整（AgentWork）、貼 summary 留言（標記冪等） | **所有 reviewer job 皆終態** → 彙整 → summary 已貼；blocking set 為空 → `CONVERGED`，否則第一輪 → 修復、第二輪停在 `circuit_breaker`。全部聲部失敗時停下，再 `run` 重派失敗的聲部 |
+| `FIXES_PUSHED` | Step 6：fix subagent＋`preflight-pr-push.sh && git push`＋live recheck＋`review_checkpoint.py post-fix`（SKILL.md:1373-1465） | blocking set 非空，或 CI 失敗 | `AgentWork`（修復）→ preflight（re-fetch PR）→ `git push origin <branch>:<branch>` | 遠端 head == 新本地 HEAD；舊 SHA 的 CI／review 證據全數作廢（round 在下一次 CI 綠燈時才 +1，上限 2） |
+| `CONVERGED` | Step 7 Convergence condition（SKILL.md:1552-1558）＋Step 8 人類 quick pass（SKILL.md:1633-1715） | blocking set 為空、人類裁決 `false_positive`，或沒有下一輪可審且 CI 綠 | 無（只讀 state） | `reviewed_head` 不等於目前 head（第二輪之後的修正，或 `accept-head` 之後）→ 需 `human_review` 核准；否則直接進 `MERGE_APPROVAL` |
+| `MERGE_APPROVAL` | Step 8 `ship`（`--ship-approved`，SKILL.md:1727-1728）＋pre-merge version bump 確認（SKILL.md:1780-1796）＋`preflight-pr-merge.sh`（SKILL.md:1752-1771） | CONVERGED | 即時重查 PR（OPEN、非 draft、非 DIRTY／BEHIND）與 CI | 一筆 `merge` 核准，綁定 `head_sha`＋version bump 決定＋人類原話 |
+| `MERGED` | Step 10（SKILL.md:1750-1835） | 核准成立 | 先撤 `review-in-progress` label（否則有 Review Gate 的 repo 會互等；之後 head 變動會貼回）。**預設不執行 merge**：印出人類要執行的指令，之後的 `run` 觀察 live 狀態直到 `MERGED` 並取得 `mergeCommit.oid` | live `state == MERGED` 且 merge commit SHA 非空 |
 | `RETRO_WRITTEN` | `/pr-retro`（pr-retrospective Step 0–6，SKILL.md:59-298、822-831） | MERGED | 先 `mycelium retro search --pr-number`；沒有才交 `AgentWork`（需人類校準 Step 3） | `retro search` 讀回的紀錄 id／project 與 PR 相符 |
-| `FOLLOWUPS_FILED` | Step 10b（SKILL.md:1829-1850）：每個 PR 至多一張 issue，首段 `來源：PR #N（merge commit SHA）` | RETRO_WRITTEN | 先以 list endpoint 找首段標記；沒有才 `gh issue create` | 彙整的 `deferred` 加上 `carryover` 為空 → 記 `issue: null`；否則 evidence 記建立（或 probe 認出）的 issue 號碼 |
+| `FOLLOWUPS_FILED` | Step 10b（SKILL.md:1837-1858）：每個 PR 至多一張 issue，首段 `來源：PR #N（merge commit SHA）` | RETRO_WRITTEN | 先以 list endpoint 找首段標記；沒有才 `gh issue create` | 彙整的 `deferred` 加上 `carryover` 為空 → 記 `issue: null`；否則 evidence 記建立（或 probe 認出）的 issue 號碼 |
 | `CLEANED` | `/clean-wt`（`commands/clean-wt.md:23-38`） | FOLLOWUPS_FILED | 報告模式 → 列出 worktree 與 ignored 檔案 → 取得綁定該清單的 `destructive_cleanup` 核准 → `--apply --only <核准名單>` | 核准名單內的分支皆已消失；呼叫端分支與被 lock 的 worktree 為 KEEP（明確終止，不重試） |
 
-`REVIEW_ROUND_N` 的 N 是 **bounded re-review pass**（1／2），不是 R1／R2 debate（SKILL.md:1466-1468）。
-不存在 Round 3（SKILL.md:1474）。
+`REVIEW_ROUND_N` 的 N 是 **bounded re-review pass**（1／2），不是 R1／R2 debate（SKILL.md:1474-1476）。
+不存在 Round 3（SKILL.md:1482）。
 
 ## 2. 轉移表
 
@@ -117,13 +117,13 @@ PREFLIGHT 查到 PR 已 merge -> MERGED（merged_mid_review=false）
 
 | # | 現行 | 指定順序 | 處理 |
 | --- | --- | --- | --- |
-| D1 | mob review **先於** CI；CI 在 Step 9（SKILL.md:1724）才是 gate，Step 1.5 只當資訊（SKILL.md:385） | `CI_GREEN` 在 `REVIEW_ROUND_N` 之前 | 照指定順序。MERGE_APPROVAL 前 **再即時重查 CI**（修復 push 會改 head） |
+| D1 | mob review **先於** CI；CI 在 Step 9（SKILL.md:1732）才是 gate，Step 1.5 只當資訊（SKILL.md:385） | `CI_GREEN` 在 `REVIEW_ROUND_N` 之前 | 照指定順序。MERGE_APPROVAL 前 **再即時重查 CI**（修復 push 會改 head） |
 | D2 | follow-up issue 在 Step 10b，merge 確認後立刻建立，早於 `/pr-retro` | `RETRO_WRITTEN` → `FOLLOWUPS_FILED` | 照指定順序。兩者互不依賴（issue 只需 merge commit SHA），順序可互換 |
 | D3 | `gh pr merge` 被 `protect-push` 擋，人類以 `! gh pr merge` 執行 | MERGE_APPROVAL → MERGED | runner 的 subprocess **不會經過 PreToolUse hook**，若由它執行 merge 會繞過 `protect-push`。預設 `ManualMerger`：只印指令並觀察 |
 | D4 | 人類 `ship` 在 Step 8，**早於** CI（Step 9）與 version bump 確認 | 單一 `MERGE_APPROVAL` | 合併成一筆核准，payload 必含 version bump 決定；`ship` 的 head 綁定語意保留 |
 | D5 | Review Contract 建 PR 前需人類確認（SKILL.md:277-290） | 核准清單未列 | 保留為第五種核准 `review_contract`（綁 PR body 的 sha256） |
-| D6 | pass 2 之後的修正 head 需 `human-review` 人類看過 diff（SKILL.md:1587-1607） | 未列 | 保留為核准 `human_review`（綁 `reviewed_head..head`） |
-| D7 | Step 11 Spectra archive／Jira sync（SKILL.md:1854-1936）為選用 | 不在 13 phase | **不納入**；FOLLOWUPS_FILED 之後由 pr-cycle-deep lead 自行處理 |
+| D6 | pass 2 之後的修正 head 需 `human-review` 人類看過 diff（SKILL.md:1595-1615） | 未列 | 保留為核准 `human_review`（綁 `reviewed_head..head`） |
+| D7 | Step 11 Spectra archive／Jira sync（SKILL.md:1862-1944）為選用 | 不在 13 phase | **不納入**；FOLLOWUPS_FILED 之後由 pr-cycle-deep lead 自行處理 |
 | D8 | Step 1.5（pre-review check）、1.6（事實掃描）、1.7（red-first）是 lead 在派出 reviewer 前的步驟 | `REVIEW_ROUND_N` 內沒有對應 | **不重新實作**：它們依賴 repo 提供的 checker 與 LLM 判斷。由 lead 在派出 reviewer 之前完成；`--reviewer-cmd` 注入的指令只負責產出結果檔 |
 | D9 | merge 時 review 已彙整、修復尚未開始 | 「剩餘修復改開新 PR」 | 沒有 code 可搬，建 PR 沒有意義：blocking findings 進 `carryover`，併入 FOLLOWUPS_FILED 的 issue（首段來源標記不變） |
 
