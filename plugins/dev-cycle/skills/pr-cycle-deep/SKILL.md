@@ -1340,7 +1340,7 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
    commit、同一次推送**，且只做**一次** `post-fix`：第一次 `post-fix` 之後 next 已是 Step 7，第二次推送的
    新 HEAD 無法再記錄（`post-fix` 被拒，其後所有 helper 動作也因 head 不符而被拒）。推送與 `post-fix` 是
    Step 5c 的**最後一個動作**：先完成第 1、4 路的分流與 `deferred-issue.md` 的維護（候選檔的最終內容或刪除
-   都在推送前），因為 `post-fix` 之後 checkpoint 已在 Step 7，不會回到 5c。推送成功後 MUST 立即執行
+   都在推送前），因為 `post-fix` 之後 checkpoint 已在 Step 7：pass 2 只剩 `human-review`；pass 1 經 `new-pass` 重走 5c，用掉第二輪。推送成功後 MUST 立即執行
    `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（不得手寫 `state.md`）。
    `post-fix` 只在本輪 `blocking set` 為空時收 Step 5c 的推送，並一律把 next 設為 Step 7：新 HEAD 尚未審查，
    pass 2 沒有第三輪，所以這段小修仍須經 Step 7 的 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
