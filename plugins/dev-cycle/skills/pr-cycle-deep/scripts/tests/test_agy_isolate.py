@@ -111,7 +111,14 @@ mode = os.environ.get('MODE', 'success')
 # The guard must also pin reads to the workspace root: the same policy asks (= denies, headless)
 # for any read outside it.
 no_shell = '[ADMIN POLICY' in prompt and str(workspace) in prompt
+if mode in ('policy', 'policy-stuck', 'softdeny-only'):
+    with open(flag('--log-file'), 'a') as handle:
+        handle.write('\nprint-timeout=' + flag('--print-timeout') + '\n')
+if mode == 'quota':
+    print('error: Quota pool exhausted.', file=sys.stderr)
+    sys.exit(3)
 if mode in ('policy', 'policy-stuck', 'softdeny-only') and not (mode == 'policy' and no_shell):
+    time.sleep(float(os.environ.get('POLICY_DELAY', '0')))
     denial = ['Print mode: soft-denying tool confirmation "Bash" at step 2']
     if mode != 'softdeny-only':
         denial.insert(0, 'Enforcing ToolPermission = request-review (admin policy: '
@@ -319,6 +326,30 @@ def test_admin_policy_still_blocking_exits_3_without_third_call(
     assert "標成 unavailable" in stderr_log
     assert agy_log.count(RERUN_SEPARATOR) == 1
     assert agy_log.count("admin policy") == 2
+    assert_preserved(isolated_repo)
+
+
+def test_no_shell_rerun_uses_only_remaining_budget(isolated_repo: dict) -> None:
+    """重跑的 --print-timeout 是扣掉第一次耗時後的剩餘預算，不是再給一次完整預算。"""
+    require_isolation()
+    result = run_stage(isolated_repo, "r1", MODE="policy", POLICY_DELAY="3")
+    assert result.returncode == 0, result.stderr
+    _, agy_log = stage_logs(isolated_repo, "r1")
+    first, rerun = agy_log.split(RERUN_SEPARATOR)
+    assert "print-timeout=20s" in first
+    budget = int(rerun.split("print-timeout=")[1].split("s")[0])
+    assert 1 <= budget <= 17, budget
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_agy_native_exit_3_is_not_reported_as_admin_policy(isolated_repo: dict, stage: str) -> None:
+    """agy 自己的 exit 3（例如額度耗盡）要改成一般失敗，exit 3 只保留給 admin policy 路徑。"""
+    require_isolation()
+    result = run_stage(isolated_repo, stage, MODE="quota")
+    assert result.returncode == 1, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, stage)
+    assert RERUN_SEPARATOR not in agy_log
+    assert "標成 unavailable" not in stderr_log
     assert_preserved(isolated_repo)
 
 

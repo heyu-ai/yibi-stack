@@ -805,6 +805,12 @@ Stage 2 的非零 stream 輸出只進 `gemini-r1.json.tmp`，在 validator／JSO
 bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 ```
 
+> **企業版 admin policy**：agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`）時，
+> 組織 policy 可能把 permission-bypass 旗標蓋回需人工核准，shell 工具在 headless 模式被拒。helper 會自動用
+> 無 shell、只讀 workspace 內檔案的模式重跑一次。`agy-r1-stage1.sh` 與 `agy-r2.sh` 的 exit 3 表示重跑仍被擋，
+> 直接把 agy 標成 unavailable，不要整段重跑（Stage 1 這次本身已呼叫 agy 兩次）。exit 0 但 stderr log 有
+> `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice summary 註明這個 voice 沒有 shell 探索能力。
+
 The script pins `--model 'Gemini 3.8 Flash (High)'`. Do not remove the flag: `agy`'s
 auto-select can choose another Gemini tier, and its model list also contains Claude Sonnet/Opus —
 an auto-selected Claude would silently collapse this voice into the same family as the Claude lead,
@@ -856,9 +862,9 @@ Check:
 3. `*-r1-raw.md` < 200 bytes or contains only error message → re-run Stage 1 (native review)
 
 2 consecutive failures → mark that voice as "unavailable for this PR"; preserve its exact failure reason.
-例外：agy script 退出碼 3 代表組織 admin policy 擋下 shell，且 helper 已自動用無 shell 模式重跑仍失敗；
-重跑只會得到同樣結果，直接把 agy 標成 unavailable，不要再重跑 Stage 1。
-退出碼 0 但 stderr log 有 `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice_summary 註明該 voice 沒有 shell 探索能力。
+例外：agy script 退出碼 3 代表組織 admin policy 擋下 shell，且 helper 已自動用無 shell 模式重跑仍失敗。
+這次已呼叫 agy 兩次，直接把 agy 標成 unavailable，不要再重跑 Stage 1（第一次的 shell 被拒必然重現，
+再跑只是多花兩次呼叫賭模型這次遵守 guard）。exit 0 但有無 shell 模式 `[WARN]` 的處理見 Step 3.2 的說明。
 
 `r1-aggregate.md` only references compact versions (`*-r1.md`); **never reference raw versions (`*-r1-raw.md`)**.
 

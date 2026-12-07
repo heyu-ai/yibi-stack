@@ -26,17 +26,20 @@ from agy_validate import rescue_brain_artifact
 # 企業版後端（settings.json 設了 gcp.project）會套用組織 admin policy。policy 為
 # TERMINAL_COMMAND_AUTO_EXECUTION_POLICY_REQUIRE_REVIEW 時，agy 把 --dangerously-skip-permissions
 # 蓋回 request-review；headless 模式無法核准，第一個 shell 呼叫就被 soft-deny，整個 review 取消、
-# 回答為空。檔案讀取工具不受這個 policy 管，所以改用「無 shell、只讀檔」模式重跑一次即可產出
-# review——這是順著 policy 走，不是繞過它（不改後端、不動 gcp 設定）。
+# 回答為空。workspace 內的讀檔不受 terminal policy 管，所以改用「無 shell、只讀 workspace 內
+# 檔案」模式重跑一次——這是順著 policy 走，不是繞過它（不改後端、不動 gcp 設定）。重跑能否成功
+# 取決於模型是否遵守 guard，不是必然：必然重現的只有第一次的 shell 被拒。
 # <!-- verified: probe, agy 1.5.25（2026-12-07）：企業版後端 log 出現下面兩行；同一後端下
-# 只讀檔的 prompt 能正常回答。log 字串不是 API，升級 agy 後要重驗。 -->
+# 單檔讀取 probe 成功；以真實 PR prompt 跑 helper，第一版 guard（未釘 workspace 根目錄）重跑在
+# 第 22 步 ReadFile 被拒，釘住根目錄後重跑成功（n=1）。log 字串不是 API，升級 agy 後要重驗。 -->
 ADMIN_POLICY_MARKER = b"Enforcing ToolPermission = request-review (admin policy"
 SOFT_DENY_MARKER = b"soft-denying tool confirmation"
 # 無 shell 重跑仍被 admin policy 擋下時的退出碼：呼叫端應直接把 voice 標成 unavailable，
 # 不要再整段重跑（重跑只會得到同樣結果）。
 ADMIN_POLICY_EXIT = 3
-# 同一個 admin policy 也把 workspace 以外的讀檔設成 ALWAYS_ASK（live 實測：無 shell 重跑讀了
-# 21 步後，第 22 步的 ReadFile 被 soft-deny），所以 guard 必須把讀檔範圍釘在 snapshot 根目錄。
+# 同一份 admin controls 把 workspace 以外的讀檔設成 FILE_ACCESS_POLICY_ALWAYS_ASK（agy log 實見）。
+# live 實測：未釘根目錄的重跑讀了 21 步後，第 22 步的 ReadFile 被 soft-deny；被拒的路徑 log 沒記，
+# 「讀到 workspace 外」是推論（企業版額度耗盡，無法再補 probe），但釘住根目錄後重跑即成功。
 NO_SHELL_GUARD = (
     "[ADMIN POLICY — 無 shell 模式] 本環境的組織 admin policy 禁止自動執行 terminal 指令，"
     "也禁止讀取 workspace 以外的檔案；在這個 headless review 中違反任一項都會被拒絕，並讓整個 "
@@ -467,6 +470,10 @@ def main() -> int:
             return code, stdout, stderr + diagnostic, log.read_bytes() if log.is_file() else b""
 
         code, stdout, stderr, log_bytes = invoke(prompt, scratch / "agy.log", budget)
+        # agy 本身也用 exit 3（實測：企業版額度耗盡時 RESOURCE_EXHAUSTED 即 exit 3），先改成
+        # 一般失敗，讓 exit 3 只代表下面的 admin policy 路徑。
+        if code == ADMIN_POLICY_EXIT:
+            code = 1
         if code not in (0, 124) and code < 128 and admin_policy_blocked(log_bytes):
             # 重跑只用剩餘預算，外層以總耗時對照同一個 budget 判定 timeout。
             remaining = budget - int(time.monotonic() - started)
@@ -496,6 +503,8 @@ def main() -> int:
                         "標成 unavailable，不要再重跑\n"
                     ).encode()
                     code = ADMIN_POLICY_EXIT
+                elif code == ADMIN_POLICY_EXIT:
+                    code = 1
         args.agy_log.write_bytes(log_bytes)
         text = stdout.decode("utf-8", errors="replace")
         if code == 0:
