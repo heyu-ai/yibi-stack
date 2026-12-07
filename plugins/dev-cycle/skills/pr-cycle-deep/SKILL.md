@@ -1018,7 +1018,8 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r2.sh
 ```
 
 > **Security note**: `agy-r2.sh` uses the same protected HEAD snapshot and private HOME as Stage 1.
-> Its permission-bypass flag permits command exploration inside OS write containment, not source writes.
+> Its permission-bypass flag permits command exploration inside OS write containment, not source writes —
+> unless an organization admin policy overrides it on the enterprise backend (Step 3.2 note; exit 3 handling is the same).
 > Keep the trusted-repo boundary and the per-script allow-list; do not use a bare `Bash(agy:*)`.
 
 Only send to available voices from this pass's active_voices, not cached CODEX_OK / GEMINI_OK.
@@ -1976,6 +1977,7 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Codex detected but auth failed | `codex login`; or `export OPENAI_API_KEY=...` |
 | agy detected but auth failed | Run `agy` to complete OAuth; or `export GEMINI_API_KEY=...` |
 | agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非 timeout 的 R1／R2 診斷片段可能仍留在原檔名，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
+| agy R1／R2 失敗，stderr 是 `no output produced — a tool required the "command" permission` 與 `終端 result 回答為空`，但 script 已帶 permission-bypass 旗標 | 查 `*.agy.log` 有沒有 `Enforcing ToolPermission = request-review (admin policy`：有的話代表 agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`），組織 policy 把 bypass 蓋回需人工核准。helper 會自動用無 shell 模式重跑一次；仍失敗時回 exit 3，直接標 unavailable。不要拿掉 `gcp.project` 來繞過組織 policy；要恢復 shell 探索請找該 GCP project 的管理員調整 terminal command 的 auto-execution policy。 |
 | agy background bash `>` redirect output not updating target file (unverified) | If this occurs: switch to synchronous bash call (without `run_in_background`) |
 | Codex Stage 1 `codex-r1-raw.md` is empty (review missing) | Stage 1 now uses `codex exec ... > codex-r1-raw.md` (stdout); read `$REVIEW_DIR/codex-r1.stage1.log` (stderr) for the error. For the `codex exec \| tee` stages (Stage 2 / R2), `set -o pipefail` keeps `$?` reflecting the failing command in the pipeline (bash/zsh) |
 | Why Stage 1 uses `codex exec`, not `codex review --base` + a guard prompt | `codex review --base` and a positional `[PROMPT]` are mutually exclusive (codex-cli 0.142.5: `the argument '[PROMPT]' cannot be used with '--base <BRANCH>'`), so the skill-hijack guard cannot ride on `codex review`. Stage 1 drives the review through `codex exec` with the guard on stdin instead (issue #194). Do not "fix" it back to `codex review --base` |
