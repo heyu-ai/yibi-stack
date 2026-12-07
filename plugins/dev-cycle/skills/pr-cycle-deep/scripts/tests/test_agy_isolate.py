@@ -62,7 +62,8 @@ assert not (workspace / 'seed.txt').samefile(pathlib.Path(os.environ['SOURCE']) 
 assert subprocess.check_output(['./explore.sh'], text=True).strip() == 'exploration works'
 # Auth is usable without copying old conversations or bulk cache.
 home = pathlib.Path.home()
-assert (home / '.gemini/oauth_creds.json').read_text() == 'fake-auth'
+# A no-shell re-run shares the private home, so it sees the first call's refreshed copy.
+assert (home / '.gemini/oauth_creds.json').read_text() in ('fake-auth', 'refreshed-private-auth')
 assert (home / '.gemini/antigravity-cli/cache/onboarding.json').is_file()
 assert not (home / '.gemini/antigravity-cli/conversations/old.db').exists()
 assert not (home / '.gemini/antigravity-cli/cache/old-cache.bin').exists()
@@ -104,6 +105,24 @@ assert child.returncode != 0
 report = {'workspace': str(workspace), 'scratch': os.environ['TMPDIR'], 'blocked': blocked}
 pathlib.Path(flag('--log-file')).write_text(json.dumps(report))
 mode = os.environ.get('MODE', 'success')
+# Admin-policy modes mimic agy 1.5.25 on an enterprise backend: the shell tool is soft-denied,
+# the log records why, and the terminal result is empty. 'policy' recovers only when the
+# prompt carries the no-shell guard; the other modes stay denied.
+# The guard must also pin reads to the workspace root: the same policy asks (= denies, headless)
+# for any read outside it.
+no_shell = '[ADMIN POLICY' in prompt and str(workspace) in prompt
+if mode in ('policy', 'policy-stuck', 'softdeny-only') and not (mode == 'policy' and no_shell):
+    denial = ['Print mode: soft-denying tool confirmation "Bash" at step 2']
+    if mode != 'softdeny-only':
+        denial.insert(0, 'Enforcing ToolPermission = request-review (admin policy: '
+                         'TERMINAL_COMMAND_AUTO_EXECUTION_POLICY_REQUIRE_REVIEW, '
+                         'current: always-proceed)')
+    with open(flag('--log-file'), 'a') as handle:
+        handle.write('\n' + '\n'.join(denial) + '\n')
+    print('jetski: no output produced', file=sys.stderr)
+    empty = {'event': 'result', 'result': {'status': 'SUCCESS', 'response': ''}}
+    print(json.dumps(empty), flush=True)
+    sys.exit(0)
 port = os.environ.get('READY_PORT')
 if port:
     connection = socket.create_connection(('127.0.0.1', int(port)))
@@ -257,6 +276,62 @@ def test_real_os_contains_review_and_keeps_artifacts(
     text = raw.read_text()
     assert "seed.txt" in text
     assert report["workspace"] not in text
+    assert_preserved(isolated_repo)
+
+
+RERUN_SEPARATOR = "===== agy no-shell re-run ====="
+
+
+def stage_logs(fixture: dict, stage: str) -> tuple[str, str]:
+    """回傳（stage stderr log, agy log）；stderr log 名稱由 raw 名稱推得。"""
+    _, raw_name, log_name = STAGES[stage]
+    stderr_name = {"r1": "gemini-r1.stage1.log", "r2": "gemini-r2.log"}[stage]
+    review = fixture["review"]
+    return (review / stderr_name).read_text(), (review / log_name).read_text()
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_admin_policy_denial_reruns_once_in_no_shell_mode(isolated_repo: dict, stage: str) -> None:
+    """企業版 admin policy 擋下 shell 時，helper 用無 shell guard 重跑一次並產出 review。"""
+    require_isolation()
+    result = run_stage(isolated_repo, stage, MODE="policy")
+    assert result.returncode == 0, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, stage)
+    assert "改用無 shell（只讀檔）模式重跑一次" in stderr_log
+    assert "本次 review 在無 shell 模式產出" in stderr_log
+    # 兩次嘗試的 agy log 都保留：第一次的 denial 證據在分隔線之前。
+    assert agy_log.count(RERUN_SEPARATOR) == 1
+    assert "admin policy" in agy_log.split(RERUN_SEPARATOR)[0]
+    raw = isolated_repo["review"] / STAGES[stage][1]
+    assert "seed.txt" in raw.read_text()
+    assert_preserved(isolated_repo)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_admin_policy_still_blocking_exits_3_without_third_call(
+    isolated_repo: dict, stage: str
+) -> None:
+    """無 shell 重跑仍被擋時回 exit 3 並要求標 unavailable，且不會有第三次呼叫。"""
+    require_isolation()
+    result = run_stage(isolated_repo, stage, MODE="policy-stuck")
+    assert result.returncode == 3, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, stage)
+    assert "標成 unavailable" in stderr_log
+    assert agy_log.count(RERUN_SEPARATOR) == 1
+    assert agy_log.count("admin policy") == 2
+    assert_preserved(isolated_repo)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_soft_deny_without_admin_policy_does_not_rerun(isolated_repo: dict, stage: str) -> None:
+    """只有 soft-deny、沒有 admin policy 證據時不重跑，也不宣稱是 policy 造成的。"""
+    require_isolation()
+    result = run_stage(isolated_repo, stage, MODE="softdeny-only")
+    assert result.returncode == 1, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, stage)
+    assert RERUN_SEPARATOR not in agy_log
+    assert "admin policy" not in stderr_log
+    assert "終端 result 回答為空" in stderr_log
     assert_preserved(isolated_repo)
 
 

@@ -33,6 +33,9 @@
 # 解，只有 --dangerously-skip-permissions，或在 ~/.gemini/antigravity-cli/settings.json 的
 # permissions.allow 補 command(...) 唯讀項，才能讓 sandbox 下的 review 產出。升級 agy 版本
 # 後仍應重新驗證這個結論。
+# 例外：agy 走企業版後端（settings.json 設了 gcp.project）時，組織 admin policy 可能把
+# --dangerously-skip-permissions 蓋回 request-review，shell 工具一樣被 auto-deny。agy_isolate.py
+# 偵測到這個情況會改用無 shell（只讀檔）模式重跑一次；理由與實測見它的 ADMIN_POLICY_MARKER 註解。
 #
 # issue #153：nested worktree 下 agy 無法解析 @file，靜默進入 agentic 模式（wrong-target
 # review / brain-artifact / timeout）。修法：(1) stdin 直接傳完整 prompt 取代 @file，移除
@@ -40,6 +43,7 @@
 # 做 fail-loud 驗證（timeout / agentic narration / 缺 Verdict / 沒提到 changed file）。
 #
 # 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 3 組織 admin policy 擋下 shell，無 shell 重跑仍失敗（直接標 unavailable，不要重跑）；
 # 其他非零為其餘失敗（每種失敗都附 [FAIL] stderr 訊息）。
 
 set -euo pipefail

@@ -856,6 +856,9 @@ Check:
 3. `*-r1-raw.md` < 200 bytes or contains only error message → re-run Stage 1 (native review)
 
 2 consecutive failures → mark that voice as "unavailable for this PR"; preserve its exact failure reason.
+例外：agy script 退出碼 3 代表組織 admin policy 擋下 shell，且 helper 已自動用無 shell 模式重跑仍失敗；
+重跑只會得到同樣結果，直接把 agy 標成 unavailable，不要再重跑 Stage 1。
+退出碼 0 但 stderr log 有 `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice_summary 註明該 voice 沒有 shell 探索能力。
 
 `r1-aggregate.md` only references compact versions (`*-r1.md`); **never reference raw versions (`*-r1-raw.md`)**.
 
