@@ -455,10 +455,27 @@ succeeded.
    repo's flow always passes `--delete-branch` (see the pr-cycle skills), so the failure below is
    the normal case here, not an edge case.
 
-Run from inside a linked worktree, step 1 succeeds and step 2 fails with
-`fatal: 'main' is already used by worktree`. The command exits non-zero and prints a worktree
-error, so it reads as "the merge did not happen" — **but the PR is already merged.** Retrying
-then produces confusing follow-on errors against an already-merged PR.
+Run from inside a linked worktree, step 2 behaves differently depending on the `gh` version.
+Step 1 succeeds either way.
+
+- **Earlier `gh` versions** (this section did not record the exact version when it was written):
+  step 2 fails with `fatal: 'main' is already used by worktree`. The command exits non-zero and
+  prints a worktree error, so it reads as "the merge did not happen", **but the PR is already
+  merged.** Retrying then produces confusing follow-on errors against an already-merged PR.
+- **`gh` 2.106.1** (observed 2026-12-08, PR #696): `gh` sees that the merged branch is checked out
+  in the current worktree and skips the local cleanup entirely. Instead of an error, it prints a
+  notice on stdout, with nothing on stderr:
+
+  ```text
+  ! Branch <branch> is checked out in the current worktree (<path>); skipping local delete
+    To finish cleanup, first navigate out of the worktree, then run:
+    git worktree remove <path> && git branch -D <branch>
+  ```
+
+  The PR was merged and the remote branch was deleted (confirmed by `gh pr view` and
+  `git ls-remote --heads origin <branch>`). The exit code was not captured, so do not assume it is 0.
+  What is left is local state: the worktree and the local branch still exist, so clean them up
+  from the main repo as described in the next section.
 
 In this repo the **agent cannot run `gh pr merge`** — `protect-push` blocks it, so the user runs
 it (see `CLAUDE.md`). Whoever ran it, after a non-zero exit establish the real outcome before
@@ -471,11 +488,16 @@ git -C <main-repo> log origin/main -1 --oneline    # did the squash commit land?
 gh pr view <N> --json state,mergedAt              # authoritative: MERGED or not
 ```
 
-Never judge success or failure from that stderr alone. This is the same class as the exit-code
-false-greens in [`13-bash-anti-patterns.md`](13-bash-anti-patterns.md) — *ask whose exit code you
-just read* — except here the false signal is a false **negative**.
+Never judge success or failure from that stderr alone, and never from its absence either. With
+earlier `gh` the false signal is a false **negative** (the same class as the exit-code false-greens
+in [`13-bash-anti-patterns.md`](13-bash-anti-patterns.md), *ask whose exit code you just read*).
+With `gh` 2.106.1 there is no error at all, and the leftover local cleanup is easy to miss. The
+`gh pr view` check above is authoritative in both cases.
 
-Prevention remains the rule in `CLAUDE.md`: run `gh pr merge` from the main repo directory.
+Prevention remains the rule in `CLAUDE.md`: run `gh pr merge` from the main repo directory. A
+`!` command typed into a Claude Code session runs in that session's working directory. So when
+the session is inside a worktree, `! gh pr merge` runs in the worktree too. To follow the rule,
+run the merge in your own terminal from the main repo, not through `!` in a worktree session.
 
 ## Post-Merge Branch Cleanup: `branch -d` Refuses, and Push-Without-PR Leaves Orphans
 
