@@ -37,15 +37,18 @@ Exit code 語義：
 - **exit 0** — 介面齊備，繼續 Step 1
 - **exit 1** — PATH 中沒有 `pr-orchestrator`（未安裝）→ 停止，照 stderr 的安裝指令執行
 - **exit 2（安裝損毀）** — 已安裝但某子指令 `--help` 跑不起來 → 停止，照 stderr 的 `--force` 重裝指令執行
-- **exit 2（版本過舊）** — 已安裝且 `--help` 正常，但缺少 `--repo-root` → 停止，照 stderr 的升級指令執行
+- **exit 2（版本過舊）** — 缺 `--repo-root`，或不支援 SHA 綁定的 `transition` 與 `ship-check` → 停止，照 stderr 升級；不得退回不比對 HEAD 的合併流程
 - **exit 127** — 這不是本 script 的結果：bash 找不到 `/scripts/check-cli-capability.sh`，代表載入目錄沒有被代入 → 停止，重新載入 skill 或代入絕對路徑，不要當成 CLI 缺漏處理
 
   兩個 exit 2 子情況訊息不同、修法不同，不要互相套用（stderr 已指明各自的指令）
 
+共用 CLI 安裝軌繼續使用已發布的版本。Fast 能力不足時，探針只提示實際存在的相容 tag，
+或在 tag 未發布時選用已驗證相容、固定 commit 的官方 main 來源；不會代為安裝。
+無可用提示就停止，修復工具或網路或等發布；不得裝舊版繞過。升級後重跑 Step 0，exit 0 才繼續。
+
 > **為什麼探能力而不是比版本**：`uv tool install git+...` 裝的是 HEAD，版本字串卻取自上次
 > release 的 `pyproject.toml`，兩次 release 之間所有 commit 回報同一字串，semver 比對因此
-> 無法區分「沒有漂移」與「偵測不到漂移」（issue #256、PR #249）。本 skill 已經知道自己要
-> 呼叫 `--repo-root`，直接探測該能力即可，不需要任何版本號。
+> 無法區分「沒有漂移」與「偵測不到漂移」（issue #256、PR #249）。直接探測所需的子指令與選項。
 
 擷取**目標 repo** 的 checkout 路徑（即目前 session 的 cwd，如 yibi-mvp）：
 
@@ -90,14 +93,18 @@ pr-orchestrator resume --repo-root "$REPO_ROOT"
 ```
 
 輸出 PR 號碼與當前 state。若無 active state 檔案：停止並提示先執行 detect。
+若中斷時本地是 `MERGEABLE`，resume 先向原 PR 查證：GitHub 已回報 `MERGED`、
+merge commit 存在，且 HEAD 等於已審並通過 ship-check 的 SHA，才補記 `MERGED` 並進 Step 7；
+未核准、其他 HEAD 或缺少收據一律停止，不重新 merge，也不進 retro。
 
 **讀取 state**：
 
 ```bash
-pr-orchestrator status --repo-root "$REPO_ROOT"
+pr-orchestrator status --pr {{pr_number}} --repo-root "$REPO_ROOT"
 ```
 
-將輸出 JSON 的 `current_state` 存入變數，依此進入對應步驟。
+由同一筆 `status` 取得 `current_state` 與 `repo_selector`（含 GitHub hostname，記為
+`{{repo}}`）。後續的 PR 指令使用這個 selector，不從另一個 checkout 或 gh 登入預設值推測。
 
 resume 若進入 `REVIEWING`、`REVIEW_DONE`、`CI_WAIT`、`AUTO_FIX`、`CI_PASS` 或 `MERGEABLE`，
 先 Read `$REPO_ROOT/.pr-review/red-first.md`，依 deep Step 1.7 evidence contract 檢查
@@ -111,8 +118,8 @@ captured HEAD 可因修正而不同於目前 HEAD；只揭露原始 identity，�
 
 | current_state | 動作 |
 |--------------|------|
-| `DETECTED` | 轉到 Step 3（dispatch review subagents） |
-| `REVIEWING` | 讀取 spawn-manifest（Step 3），dispatch 三個並行 subagent |
+| `DETECTED` | 執行 Step 3.0 和 3.0b，再進 REVIEWING |
+| `REVIEWING` | 回 Step 3.0 核對原審查 SHA，重新 dispatch 三個並行 subagent；不沿用未完成的結果 |
 | `REVIEW_DONE` | 轉到 CI_WAIT（`--to CI_WAIT`），再進 Step 4 |
 | `CI_WAIT` | 輪詢 CI（Step 4） |
 | `AUTO_FIX` | 執行 auto-fix（Step 5） |
@@ -125,6 +132,13 @@ captured HEAD 可因修正而不同於目前 HEAD；只揭露原始 identity，�
 | `FAILED` | 顯示錯誤，等待人工介入 |
 
 transition 後讀取新 state，自動循環推進，直到 BLOCKED / FAILED / CLEANED / MERGEABLE 停下等待 user。
+
+`BLOCKED` 的問題排除後，用下列指令讓 CLI 從同一 PR 的 live HEAD 更新審查基準，
+清掉上一輪的核可與 blockers，然後從 Step 3 重新審查與查 CI：
+
+```bash
+pr-orchestrator transition --pr {{pr_number}} --to DETECTED --reason "re-run review and CI" --repo-root "$REPO_ROOT"
+```
 
 ### Step 3 — Dispatch Review Subagents (DETECTED → REVIEWING)
 
@@ -147,7 +161,11 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/preflight-review-snapshot.sh check
 | `1` | 用法錯誤 / 不在 git repo 內 / 指定的 SHA 不存在 | 修正呼叫，不要派 subagent |
 | `2` | 有未解衝突的檔案 | **停止。** 解完衝突並 commit 後重跑。`--sha` 不能 override——工作區此時是半套用狀態 |
 | `3` | merge 進行中（`MERGE_HEAD` 存在） | **預設停止。** 要在 merge 期間 review，改跑 `check --sha <40-hex>`，並要求 reviewer 一律用 `git show <sha>:<path>` 讀檔，不得讀工作區 |
-| `4` | （verify 模式）HEAD 已移動 | 見下方 |
+| `4` | （verify 模式）HEAD 已移動 | 轉 `BLOCKED`，從 Step 2 重啟 |
+
+派工前（含 REVIEWING resume）從 `status` 讀取該 PR 的 `head_sha`，
+必須等於 3.0 快照的 `HEAD`；不同就轉 `BLOCKED`，同步 checkout 後依 Step 2 重跑。
+給 reviewer 的 prompt 必須寫明受審 SHA；reviewer 若看到不同的 HEAD，停止並回報漂移。
 
 三個 subagent **全部**回來後，確認基準沒被搬走：
 
@@ -155,8 +173,7 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/preflight-review-snapshot.sh check
 bash ~/.agents/skills/pr-cycle-deep/scripts/preflight-review-snapshot.sh verify {{head_sha_from_3_0}}
 ```
 
-exit `4` 代表 review 期間基準已改變。**不要**默默採信該輪 finding：重跑 preflight 並重新
-派工，或在回報時明講這輪是對一個已經改變的基準做的。
+任何非零都不得採用該輪 finding 或進 `REVIEW_DONE`。HEAD 漂移時轉 `BLOCKED`，依 Step 2 重跑。
 
 > **本 script 隨 `/pr-cycle-deep` 出貨。** 找不到即代表 `/pr-cycle-deep` 未安裝——在
 > yibi-stack repo 跑 `make install`，或
@@ -176,7 +193,7 @@ base、只用變數傳標題；merge／rebase／cherry-pick／revert 進行中�
 untracked 或 submodule 內的改動）時以 exit 2 拒絕執行；跑完後工作樹必須仍乾淨、HEAD 的 commit 與分支不變，否則 exit 3：
 
 ```bash
-bash ~/.agents/skills/pr-cycle-deep/scripts/red-first.sh --pr {{pr_number}} --repo-root "$REPO_ROOT" --out-dir "$CLAUDE_JOB_DIR/tmp"
+GH_REPO="{{repo}}" bash ~/.agents/skills/pr-cycle-deep/scripts/red-first.sh --pr {{pr_number}} --repo-root "$REPO_ROOT" --out-dir "$CLAUDE_JOB_DIR/tmp"
 ```
 
 輸出最後一行是 `RED_FIRST_RESULT=<token>`，token 只會是 `pass`、`unchecked`、`fail`、`error`、
@@ -193,7 +210,7 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/red-first.sh --pr {{pr_number}} --re
 標明「補充，不等於通過」，且不得使用 `<!-- red-first:` 開頭或改動 canonical 報告。
 
 ```bash
-gh pr comment {{pr_number}} --body-file "$REPO_ROOT/.pr-review/red-first.md"
+gh pr comment {{pr_number}} --repo "{{repo}}" --body-file "$REPO_ROOT/.pr-review/red-first.md"
 ```
 
 `gh pr comment` 非零退出 → `[FAIL]`，以 reason `red-first: comment-not-recorded` transition 到 `BLOCKED`
@@ -213,7 +230,7 @@ pr-orchestrator transition --pr {{pr_number}} --to BLOCKED --reason "red-first: 
 3.0 走 `check --sha`（merge 進行中仍 review）時，HEAD 不是合併後的樹、工作樹也不乾淨，腳本會以 exit 2
 拒絕執行 → `BLOCKED`；這是預期行為，red-first 要等 merge 完成、工作樹乾淨後再跑。
 
-先 transition 到 REVIEWING：
+僅從 DETECTED 首次進入時 transition 到 REVIEWING；已在 REVIEWING 則不重複 transition：
 
 ```bash
 pr-orchestrator transition --pr {{pr_number}} --to REVIEWING --reason "spawning review subagents; red-first: <RED_FIRST_RESULT token>" --repo-root "$REPO_ROOT"
@@ -229,11 +246,11 @@ pr-orchestrator write-manifest --pr {{pr_number}} --repo-root "$REPO_ROOT"
 
 > **重要**：所有三個 subagent 必須在同一個 message 中 dispatch（一個 Task tool call 一個），不得拆成多個 turn。
 
-1. **code-review subagent**（`pr-review-toolkit:code-reviewer`）：review PR #{{pr_number}}，findings 直接回傳給 lead；
+1. **code-review subagent**（`pr-review-toolkit:code-reviewer`）：只審 PR #{{pr_number}} 的 `{{head_sha_from_3_0}}`，findings 直接回傳給 lead；
    3.0b 有 `[WEAK-RED]` 時把獨立 `.pr-review/red-first.md` 的那幾行與 captured HEAD／PR 附進 prompt
-   （從 REVIEWING resume 時也讀同一份報告並先驗證，不從舊 comment 推定通過）
-2. **ci-monitor subagent**（`general-purpose`）：`gh pr checks {{pr_number}} --watch`，完成後回傳 CI_PASS 或 CI_FAIL
-3. **conflict-detector subagent**（`general-purpose`）：`gh pr view {{pr_number}} --json mergeable,mergeStateStatus`，回傳 OK 或 CONFLICT
+   （從 REVIEWING resume 時也讀同一份報告並先驗證，不從舊 comment 推定通過）。
+2. **ci-monitor subagent**（`general-purpose`）：`gh pr checks {{pr_number}} --repo "{{repo}}" --watch`，完成後回傳 CI_PASS 或 CI_FAIL
+3. **conflict-detector subagent**（`general-purpose`）：`gh pr view {{pr_number}} --repo "{{repo}}" --json mergeable,mergeStateStatus`，回傳 OK 或 CONFLICT
 
 > **若 `pr-review-toolkit:code-reviewer` 不可用**（本專案未安裝外部 pr-review-toolkit plugin）：
 > `[WARN]` 改用內建 `/code-review` skill（或 `general-purpose` subagent）執行 report-only code review，
@@ -256,11 +273,12 @@ pr-orchestrator write-manifest --pr {{pr_number}} --repo-root "$REPO_ROOT"
   修正後依 BLOCKED 的下一步 transition 回 `DETECTED` 重跑 review。本 skill **沒有**「接受 finding 不修」
   的出口，也無法記錄這種決定：user 若檢視後決定接受某個 finding 不修，須自行手動 merge，不經本 skill。
 
-- 只有 code-review 沒有任何 finding 時 → transition `REVIEWING` → `REVIEW_DONE`，
-  再 transition → `CI_WAIT`（Step 4）：
+- 只有 code-review 沒有任何 finding 且快照驗證通過時，才把原本實際受審的 SHA 記錄在 `REVIEW_DONE`。
+  CLI 會再比對這輪基準與遠端 HEAD；不同不記錄，轉 `BLOCKED` 並依 Step 2 重跑，不得換成最新 SHA 重試。
+  第一個指令成功才可進 `CI_WAIT`：
 
 ```bash
-pr-orchestrator transition --pr {{pr_number}} --to REVIEW_DONE --reason "all reviewers done; no findings" --repo-root "$REPO_ROOT"
+pr-orchestrator transition --pr {{pr_number}} --to REVIEW_DONE --review-head "{{head_sha_from_3_0}}" --reason "all reviewers done; no findings" --repo-root "$REPO_ROOT"
 pr-orchestrator transition --pr {{pr_number}} --to CI_WAIT --reason "entering CI wait" --repo-root "$REPO_ROOT"
 ```
 
@@ -296,6 +314,9 @@ pr-orchestrator auto-fix --pr {{pr_number}} --repo-root "$REPO_ROOT"
 > 顯式 target 可確保 `git add/commit/push`、fork 安全檢查與 diff 範圍都作用在目標 repo，
 > 避免 wrong-repo `git push`。與 Step 1 同源。
 
+auto-fix 推送的新 commit 不沿用先前的 review。即使 Step 4 查到 CI 綠燈，Step 6 仍會要求
+新 HEAD 重審；不要把 auto-fix 的 commit 填進 `--review-head` 當作已審。
+
 ### Step 6 — Ship Gate (MERGEABLE)
 
 ⚠️ **Irreversible Operation（Rule 15）**：`gh pr merge` 是不可逆操作。
@@ -304,7 +325,7 @@ pr-orchestrator auto-fix --pr {{pr_number}} --repo-root "$REPO_ROOT"
 更早的 comment 是舊一輪的結果，不採用）：
 
 ```bash
-gh pr view {{pr_number}} --json comments -q '[.comments[].body | select(startswith("<!-- red-first:"))] | last'
+gh pr view {{pr_number}} --repo "{{repo}}" --json comments -q '[.comments[].body | select(startswith("<!-- red-first:"))] | last'
 ```
 
 `gh` 非零退出 → `[FAIL]`，停止。讀不到這則 comment（3.0b 每次都要貼），或 header／PR
@@ -313,28 +334,44 @@ identity／完整 terminal token 不符 deep Step 1.7 evidence contract → `[FA
 comment 第一行的 SHA 是原始證據 identity；即使與目前 HEAD 不同（例如 auto-fix 之後又 push 了），
 也保留並揭露，不宣稱新 HEAD 重跑過。另讀補充 comment，與 canonical 結果分開呈現，不得用來升格成 pass。
 
+在顯示合併資訊前跑：
+
+```bash
+pr-orchestrator ship-check --pr {{pr_number}} --repo-root "$REPO_ROOT"
+```
+
+只採成功時 stdout 的完整 SHA（`{{approved_head}}`），以及同一 state 的 `repo_selector`（`{{repo}}`）。
+`ship-check` 要求遠端 PR HEAD 等於 `reviewed_head_sha`，且該 commit 的 CI 全綠，才記錄可向使用者
+呈現的 `ship_head_sha`。只要已查證 HEAD 漂移，即使新 HEAD 還沒有 CI，也轉 `BLOCKED`；
+沒有審查證據（含升級前的舊 state）同樣走 Step 2 重做 review 與 CI。
+同 HEAD 的 CI 尚未全綠、GitHub 查詢／PR 身分格式錯誤時也停止，不顯示 ship，
+不得 fallback 到 detect SHA 或最新 HEAD。
+
 顯示給 user（第二行固定揭露 captured identity；有 `[EXEMPT]`／`[WARN] red-first:` 時列出原文）。
 code-review 有任何 finding 時 Step 3 已轉 BLOCKED，不會走到這裡，所以第一行固定寫「無 finding」：
 
 ```text
-PR #{{pr_number}} CI 已通過；code review：無 finding。
+PR #{{pr_number}} 的 {{approved_head}} 已通過 CI；code review：無 finding。
 red-first：<result>；原始 HEAD／PR：<captured identity>（不是新 HEAD 的重跑）；待確認：<[EXEMPT] / [WARN] red-first: 原文，沒有則寫「無」>；補充證據（不等於通過）：<另貼的補充 comment，沒有就寫「未附證據」>
-準備 merge：gh pr merge {{pr_number}} --squash --delete-branch
-請確認後手動執行，或輸入 "ship" 確認由 skill 代為執行。
+準備 merge：gh pr merge {{pr_number}} --repo {{repo}} --squash --delete-branch --match-head-commit {{approved_head}}
+請確認此 SHA 後手動執行，或輸入 "ship" 確認由 skill 代為執行。
 ```
 
-若 user 確認後執行：
+收到 ship 後再跑一次同一 `ship-check`。失敗或輸出不是使用者看到的 `{{approved_head}}` 就停止；
+不可把新查到的 SHA 代入舊批准。指令仍帶已核准的 SHA，讓 GitHub 拒絕最後一次查詢之後的推送：
 
 ```bash
-gh pr merge {{pr_number}} --squash --delete-branch
+gh pr merge {{pr_number}} --repo "{{repo}}" --squash --delete-branch --match-head-commit "{{approved_head}}"
 ```
 
-> **若 repo 裝有 protect-push 等 PreToolUse hook 擋下 `gh pr merge`**：skill 無法代跑，
-> 請 user 自行執行 `! gh pr merge {{pr_number}} --squash --delete-branch`，
-> 且需從**主 repo 目錄**執行（linked worktree 內會 `'main' is already used by worktree` 失敗）。
-> user 手動 merge 完成後，繼續執行下方 transition。
+> **若 repo 的 hook 不許 skill 合併**：從主 repo 目錄請使用者執行同一條含 `--repo` 與
+> `--match-head-commit` 的命令，不得省略 SHA。若合併被拒絕，不得刷新 SHA 後直接重試；
+> 重跑 `ship-check`，HEAD 已搬移時依 Step 2 重跑 review／CI。
 
-若成功，transition MERGEABLE → MERGED：
+合併後才執行下方 transition；它會查同一 PR 的 `MERGED`、同一個已審及核可的 HEAD 與
+GitHub merge commit。非零即停止，不進 Step 7；跨 session 同樣可用 Step 1 的 resume 查證，
+不重發 merge。排入 merge queue 或 gh 回 exit 0 不表示已合併；遇到要求 merge queue 的 repo
+停在此處交人處理，不變更合併指令以跳過 HEAD 條件。
 
 ```bash
 pr-orchestrator transition --pr {{pr_number}} --to MERGED --reason "user confirmed merge" --repo-root "$REPO_ROOT"
@@ -404,8 +441,8 @@ FAILED（terminal）
 
 | 問題 | 修復方式 |
 |------|---------|
-| `[FAIL] 缺少 pr-orchestrator`（exit 1） | 執行 `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"` |
-| `[FAIL] 已安裝的 pr-orchestrator 缺少 --repo-root`（exit 2） | 版本過舊。執行 `uv tool install --force "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"`；帶 `--force` 是因為它在「已安裝」與「未安裝」兩種狀態下都成立，不需要先判斷目前狀態 |
+| `[FAIL] 缺少 pr-orchestrator`（exit 1） | 依探針指定的可用來源安裝；舊版 CLI 不支援 SHA 綁定 |
+| `[FAIL] 已安裝的 pr-orchestrator 缺少 --repo-root` 或 SHA 綁定介面（exit 2） | 依診斷的可用版本或固定 commit 升級，再重跑 Step 0 |
 | `[FAIL] pr-orchestrator <sub> --help 無法執行`（exit 2） | 安裝損毀，非版本問題。同樣以 `--force` 重裝；若仍失敗，先 `uv tool uninstall yibi-stack` 再安裝 |
 | bash 回報 `/scripts/check-cli-capability.sh: No such file or directory`（exit 127） | 載入目錄沒有被代入。重新載入 skill，或從載入訊息的 Skill directory 取得絕對路徑，代入 `${CLAUDE_SKILL_DIR}` 後再執行 |
 | `分支沒有對應的 open PR` | 先 `gh pr create` 建立 PR |
