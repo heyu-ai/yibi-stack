@@ -204,7 +204,8 @@ then per available voice: `codex-r1-stage1.sh` / `codex-r1-stage2.sh` (Codex), `
 `agy-r1-stage2.sh` (agy), the 4 `pr-review-toolkit` subagents (Claude), and for R2
 `codex-r2.sh` / `agy-r2.sh`. Read each voice's JSON → render compact `<voice>-r{1,2}.md` with
 the current attempt creation identity and Review scope. `agy-r1-stage1.sh` / `agy-r2.sh` exit 3 means
-the organization admin policy blocked shell tools even after the helper's automatic no-shell re-run:
+the organization admin policy still blocked a tool (shell, or a file read outside the workspace) after the
+helper's automatic no-shell re-run, so agy was already called twice:
 mark agy unavailable without re-running (see `/pr-cycle-deep` Step 3.2). Preserve exact execution failures by phase;
 R1 exhaustion stops for explicit approval, whereas R2 failures do not erase valid R1 participation.
 

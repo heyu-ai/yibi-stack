@@ -60,10 +60,15 @@ assert (workspace / 'escape').read_text() == 'committed seed\n'
 assert (workspace / 'seed.txt').stat().st_nlink == 1
 assert not (workspace / 'seed.txt').samefile(pathlib.Path(os.environ['SOURCE']) / 'seed.txt')
 assert subprocess.check_output(['./explore.sh'], text=True).strip() == 'exploration works'
+mode = os.environ.get('MODE', 'success')
+# 無 shell guard 必須把讀檔範圍釘在 workspace 根目錄：同一份 policy 對根目錄外的讀檔一樣要求
+# 人工核准（headless 等同拒絕）。
+no_shell = '[ADMIN POLICY' in prompt and str(workspace) in prompt
 # Auth is usable without copying old conversations or bulk cache.
 home = pathlib.Path.home()
-# A no-shell re-run shares the private home, so it sees the first call's refreshed copy.
-assert (home / '.gemini/oauth_creds.json').read_text() in ('fake-auth', 'refreshed-private-auth')
+# 無 shell 重跑共用同一個私有 HOME，所以只有帶 guard 的那次呼叫會看到第一次呼叫更新過的憑證。
+expected_auth = ('fake-auth', 'refreshed-private-auth') if no_shell else ('fake-auth',)
+assert (home / '.gemini/oauth_creds.json').read_text() in expected_auth
 assert (home / '.gemini/antigravity-cli/cache/onboarding.json').is_file()
 assert not (home / '.gemini/antigravity-cli/conversations/old.db').exists()
 assert not (home / '.gemini/antigravity-cli/cache/old-cache.bin').exists()
@@ -104,20 +109,21 @@ child = subprocess.run([sys.executable, '-c',
 assert child.returncode != 0
 report = {'workspace': str(workspace), 'scratch': os.environ['TMPDIR'], 'blocked': blocked}
 pathlib.Path(flag('--log-file')).write_text(json.dumps(report))
-mode = os.environ.get('MODE', 'success')
-# Admin-policy modes mimic agy 1.5.25 on an enterprise backend: the shell tool is soft-denied,
-# the log records why, and the terminal result is empty. 'policy' recovers only when the
-# prompt carries the no-shell guard; the other modes stay denied.
-# The guard must also pin reads to the workspace root: the same policy asks (= denies, headless)
-# for any read outside it.
-no_shell = '[ADMIN POLICY' in prompt and str(workspace) in prompt
-if mode in ('policy', 'policy-stuck', 'softdeny-only'):
+# admin policy 系列模式模擬企業版後端上的 agy 1.5.25：shell 工具被 soft-deny、log 記下原因、
+# 終端 result 回答為空。'policy' 只在 prompt 帶無 shell guard 時恢復；'policy-stuck' 與
+# 'softdeny-only' 一直被擋；'policy-then-quota'／'policy-then-crash' 的無 shell 重跑改以
+# 額度耗盡（exit 3）／崩潰（exit 7）結束，log 裡不含任何 policy 字串。
+policy_modes = ('policy', 'policy-stuck', 'softdeny-only', 'policy-then-quota', 'policy-then-crash')
+if mode in policy_modes:
     with open(flag('--log-file'), 'a') as handle:
         handle.write('\nprint-timeout=' + flag('--print-timeout') + '\n')
-if mode == 'quota':
+if mode == 'quota' or (mode == 'policy-then-quota' and no_shell):
     print('error: Quota pool exhausted.', file=sys.stderr)
     sys.exit(3)
-if mode in ('policy', 'policy-stuck', 'softdeny-only') and not (mode == 'policy' and no_shell):
+if mode == 'policy-then-crash' and no_shell:
+    print('error: reviewer crashed', file=sys.stderr)
+    sys.exit(7)
+if mode in policy_modes and not (mode == 'policy' and no_shell):
     time.sleep(float(os.environ.get('POLICY_DELAY', '0')))
     denial = ['Print mode: soft-denying tool confirmation "Bash" at step 2']
     if mode != 'softdeny-only':
@@ -290,8 +296,8 @@ RERUN_SEPARATOR = "===== agy no-shell re-run ====="
 
 
 def stage_logs(fixture: dict, stage: str) -> tuple[str, str]:
-    """回傳（stage stderr log, agy log）；stderr log 名稱由 raw 名稱推得。"""
-    _, raw_name, log_name = STAGES[stage]
+    """回傳（stage stderr log, agy log）；stderr log 名稱依 stage 對照固定檔名。"""
+    _, _, log_name = STAGES[stage]
     stderr_name = {"r1": "gemini-r1.stage1.log", "r2": "gemini-r2.log"}[stage]
     review = fixture["review"]
     return (review / stderr_name).read_text(), (review / log_name).read_text()
@@ -305,7 +311,9 @@ def test_admin_policy_denial_reruns_once_in_no_shell_mode(isolated_repo: dict, s
     assert result.returncode == 0, result.stderr
     stderr_log, agy_log = stage_logs(isolated_repo, stage)
     assert "改用無 shell（只讀檔）模式重跑一次" in stderr_log
-    assert "本次 review 在無 shell 模式產出" in stderr_log
+    assert "[WARN] 本次 review 在無 shell 模式產出" in stderr_log
+    # 重跑的診斷前面有分隔線，第一次嘗試的 [FAIL] 看得出來是第一次的。
+    assert stderr_log.count(RERUN_SEPARATOR) == 1
     # 兩次嘗試的 agy log 都保留：第一次的 denial 證據在分隔線之前。
     assert agy_log.count(RERUN_SEPARATOR) == 1
     assert "admin policy" in agy_log.split(RERUN_SEPARATOR)[0]
@@ -324,21 +332,83 @@ def test_admin_policy_still_blocking_exits_3_without_third_call(
     assert result.returncode == 3, result.stderr
     stderr_log, agy_log = stage_logs(isolated_repo, stage)
     assert "標成 unavailable" in stderr_log
+    # 重跑的 stderr 要保留：分隔線只出現一次，兩次嘗試各自的空回答診斷都在。
+    assert stderr_log.count(RERUN_SEPARATOR) == 1
+    assert stderr_log.count("終端 result 回答為空") == 2
     assert agy_log.count(RERUN_SEPARATOR) == 1
     assert agy_log.count("admin policy") == 2
     assert_preserved(isolated_repo)
 
 
-def test_no_shell_rerun_uses_only_remaining_budget(isolated_repo: dict) -> None:
-    """重跑的 --print-timeout 是扣掉第一次耗時後的剩餘預算，不是再給一次完整預算。"""
+@pytest.mark.parametrize("stage", STAGES)
+def test_admin_policy_rerun_native_exit_3_is_general_failure(
+    isolated_repo: dict, stage: str
+) -> None:
+    """無 shell 重跑以 agy 自己的 exit 3（額度耗盡）結束時回 1，不能當成 admin policy 的 3。"""
     require_isolation()
-    result = run_stage(isolated_repo, "r1", MODE="policy", POLICY_DELAY="3")
+    result = run_stage(isolated_repo, stage, MODE="policy-then-quota")
+    assert result.returncode == 1, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, stage)
+    assert "標成 unavailable" not in stderr_log
+    assert agy_log.count(RERUN_SEPARATOR) == 1
+    assert_preserved(isolated_repo)
+
+
+@pytest.mark.parametrize("stage", STAGES)
+def test_admin_policy_rerun_other_failure_keeps_its_exit_code(
+    isolated_repo: dict, stage: str
+) -> None:
+    """無 shell 重跑因非 policy 原因失敗時，保留它自己的退出碼，不回 exit 3。"""
+    require_isolation()
+    result = run_stage(isolated_repo, stage, MODE="policy-then-crash")
+    assert result.returncode == 7, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, stage)
+    assert "標成 unavailable" not in stderr_log
+    assert agy_log.count(RERUN_SEPARATOR) == 1
+    assert_preserved(isolated_repo)
+
+
+def test_admin_policy_without_budget_for_rerun_exits_124(isolated_repo: dict) -> None:
+    """剩餘預算不足以重跑時回 124、不呼叫第二次，也不宣稱要重跑；exit 3 只留給真的重跑過的情況。"""
+    require_isolation()
+    # 預算 8 秒、第一次呼叫睡 3 秒：8 - ceil(>3) - 5 < 1。第一次呼叫的 print timeout 是完整的
+    # 8 秒，所以不會被砍。
+    result = run_stage(
+        isolated_repo, "r1", MODE="policy", POLICY_DELAY="3", AGY_PRINT_TIMEOUT_SECS="8"
+    )
+    assert result.returncode == 124, result.stderr
+    stderr_log, agy_log = stage_logs(isolated_repo, "r1")
+    assert "預算不足" in stderr_log
+    assert "重跑一次" not in stderr_log
+    assert RERUN_SEPARATOR not in agy_log
+    assert agy_log.count("print-timeout=") == 1
+    assert_preserved(isolated_repo)
+
+
+def test_no_shell_rerun_uses_only_remaining_budget(isolated_repo: dict) -> None:
+    """重跑的 --print-timeout 是扣掉總耗時（含 agy 啟動前的準備）與安全邊際後的剩餘預算。"""
+    require_isolation()
+    # 用延遲的 sandbox 啟動器讓第一次沙箱探測（agy 啟動前的準備）多花 2 秒，第一次 agy 呼叫
+    # 再睡 2 秒：總耗時 > 4 秒，所以重跑預算 <= 20 - 5 - 5 = 10。只從 agy 啟動才開始計時，
+    # 或不扣安全邊際，都會超過 10。
+    name = "sandbox-exec" if sys.platform == "darwin" else "bwrap"
+    real_backend = shutil.which(name)
+    assert real_backend is not None
+    marker = isolated_repo["tmp"] / "setup-delayed"
+    backend = isolated_repo["bin"] / name
+    backend.write_text(
+        f'#!/bin/sh\nif [ ! -e "{marker}" ]; then : > "{marker}"; sleep 2; fi\n'
+        f'exec "{real_backend}" "$@"\n'
+    )
+    backend.chmod(0o755)
+    result = run_stage(isolated_repo, "r1", MODE="policy", POLICY_DELAY="2")
     assert result.returncode == 0, result.stderr
+    assert marker.exists()
     _, agy_log = stage_logs(isolated_repo, "r1")
     first, rerun = agy_log.split(RERUN_SEPARATOR)
     assert "print-timeout=20s" in first
     budget = int(rerun.split("print-timeout=")[1].split("s")[0])
-    assert 1 <= budget <= 17, budget
+    assert 1 <= budget <= 10, budget
 
 
 @pytest.mark.parametrize("stage", STAGES)

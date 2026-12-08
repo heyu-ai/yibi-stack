@@ -27,7 +27,8 @@
 # 理由與實測見 agy_isolate.py 的 ADMIN_POLICY_MARKER 註解。
 #
 # 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
-# 3 組織 admin policy 擋下 shell，無 shell 重跑仍失敗（直接標 unavailable，不要重跑）；
+# 3 組織 admin policy 擋下工具，helper 已呼叫 agy 兩次（第一次被擋、無 shell 重跑後仍有工具
+# 被擋：shell，或讀取 workspace 以外的檔案），直接標 unavailable，不要重跑；
 # 其他非零為其餘失敗（每種失敗都附 [FAIL] stderr 訊息）。
 
 set -euo pipefail
@@ -111,6 +112,12 @@ POST_TREE=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain)
 if [ "$PRE_TREE" != "$POST_TREE" ]; then
     echo "[WARN] agy 在 review 階段改動了工作樹（review 應唯讀）；請稽核以下變更並在採用前 revert 非預期編輯：" >&2
     git status --short >&2
+fi
+
+# admin policy 的 exit 3 要在 timeout 檢查之前處理：policy 被擋的結果不能被改寫成 124。
+if [ "$AGY_EXIT" -eq 3 ]; then
+    echo "[FAIL] agy R2 被組織 admin policy 擋下（exit 3，無 shell 重跑後仍有工具被拒），請查看 ${REVIEW_DIR}/gemini-r2.log；直接把 agy 標成 unavailable，不要重跑" >&2
+    exit 3
 fi
 
 # issue #443：逾時判定必須在「輸出空白」檢查之前，否則卡在 429 重試而逾時的空輸出會被誤報成
