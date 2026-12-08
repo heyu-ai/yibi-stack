@@ -98,11 +98,13 @@ def live_review_snapshot(
         if response.get("errors"):
             raise ValueError("GitHub 回報 GraphQL errors")
         pr = response["data"]["repository"]["pullRequest"]
+        number = pr["number"]
         head = _sha(pr["headRefOid"])
         state = pr["state"]
         if (
-            type(pr["number"]) is not int
-            or pr["number"] != pr_number
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or number != pr_number
             or head is None
             or state not in ("OPEN", "CLOSED", "MERGED")
         ):
