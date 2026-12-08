@@ -32,6 +32,7 @@ def write_review_manifest(state: OrchestratorState) -> Path:
 ## Context
 - Branch: `{branch}`
 - Base: `{base}`
+- Review HEAD: `{state.head_sha}`
 - State: `{state.current_state}`
 
 ## Parallel Tasks (launch all three in a SINGLE message)
@@ -39,9 +40,9 @@ def write_review_manifest(state: OrchestratorState) -> Path:
 ### 1. code-review
 subagent_type: pr-review-toolkit:code-reviewer
 prompt: |
-  Review PR #{pr} (branch `{branch}` → `{base}`).
+  Review PR #{pr} (branch `{branch}` → `{base}`) at `{state.head_sha}` only.
+  Read that snapshot; if the target has moved, stop and report drift instead of reviewing a new SHA.
   Focus on: logic errors, silent failures, test coverage gaps, security issues.
-  Run `gh pr diff {pr}` to get the diff.
   Write findings to a structured review summary.
 
 ### 2. ci-monitor
@@ -64,13 +65,8 @@ prompt: |
 ## Instructions for /pr-cycle-fast skill
 1. Launch all three subagents above in the SAME message (parallel dispatch).
 2. Collect all three results before advancing the state machine.
-3. On code review + CI + conflict check all complete, run in order:
-   ```bash
-   uv run python -m tasks.pr_orchestrator transition --pr {pr} --to REVIEW_DONE \
-       --reason "review subagents completed" --repo-root "$REPO_ROOT"
-   uv run python -m tasks.pr_orchestrator transition --pr {pr} --to CI_WAIT \
-       --reason "awaiting CI" --repo-root "$REPO_ROOT"
-   ```
+3. Follow Step 3 of pr-cycle-fast: verify the original snapshot after review,
+   then record REVIEW_DONE with that same --review-head only when there are no findings.
 """
     p = manifest_path(state.repo, pr)
     p.parent.mkdir(parents=True, exist_ok=True)

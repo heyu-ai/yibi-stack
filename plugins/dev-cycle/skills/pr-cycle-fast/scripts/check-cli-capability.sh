@@ -17,10 +17,10 @@ set -euo pipefail
 
 # 與 SKILL.md 中實際帶 --repo-root 的子指令一致；
 # scripts/tests/test_pr_cycle_fast_capability.py 會斷言兩者不漂移。
-SUBCOMMANDS=(detect resume status transition write-manifest log-view auto-fix)
+SUBCOMMANDS=(detect resume status transition write-manifest log-view auto-fix ship-check)
 
-INSTALL_CMD='uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"'
-UPGRADE_CMD='uv tool install --force "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"'
+INSTALL_CMD='uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"'
+UPGRADE_CMD='uv tool install --force "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"'
 
 if ! command -v pr-orchestrator >/dev/null 2>&1; then
   echo "[FAIL] 缺少 pr-orchestrator，請執行：${INSTALL_CMD}" >&2
@@ -28,15 +28,23 @@ if ! command -v pr-orchestrator >/dev/null 2>&1; then
 fi
 
 MISSING=()
+TRANSITION_HELP=""
 
 for sub in "${SUBCOMMANDS[@]}"; do
   # 分辨「跑不起來」與「跑得起來但沒有這個 flag」——前者不可當成後者，否則
   # 一個壞掉的安裝會被誤報成「版本過舊」，把使用者導向錯誤的修法。
   if ! HELP_TEXT=$(pr-orchestrator "${sub}" --help 2>&1); then
+    if [ "${sub}" = ship-check ] && [[ "${HELP_TEXT}" == *"No such command 'ship-check'."* ]]; then
+      echo "[FAIL] 已安裝的 pr-orchestrator 缺少 ship-check。請升級：${UPGRADE_CMD}" >&2
+      exit 2
+    fi
     echo "[FAIL] pr-orchestrator ${sub} --help 無法執行，安裝可能損毀：" >&2
     echo "${HELP_TEXT}" >&2
     echo "       重裝：${UPGRADE_CMD}" >&2
     exit 2
+  fi
+  if [ "${sub}" = transition ]; then
+    TRANSITION_HELP="${HELP_TEXT}"
   fi
   # 精確比對整個選項 token，不用子字串：`*--repo-root*` glob 會把 `--repo-root-dir` /
   # `--repo-root-old` 等其他選項誤認為 --repo-root（mob review F1，Codex 抓、lead 實測確認可達）。
@@ -51,6 +59,11 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
   echo "       本 skill 每個步驟都以 --repo-root 指定目標 repo；缺少它會在 workflow" >&2
   echo "       跑到一半才以 exit 2 浮現（issue #333）。" >&2
   echo "       請升級：${UPGRADE_CMD}" >&2
+  exit 2
+fi
+
+if ! printf '%s\n' "${TRANSITION_HELP}" | grep -qE -- '(^|[[:space:]])--review-head([[:space:]]|=|$)'; then
+  echo "[FAIL] pr-orchestrator transition 缺少 --review-head。請升級：${UPGRADE_CMD}" >&2
   exit 2
 fi
 

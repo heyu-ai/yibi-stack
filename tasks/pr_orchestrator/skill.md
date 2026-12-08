@@ -16,7 +16,8 @@ uv run python -m tasks.pr_orchestrator <command> [options]
 | Command | 說明 |
 |---------|------|
 | `detect [--pr N] [--branch B]` | 偵測 PR，建立初始 state file |
-| `transition --pr N --to STATE [--reason R]` | 手動觸發 state transition |
+| `transition --pr N --to STATE [--reason R]` | `REVIEW_DONE` 須帶 Step 3.0 的 `--review-head SHA`；回到 `DETECTED` 從 GitHub 刷新 HEAD |
+| `ship-check --pr N` | 只在遠端 HEAD 與已審 SHA 一致且該 commit 的 CI 全綠時輸出 SHA；HEAD 漂移或缺審查證據時轉 `BLOCKED` |
 | `status [--pr N]` | 顯示 state JSON |
 | `resume [--pr N]` | 顯示 resume 指引與 blockers |
 | `log-view [--pr N]` | 顯示 transition JSONL log |

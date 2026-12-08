@@ -1823,15 +1823,19 @@ git ls-remote --tags origin 'refs/tags/v<TAG_VERSION>'
 
 ---
 
+最後執行合併前，依 Step 10 再跑 pre-merge gate 與 `review_checkpoint.py resume`。仍在
+Step 10 才使用 checkpoint 回傳的 `head` 作為 `{{checkpoint_head}}`；不得改用新查到但未核准的
+HEAD。把這個 SHA 帶入 GitHub 的合併條件，涵蓋最後一次檢查與合併之間的競態：
+
 ```bash
-gh pr merge "{{pr_number}}" --squash --delete-branch
+gh pr merge "{{pr_number}}" --squash --delete-branch --match-head-commit "{{checkpoint_head}}"
 ```
 
 > **If a protect-push (or similar) PreToolUse hook blocks `gh pr merge`**: the agent cannot
 > merge in such repos. Ask the user to run it themselves:
-> `! gh pr merge {{pr_number}} --squash --delete-branch` — and from the **main repo
-> directory**, not a linked worktree (worktree merge fails with
-> `'main' is already used by worktree`).
+> `! gh pr merge {{pr_number}} --squash --delete-branch --match-head-commit {{checkpoint_head}}`
+> — from the **main repo directory**, not a linked worktree. If GitHub rejects the SHA, return to the
+> checkpoint; never retry with a newly observed HEAD or omit `--match-head-commit`.
 
 ```bash
 gh pr view "{{pr_number}}" --json state,mergeCommit -q 'select(.state == "MERGED") | .mergeCommit.oid // empty'

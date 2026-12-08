@@ -58,7 +58,7 @@ def _script_subcommands() -> set[str]:
 class TestCapabilityProbe:
     def test_clicap_dt_001_passes_when_flag_present(self, tmp_path: Path) -> None:
         """CLICAP-DT-001: 每個子指令的 --help 都含 --repo-root 時 exit 0（正向對照）"""
-        _write_stub(tmp_path / "bin", 'echo "  --repo-root TEXT  repo 根目錄"')
+        _write_stub(tmp_path / "bin", 'printf "%s\\n" "  --repo-root TEXT" "  --review-head TEXT"')
         result = _run(tmp_path / "bin")
         assert result.returncode == 0, result.stderr
         assert "[OK]" in result.stdout
@@ -123,6 +123,28 @@ class TestCapabilityProbe:
         # 用 stale branch 實際會印的 `缺少 --repo-root`：刪掉 help-failure 分支的 exit 2 會讓
         # 所有子指令 fall-through 到 stale 分支印出此訊息，此斷言即翻紅、擋住 branch-collapse 突變。
         assert "缺少 --repo-root" not in result.stderr
+
+    @pytest.mark.parametrize(
+        ("variant", "missing"),
+        [
+            (
+                "ship-check) echo \"Error: No such command 'ship-check'.\" >&2; exit 2 ;;",
+                "ship-check",
+            ),
+            ('transition) echo "  --repo-root TEXT --review-head-old TEXT" ;;', "--review-head"),
+        ],
+    )
+    def test_clicap_dt_008_refuses_unbound_ship_cli(
+        self, tmp_path: Path, variant: str, missing: str
+    ) -> None:
+        """CLI 有舊 lifecycle 介面但不能綁定 ship SHA 時，必須指名需要升級的能力。"""
+        _write_stub(
+            tmp_path / "bin",
+            f'case "$1" in\n{variant}\n*) echo "  --repo-root TEXT --review-head TEXT" ;;\nesac',
+        )
+        result = _run(tmp_path / "bin")
+        assert result.returncode == 2
+        assert missing in result.stderr and "請升級" in result.stderr
 
 
 class TestNoDrift:

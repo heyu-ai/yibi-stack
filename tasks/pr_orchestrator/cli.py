@@ -7,6 +7,7 @@ import os
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
+from typing import NoReturn
 
 import click
 from pydantic import ValidationError
@@ -60,10 +61,13 @@ def _resolve_repo_slug(repo_root: Path | None = None) -> str:
 def _load_state(repo: str, pr_number: int) -> OrchestratorState:
     """讀取並驗證 state 檔；失敗時拋出 RuntimeError。"""
     try:
-        return OrchestratorState.model_validate(load_state_file(repo, pr_number))
+        state = OrchestratorState.model_validate(load_state_file(repo, pr_number))
     except ValidationError as e:
         p = state_path(repo, pr_number)
         raise RuntimeError(f"PR #{pr_number} state 檔損壞，請檢查 {p} 後重新執行 detect") from e
+    if state.pr_number != pr_number:
+        raise RuntimeError(f"PR #{pr_number} state 檔的 PR 編號不符")
+    return state
 
 
 def _require_repo(repo_root: Path | None = None) -> str:
@@ -76,6 +80,17 @@ def _require_repo(repo_root: Path | None = None) -> str:
         )
         raise SystemExit(1)
     return repo
+
+
+def _fail(message: str) -> NoReturn:
+    click.echo(f"[FAIL] {message}", err=True)
+    raise SystemExit(1)
+
+
+def _record_transition(state: OrchestratorState) -> None:
+    persist_state(state)
+    last = state.transitions[-1]
+    olog.append(state.repo, state.pr_number, last.from_state, last.to_state, last.reason)
 
 
 @click.group()
@@ -219,40 +234,84 @@ def auto_fix_cmd(pr_number: int, repo_root_str: str | None) -> None:
 @click.option("--pr", "pr_number", required=True, type=int)
 @click.option("--to", "to_state", required=True, type=click.Choice([s.value for s in PRState]))
 @click.option("--reason", default="", help="transition 原因說明")
+@click.option("--review-head", help="Step 3.0 實際受審的完整 SHA；REVIEW_DONE 必填")
 @click.option("--repo-root", "repo_root_str", default=None, help="repo 根目錄（留空用 cwd）")
-def transition(pr_number: int, to_state: str, reason: str, repo_root_str: str | None) -> None:
+def transition(
+    pr_number: int,
+    to_state: str,
+    reason: str,
+    review_head: str | None,
+    repo_root_str: str | None,
+) -> None:
     """手動觸發 state transition（供 skill 在動作完成後呼叫）。
 
     transitioning to CLEANED 同時觸發 state 歸檔至 ~/.claude/pr_orchestrator/<repo>/
     """
+    from .detector import live_review_snapshot
     from .service import transition as svc_transition
 
-    repo = _require_repo(Path(repo_root_str) if repo_root_str else None)
-    try:
-        state = _load_state(repo, pr_number)
-    except RuntimeError as e:
-        click.echo(f"[FAIL] {e}", err=True)
-        raise SystemExit(1) from None
-
+    repo_root = Path(repo_root_str) if repo_root_str else None
+    repo = _require_repo(repo_root)
     to = PRState(to_state)
     try:
-        state = svc_transition(state, to, reason=reason)
-    except ValueError as e:
-        click.echo(f"[FAIL] {e}", err=True)
-        raise SystemExit(1) from None
-
-    try:
-        persist_state(state)
-    except RuntimeError as e:
-        click.echo(f"[FAIL] State 儲存失敗：{e}", err=True)
-        raise SystemExit(1) from None
-
-    t = state.transitions[-1]
-    olog.append(repo, pr_number, t.from_state, to_state, reason)
-    click.echo(f"[ok] PR #{pr_number}: {t.from_state} -> {to_state}")
+        state = svc_transition(_load_state(repo, pr_number), to, reason=reason)
+        if to == PRState.REVIEW_DONE:
+            if not review_head or review_head != state.head_sha:
+                raise ValueError("REVIEW_DONE 需要與本輪基準相同的 Step 3.0 --review-head")
+            live_head, _ = live_review_snapshot(repo, pr_number, cwd=repo_root)
+            if review_head != live_head:
+                raise ValueError(f"審查期間遠端 HEAD 已變更：{review_head}..{live_head}；請重跑")
+            state = state.model_copy(update={"reviewed_head_sha": review_head})
+        elif to == PRState.DETECTED:
+            live_head, _ = live_review_snapshot(repo, pr_number, cwd=repo_root)
+            state = state.model_copy(
+                update={
+                    "head_sha": live_head,
+                    "reviewed_head_sha": None,
+                    "blockers": [],
+                    "artifacts": state.artifacts.model_copy(update={"spawn_manifest": None}),
+                }
+            )
+        _record_transition(state)
+    except (RuntimeError, ValueError) as e:
+        _fail(str(e))
+    click.echo(f"[ok] PR #{pr_number}: {state.transitions[-1].from_state} -> {to}")
 
     if to == PRState.CLEANED:
         archive_state(state)
+
+
+@cli.command()
+@click.option("--pr", "pr_number", required=True, type=int)
+@click.option("--repo-root", "repo_root_str", default=None, help="repo 根目錄（留空用 cwd）")
+def ship_check(pr_number: int, repo_root_str: str | None) -> None:
+    """確認可合併的 PR 仍在已審 SHA 且該 SHA 的 CI 為綠，輸出該 SHA。"""
+    from .detector import live_review_snapshot
+    from .service import add_blocker
+    from .service import transition as svc_transition
+
+    repo_root = Path(repo_root_str) if repo_root_str else None
+    repo = _require_repo(repo_root)
+    try:
+        state = _load_state(repo, pr_number)
+        if state.current_state != PRState.MERGEABLE:
+            raise ValueError(f"ship-check 需要 MERGEABLE，目前為 {state.current_state}")
+        reviewed = state.reviewed_head_sha
+        if reviewed is None:
+            reason = "缺少已審 SHA；舊 state 的 detect HEAD 不算審查證據"
+        else:
+            live, ci_passed = live_review_snapshot(repo, pr_number, cwd=repo_root, include_ci=True)
+            if live == reviewed:
+                if not ci_passed:
+                    raise ValueError(f"已審 HEAD {reviewed} 的 CI 未全綠或缺少結果")
+                click.echo(reviewed)
+                return
+            reason = f"head moved after review: {reviewed}..{live}"
+        state = add_blocker(state, reason, "回到 DETECTED，對新 HEAD 重做 review 與 CI")
+        _record_transition(svc_transition(state, PRState.BLOCKED, reason=reason))
+    except (RuntimeError, ValueError) as e:
+        _fail(str(e))
+    _fail(f"{reason}；已轉 BLOCKED，請重跑 review 與 CI")
 
 
 @cli.command()
@@ -313,20 +372,17 @@ def _next_command_hint(state: OrchestratorState) -> str:
     """根據 current_state 回傳 skill 應執行的下一個 CLI 指令提示。"""
     pr = state.pr_number
     mapping = {
-        PRState.DETECTED: f"transition --pr {pr} --to REVIEWING",
+        PRState.DETECTED: "先執行 Step 3.0 snapshot preflight，再進 REVIEWING",
         PRState.REVIEWING: (
-            f"write-manifest --pr {pr}  "
-            "(然後 dispatch subagents；code-review 無 finding 才 transition --to REVIEW_DONE，"
-            "否則 transition --to BLOCKED)"
+            "(先依 Step 3.0 核對本輪 SHA，dispatch 後無 finding 才帶 --review-head "
+            "transition --to REVIEW_DONE，否則 transition --to BLOCKED)"
         ),
         PRState.REVIEW_DONE: f"transition --pr {pr} --to CI_WAIT",
         PRState.CI_WAIT: f"(等待 CI) → 失敗時 transition --pr {pr} --to AUTO_FIX",
         PRState.AUTO_FIX: f"auto-fix --pr {pr}",
         PRState.CI_PASS: f"transition --pr {pr} --to MERGEABLE",
         PRState.CONFLICT: f"（手動解 conflict 後）transition --pr {pr} --to BLOCKED",
-        PRState.MERGEABLE: (
-            f"（user 確認後 gh pr merge --squash）→ transition --pr {pr} --to MERGED"
-        ),
+        PRState.MERGEABLE: (f"先執行 ship-check --pr {pr}；只可合併該命令核可的 SHA"),
         PRState.MERGED: f"transition --pr {pr} --to RETRO_DONE  (完成 /pr-retro 後)",
         PRState.RETRO_DONE: f"transition --pr {pr} --to CLEANED",
         PRState.BLOCKED: f"（排除 blocker 後）transition --pr {pr} --to DETECTED",

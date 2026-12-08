@@ -23,6 +23,68 @@ def _gh(args: list[str], cwd: Path | None = None) -> str:
     return result.stdout.strip()
 
 
+_REVIEW_SNAPSHOT_QUERY = """
+query($owner: String!, $name: String!, $pr: Int!, $includeCI: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $pr) {
+      number state headRefOid
+      commits(last: 1) @include(if: $includeCI) {
+        nodes { commit { oid statusCheckRollup { state } } }
+      }
+    }
+  }
+}
+"""
+
+
+def live_review_snapshot(
+    repo: str, pr_number: int, *, cwd: Path | None = None, include_ci: bool = False
+) -> tuple[str, bool]:
+    """Read the OPEN PR head and, if requested, the rollup for that exact commit."""
+    *host, owner, name = repo.rsplit("/", 2)
+    args = [
+        "api",
+        "graphql",
+        "-f",
+        f"query={_REVIEW_SNAPSHOT_QUERY}",
+        "-f",
+        f"owner={owner}",
+        "-f",
+        f"name={name}",
+        "-F",
+        f"pr={pr_number}",
+        "-F",
+        f"includeCI={str(include_ci).lower()}",
+    ]
+    if host:
+        args.extend(("--hostname", host[0]))
+    try:
+        response = json.loads(_gh(args, cwd=cwd))
+        if response.get("errors"):
+            raise ValueError("GitHub 回報 GraphQL errors")
+        pr = response["data"]["repository"]["pullRequest"]
+        head = pr["headRefOid"]
+        if pr["number"] != pr_number or not _re.fullmatch(r"[0-9a-f]{40}", head):
+            raise ValueError("PR 身分或 HEAD 無效")
+        if pr["state"] != "OPEN":
+            raise ValueError(f"PR 狀態為 {pr['state']}，不接受非 OPEN 的 PR")
+        if not include_ci:
+            return head, False
+        (node,) = pr["commits"]["nodes"]
+        commit = node["commit"]
+        rollup = commit["statusCheckRollup"]
+        return head, commit["oid"] == head and rollup is not None and rollup["state"] == "SUCCESS"
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as e:
+        raise RuntimeError(f"無法驗證 PR #{pr_number} 的遠端 HEAD／CI：{e}") from e
+
+
 def pr_for_branch(branch: str, cwd: Path | None = None) -> PRInfo:
     """回傳目前分支對應的 PR；沒有 PR 或有多筆時 raise RuntimeError。
 
