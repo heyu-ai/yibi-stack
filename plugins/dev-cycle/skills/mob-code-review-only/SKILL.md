@@ -147,7 +147,8 @@ python3 ~/.agents/skills/pr-cycle-deep/scripts/review_checkpoint.py verify-voice
 ```
 
 helper 只保存 voice-attempt.json／voice-status.json，不建立可進入 fix／merge 的 lifecycle state。
-read-only 的 re-review pass 固定 1（不要把 debate R2 誤傳 --round 2）；R1 外部全失效 exit 3 必停，
+read-only 的 re-review pass 固定 1（不要把 debate R2 誤傳 --round 2）；R1 外部全失效時
+`review_checkpoint.py` 回 exit 3，此時必停（與下方 agy script 的 exit 3 是不同意思），
 只有人類明確批准才對相同 source 加 --allow-claude-only。retry 必須先重新 begin-attempt，授權不沿用。
 R2 若啟動，在派出前執行同 helper 的 `begin-attempt --phase r2 --read-only`，只選已驗證 R1
 active_voices，完成後 voices 加 `--phase r2 --read-only` 與本次 r2 outcomes；不是重跑 R1 或 lifecycle pass。
@@ -203,10 +204,15 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/setup-review-dir.sh origin/{{base_br
 then per available voice: `codex-r1-stage1.sh` / `codex-r1-stage2.sh` (Codex), `agy-r1-stage1.sh` /
 `agy-r1-stage2.sh` (agy), the 4 `pr-review-toolkit` subagents (Claude), and for R2
 `codex-r2.sh` / `agy-r2.sh`. Read each voice's JSON → render compact `<voice>-r{1,2}.md` with
-the current attempt creation identity and Review scope. `agy-r1-stage1.sh` / `agy-r2.sh` exit 3 means
+the current attempt creation identity and Review scope. Exit 3 from the agy scripts
+`agy-r1-stage1.sh` / `agy-r2.sh` (not from `review_checkpoint.py`) means
 the organization admin policy still blocked a tool (shell, or a file read outside the workspace) after the
 helper's automatic no-shell re-run, so agy was already called twice:
-mark agy unavailable without re-running (see `/pr-cycle-deep` Step 3.2). Preserve exact execution failures by phase;
+mark agy unavailable without re-running (see `/pr-cycle-deep` Step 3.2). Exit 124 from the same scripts
+normally means an agy print timeout, but it is also returned when the admin policy blocked the first call
+and too little budget remained for the no-shell re-run: that case did not time out, carries no
+`print timeout after` marker and quarantines no output; raise `AGY_PRINT_TIMEOUT_SECS` and retry.
+Preserve exact execution failures by phase;
 R1 exhaustion stops for explicit approval, whereas R2 failures do not erase valid R1 participation.
 
 > **Single-voice [Critical] → empirically verify BEFORE writing it into the report.** This matters

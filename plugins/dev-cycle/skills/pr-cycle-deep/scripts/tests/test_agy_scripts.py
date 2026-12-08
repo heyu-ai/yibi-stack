@@ -893,3 +893,56 @@ class TestPrintTimeoutDetection:
         assert result.returncode == 2, f"{name}/{budget}: {result.stderr}"
         assert "AGY_PRINT_TIMEOUT_SECS" in result.stderr
         assert not argv_capture.exists(), f"{name}/{budget}: agy was invoked"
+
+
+# --------------------------------------------------------------------------- #
+# Admin policy 的 exit 3 必須先於 timeout 檢查（issue #695）
+# --------------------------------------------------------------------------- #
+
+# 取代 agy_isolate.py 的 stub：先輸出半截 review，耗時超過 1 秒預算後回 exit 3。
+# 兩個條件同時成立，才分得出 wrapper 是「先處理 exit 3」還是「先做 timeout 檢查」：
+# 只在預算內完成的測試，拿掉這個順序後一樣會落到 exit "$AGY_EXIT" 得到 3。
+_POLICY_EXIT_3_STUB = (
+    "import sys\n"
+    "import time\n"
+    "sys.stdout.write('## Verdict\\nLGTM seed.txt (partial')\n"
+    "sys.stdout.flush()\n"
+    "time.sleep(2)\n"
+    "sys.exit(3)\n"
+)
+_POLICY_WRAPPERS = {"r1": "agy-r1-stage1.sh", "r2": "agy-r2.sh"}
+
+
+@pytest.mark.parametrize("stage", sorted(_POLICY_WRAPPERS))
+def test_wrapper_admin_policy_exit_3_wins_over_timeout(
+    stage: str, agy_runtime_env: dict[str, object], tmp_path: Path
+) -> None:
+    """helper 回 exit 3 且耗時超過預算時，wrapper 仍回 3，不改寫成 124、不隔離輸出。"""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    copied = 0
+    for src in SCRIPTS_DIR.iterdir():
+        if src.is_file() and src.suffix in (".sh", ".py"):
+            shutil.copy2(src, scripts / src.name)
+            copied += 1
+    assert copied > 0, "沒有複製到任何 script，副本 runtime 不成立"
+    (scripts / "agy_isolate.py").write_text(_POLICY_EXIT_3_STUB, encoding="utf-8")
+    wrapper = scripts / _POLICY_WRAPPERS[stage]
+    assert wrapper.is_file(), f"副本缺少 {wrapper.name}"
+
+    env = dict(agy_runtime_env["env"])  # type: ignore[call-overload]
+    env["AGY_PRINT_TIMEOUT_SECS"] = "1"
+    result = subprocess.run(  # nosec B603
+        ["bash", str(wrapper)],
+        cwd=str(agy_runtime_env["repo"]),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 3, f"{stage}: rc={result.returncode} stderr={result.stderr!r}"
+    assert "標成 unavailable" in result.stderr, result.stderr
+    review = Path(str(agy_runtime_env["repo"])) / ".pr-review"
+    partials = list(review.glob("*.timeout-partial*"))
+    assert not partials, f"{stage}: exit 3 不應隔離輸出，卻出現 {partials}"
