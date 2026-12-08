@@ -805,6 +805,13 @@ Stage 2 的非零 stream 輸出只進 `gemini-r1.json.tmp`，在 validator／JSO
 bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 ```
 
+> **企業版 admin policy**：agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`）時，
+> 組織 policy 可能把 permission-bypass 旗標蓋回需人工核准，shell 工具在 headless 模式被拒。helper 會自動用
+> 無 shell、只讀 workspace 內檔案的模式重跑一次。`agy-r1-stage1.sh` 與 `agy-r2.sh` 的 exit 3 表示重跑後
+> 仍有工具被組織 policy 擋下（shell，或讀取 workspace 以外的檔案），這次已呼叫 agy 兩次；直接把 agy 標成
+> unavailable，不要整段重跑。剩餘預算不足以重跑時不會回 exit 3，而是 exit 124。exit 0 但 stderr log 有
+> `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice summary 註明這個 voice 沒有 shell 探索能力。
+
 The script pins `--model 'Gemini 3.8 Flash (High)'`. Do not remove the flag: `agy`'s
 auto-select can choose another Gemini tier, and its model list also contains Claude Sonnet/Opus —
 an auto-selected Claude would silently collapse this voice into the same family as the Claude lead,
@@ -856,6 +863,9 @@ Check:
 3. `*-r1-raw.md` < 200 bytes or contains only error message → re-run Stage 1 (native review)
 
 2 consecutive failures → mark that voice as "unavailable for this PR"; preserve its exact failure reason.
+例外：agy script 退出碼 3 代表組織 admin policy 擋下工具，且 helper 自動用無 shell 模式重跑後仍有工具
+被擋（shell，或讀取 workspace 以外的檔案）。這次已呼叫 agy 兩次，直接把 agy 標成 unavailable，不要再重跑 Stage 1（第一次的 shell 被拒必然重現，
+再跑只是多花兩次呼叫賭模型這次遵守 guard）。exit 0 但有無 shell 模式 `[WARN]` 的處理見 Step 3.2 的說明。
 
 `r1-aggregate.md` only references compact versions (`*-r1.md`); **never reference raw versions (`*-r1-raw.md`)**.
 
@@ -1009,7 +1019,8 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r2.sh
 ```
 
 > **Security note**: `agy-r2.sh` uses the same protected HEAD snapshot and private HOME as Stage 1.
-> Its permission-bypass flag permits command exploration inside OS write containment, not source writes.
+> Its permission-bypass flag permits command exploration inside OS write containment, not source writes —
+> unless an organization admin policy overrides it on the enterprise backend (Step 3.2 note; exit 3 handling is the same).
 > Keep the trusted-repo boundary and the per-script allow-list; do not use a bare `Bash(agy:*)`.
 
 Only send to available voices from this pass's active_voices, not cached CODEX_OK / GEMINI_OK.
@@ -1967,6 +1978,7 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Codex detected but auth failed | `codex login`; or `export OPENAI_API_KEY=...` |
 | agy detected but auth failed | Run `agy` to complete OAuth; or `export GEMINI_API_KEY=...` |
 | agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非 timeout 的 R1／R2 診斷片段可能仍留在原檔名，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
+| agy R1／R2 失敗，stderr 含 `no output produced` 字樣（agy 的確切措辭不固定）與 `終端 result 回答為空`，但 script 已帶 permission-bypass 旗標 | 查 `*.agy.log` 有沒有 `Enforcing ToolPermission = request-review (admin policy`：有的話代表 agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`），組織 policy 把 bypass 蓋回需人工核准。helper 會自動用無 shell 模式重跑一次；重跑後仍有工具被擋（shell，或讀取 workspace 以外的檔案）時回 exit 3，這次已呼叫 agy 兩次，直接標 unavailable。不要拿掉 `gcp.project` 來繞過組織 policy；要恢復 shell 探索請找該 GCP project 的管理員調整 terminal command 的 auto-execution policy。 |
 | agy background bash `>` redirect output not updating target file (unverified) | If this occurs: switch to synchronous bash call (without `run_in_background`) |
 | Codex Stage 1 `codex-r1-raw.md` is empty (review missing) | Stage 1 now uses `codex exec ... > codex-r1-raw.md` (stdout); read `$REVIEW_DIR/codex-r1.stage1.log` (stderr) for the error. For the `codex exec \| tee` stages (Stage 2 / R2), `set -o pipefail` keeps `$?` reflecting the failing command in the pipeline (bash/zsh) |
 | Why Stage 1 uses `codex exec`, not `codex review --base` + a guard prompt | `codex review --base` and a positional `[PROMPT]` are mutually exclusive (codex-cli 0.142.5: `the argument '[PROMPT]' cannot be used with '--base <BRANCH>'`), so the skill-hijack guard cannot ride on `codex review`. Stage 1 drives the review through `codex exec` with the guard on stdin instead (issue #194). Do not "fix" it back to `codex review --base` |

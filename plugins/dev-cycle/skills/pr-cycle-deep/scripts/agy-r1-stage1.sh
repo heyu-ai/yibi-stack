@@ -33,6 +33,9 @@
 # 解，只有 --dangerously-skip-permissions，或在 ~/.gemini/antigravity-cli/settings.json 的
 # permissions.allow 補 command(...) 唯讀項，才能讓 sandbox 下的 review 產出。升級 agy 版本
 # 後仍應重新驗證這個結論。
+# 例外：agy 走企業版後端（settings.json 設了 gcp.project）時，組織 admin policy 可能把
+# --dangerously-skip-permissions 蓋回 request-review，shell 工具一樣被 soft-deny。agy_isolate.py
+# 偵測到這個情況會改用無 shell（只讀檔）模式重跑一次；理由與實測見它的 ADMIN_POLICY_MARKER 註解。
 #
 # issue #153：nested worktree 下 agy 無法解析 @file，靜默進入 agentic 模式（wrong-target
 # review / brain-artifact / timeout）。修法：(1) stdin 直接傳完整 prompt 取代 @file，移除
@@ -40,6 +43,8 @@
 # 做 fail-loud 驗證（timeout / agentic narration / 缺 Verdict / 沒提到 changed file）。
 #
 # 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 3 組織 admin policy 擋下工具，helper 已呼叫 agy 兩次（第一次被擋、無 shell 重跑後仍有工具
+# 被擋：shell，或讀取 workspace 以外的檔案），直接標 unavailable，不要重跑；
 # 其他非零為其餘失敗（每種失敗都附 [FAIL] stderr 訊息）。
 
 set -euo pipefail
@@ -134,6 +139,12 @@ POST_TREE=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain)
 if [ "$PRE_TREE" != "$POST_TREE" ]; then
     echo "[WARN] agy 在 review 階段改動了工作樹（review 應唯讀）；請稽核以下變更並在採用前 revert 非預期編輯：" >&2
     git status --short >&2
+fi
+
+# admin policy 的 exit 3 要在 timeout 檢查之前處理：policy 被擋的結果不能被改寫成 124。
+if [ "$AGY_EXIT" -eq 3 ]; then
+    echo "[FAIL] agy R1 Stage 1 被組織 admin policy 擋下（exit 3，無 shell 重跑後仍有工具被拒），請查看 ${REVIEW_DIR}/gemini-r1.stage1.log；直接把 agy 標成 unavailable，不要重跑" >&2
+    exit 3
 fi
 
 # issue #443：逾時判定必須在「輸出空白」檢查之前，否則卡在 429 重試而逾時的空輸出會被誤報成
