@@ -19,12 +19,12 @@ description: 本地開發 Port 分配登錄。查詢/登記/釋放各專案服�
 ```bash
 if ! command -v portman >/dev/null 2>&1; then
   echo '[FAIL] 找不到 portman 指令。請先安裝：' >&2
-  echo '       uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"' >&2
+  echo '       uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"' >&2
   exit 1
 fi
 if ! portman --version; then
   echo '[FAIL] portman 安裝損毀（--version 非零退出）。請重裝：' >&2
-  echo '       uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"' >&2
+  echo '       uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"' >&2
   exit 1
 fi
 if [ -f ~/.agents/ports.json ]; then echo "exists"; else echo "需要初始化"; fi
@@ -118,9 +118,9 @@ REDIS_PORT := $(or $(shell portman get $(PROJECT) redis),$(error [FAIL] $(PROJEC
 
 | 問題 | 解法 |
 |------|------|
-| `找不到 portman 指令` | `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"` |
-| `portman --version` 非零退出（安裝損毀） | `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"` |
-| `portman` 行為與本文件不符（疑似版本落差） | 重裝 `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"`，若仍不符則回報 |
+| `找不到 portman 指令` | `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"` |
+| `portman --version` 非零退出（安裝損毀） | `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"` |
+| `portman` 行為與本文件不符（疑似版本落差） | 重裝 `uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"`，若仍不符則回報 |
 | `Registry 不存在` | 執行 `portman init` 建立**空** registry（不含任何預載專案），再用 `reserve` 登記 |
 | `port 已被佔用` | 先執行 `suggest` 取得可用 port，再 `reserve` |
 | Makefile 整合 | 見下方「Makefile 整合」——**不要**直接用裸的 `$(shell ...)`，它會吞掉失敗 |

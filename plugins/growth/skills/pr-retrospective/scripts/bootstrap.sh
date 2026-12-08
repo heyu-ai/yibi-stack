@@ -43,7 +43,7 @@ if [ -n "$TARGET_REPO" ] && ! [[ "$TARGET_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.
 fi
 
 if ! command -v mycelium >/dev/null 2>&1; then
-  echo '[FAIL] 缺少 mycelium，請執行：uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.25.3"' >&2
+  echo '[FAIL] 缺少 mycelium，請執行：uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"' >&2
   exit 1
 fi
 

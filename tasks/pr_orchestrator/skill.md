@@ -16,10 +16,10 @@ uv run python -m tasks.pr_orchestrator <command> [options]
 | Command | 說明 |
 |---------|------|
 | `detect [--pr N] [--branch B]` | 偵測 PR，建立初始 state file |
-| `transition --pr N --to STATE [--reason R]` | `REVIEW_DONE` 須帶 Step 3.0 的 `--review-head SHA`；回到 `DETECTED` 從 GitHub 刷新 HEAD |
-| `ship-check --pr N` | 只在遠端 HEAD 與已審 SHA 一致且該 commit 的 CI 全綠時輸出 SHA；HEAD 漂移或缺審查證據時轉 `BLOCKED` |
-| `status [--pr N]` | 顯示 state JSON |
-| `resume [--pr N]` | 顯示 resume 指引與 blockers |
+| `transition --pr N --to STATE [--reason R]` | `REVIEW_DONE` 須帶 Step 3.0 的 `--review-head SHA`；回到 `DETECTED` 從 GitHub 刷新 HEAD；`MERGED` 需同一已核可 SHA 的合併收據 |
+| `ship-check --pr N` | 遠端 HEAD 等於已審 SHA 且該 commit CI 全綠時，記錄核可 HEAD 並輸出 SHA；HEAD 漂移或缺審查證據時轉 `BLOCKED` |
+| `status [--pr N]` | 顯示 state JSON，含用於 `gh --repo` 的 `repo_selector`（含 hostname） |
+| `resume [--pr N]` | 顯示 resume 指引與 blockers；若同一核可 HEAD 已合併，核對 GitHub 收據後補記 `MERGED` |
 | `log-view [--pr N]` | 顯示 transition JSONL log |
 | `gc --pr N [--dry-run]` | 清理已完成 PR 的 runtime 暫存 |
 

@@ -7,7 +7,7 @@ import os
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import click
 from pydantic import ValidationError
@@ -24,23 +24,33 @@ from .config import (
 )
 from .models import OrchestratorState, PRState
 
+if TYPE_CHECKING:
+    from .detector import ReviewSnapshot
+
+
+# Shared by local Fast preflight and canonical-source install advice.
+FAST_SHIP_PROTOCOL = "fast-ship-receipt-v1"
+
 
 def _resolve_repo_slug(repo_root: Path | None = None) -> str:
-    """Resolve the target repo slug (owner/name); empty string on failure.
-
-    `gh repo view` with no positional arg IGNORES the GH_REPO env var and
-    resolves the repo from the cwd git remote. When this runs under
-    `uv run --directory <skill_repo>` the cwd is the skill repo, not the target
-    repo, so the slug would be recorded wrong. Honor GH_REPO explicitly first;
-    when it is unset, fall back to `gh repo view` run inside `repo_root` (the
-    target repo checkout) so the cwd-based detection resolves the right repo.
-    """
+    """Resolve the canonical repo; retain the host in Enterprise state keys."""
     repo = os.environ.get("GH_REPO", "").strip()
     if repo:
-        return repo
+        if repo.count("/") == 1 and (host := os.environ.get("GH_HOST", "").strip()):
+            repo = f"{host}/{repo}"
+        return repo.removeprefix("github.com/")
     try:
         r = subprocess.run(  # nosec B603 B607
-            ["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"],
+            [
+                "gh",
+                "repo",
+                "view",
+                "--json",
+                "nameWithOwner,url",
+                "-q",
+                '(.url | split("/")[2]) as $host | if $host == "github.com" then '
+                r'.nameWithOwner else "\($host)/\(.nameWithOwner)" end',
+            ],
             capture_output=True,
             text=True,
             timeout=10,
@@ -93,6 +103,21 @@ def _record_transition(state: OrchestratorState) -> None:
     olog.append(state.repo, state.pr_number, last.from_state, last.to_state, last.reason)
 
 
+def _apply_merge_receipt(state: OrchestratorState, live: ReviewSnapshot) -> OrchestratorState:
+    if (
+        live.state != "MERGED"
+        or live.merge_commit is None
+        or live.head != state.ship_head_sha
+        or live.head != state.reviewed_head_sha
+    ):
+        raise ValueError(
+            "無法記錄 MERGED：需要 GitHub 合併結果，且 HEAD 須等於已審及 ship 核可的 SHA"
+        )
+    return state.model_copy(
+        update={"artifacts": state.artifacts.model_copy(update={"merge_commit": live.merge_commit})}
+    )
+
+
 @click.group()
 def cli() -> None:
     """PR Lifecycle Orchestrator — 自動化 PR 審查、CI 修復、retro 與清理。"""
@@ -126,9 +151,10 @@ def detect(pr_number: int | None, branch: str | None, repo_root_str: str | None)
             click.echo(f"[FAIL] {e}", err=True)
             raise SystemExit(1) from None
 
+    repo = _require_repo(repo_root=repo_root)
     if pr_number is not None:
         try:
-            pr_info = pr_by_number(pr_number, cwd=repo_root)
+            pr_info = pr_by_number(pr_number, cwd=repo_root, repo=repo)
         except RuntimeError as e:
             click.echo(f"[FAIL] {e}", err=True)
             raise SystemExit(1) from None
@@ -138,12 +164,11 @@ def detect(pr_number: int | None, branch: str | None, repo_root_str: str | None)
             click.echo("[FAIL] 無法決定分支（請提供 --branch 或 --pr）", err=True)
             raise SystemExit(1)
         try:
-            pr_info = pr_for_branch(branch, cwd=repo_root)
+            pr_info = pr_for_branch(branch, cwd=repo_root, repo=repo)
         except RuntimeError as e:
             click.echo(f"[FAIL] {e}", err=True)
             raise SystemExit(1) from None
 
-    repo = _require_repo(repo_root=repo_root)
     migrate_flat_state_files()
     existing = state_path(repo, pr_info.number)
     if existing.is_file():
@@ -258,19 +283,24 @@ def transition(
         if to == PRState.REVIEW_DONE:
             if not review_head or review_head != state.head_sha:
                 raise ValueError("REVIEW_DONE 需要與本輪基準相同的 Step 3.0 --review-head")
-            live_head, _ = live_review_snapshot(repo, pr_number, cwd=repo_root)
+            live_head = live_review_snapshot(repo, pr_number, cwd=repo_root).open_head()
             if review_head != live_head:
                 raise ValueError(f"審查期間遠端 HEAD 已變更：{review_head}..{live_head}；請重跑")
             state = state.model_copy(update={"reviewed_head_sha": review_head})
         elif to == PRState.DETECTED:
-            live_head, _ = live_review_snapshot(repo, pr_number, cwd=repo_root)
+            live_head = live_review_snapshot(repo, pr_number, cwd=repo_root).open_head()
             state = state.model_copy(
                 update={
                     "head_sha": live_head,
                     "reviewed_head_sha": None,
+                    "ship_head_sha": None,
                     "blockers": [],
                     "artifacts": state.artifacts.model_copy(update={"spawn_manifest": None}),
                 }
+            )
+        elif to == PRState.MERGED:
+            state = _apply_merge_receipt(
+                state, live_review_snapshot(repo, pr_number, cwd=repo_root)
             )
         _record_transition(state)
     except (RuntimeError, ValueError) as e:
@@ -281,7 +311,7 @@ def transition(
         archive_state(state)
 
 
-@cli.command()
+@cli.command(epilog=f"Protocol: {FAST_SHIP_PROTOCOL}")
 @click.option("--pr", "pr_number", required=True, type=int)
 @click.option("--repo-root", "repo_root_str", default=None, help="repo 根目錄（留空用 cwd）")
 def ship_check(pr_number: int, repo_root_str: str | None) -> None:
@@ -300,13 +330,16 @@ def ship_check(pr_number: int, repo_root_str: str | None) -> None:
         if reviewed is None:
             reason = "缺少已審 SHA；舊 state 的 detect HEAD 不算審查證據"
         else:
-            live, ci_passed = live_review_snapshot(repo, pr_number, cwd=repo_root, include_ci=True)
-            if live == reviewed:
-                if not ci_passed:
+            live = live_review_snapshot(repo, pr_number, cwd=repo_root, reviewed_head=reviewed)
+            live_head = live.open_head()
+            if live_head == reviewed:
+                if not live.ci_passed:
                     raise ValueError(f"已審 HEAD {reviewed} 的 CI 未全綠或缺少結果")
+                if state.ship_head_sha != reviewed:
+                    persist_state(state.model_copy(update={"ship_head_sha": reviewed}))
                 click.echo(reviewed)
                 return
-            reason = f"head moved after review: {reviewed}..{live}"
+            reason = f"head moved after review: {reviewed}..{live_head}"
         state = add_blocker(state, reason, "回到 DETECTED，對新 HEAD 重做 review 與 CI")
         _record_transition(svc_transition(state, PRState.BLOCKED, reason=reason))
     except (RuntimeError, ValueError) as e:
@@ -319,6 +352,8 @@ def ship_check(pr_number: int, repo_root_str: str | None) -> None:
 @click.option("--repo-root", "repo_root_str", default=None, help="repo 根目錄（留空用 cwd）")
 def status(pr_number: int | None, repo_root_str: str | None) -> None:
     """顯示 PR state 資訊。"""
+    from .detector import repo_selector
+
     repo = _require_repo(Path(repo_root_str) if repo_root_str else None)
     if pr_number is None:
         pr_number = find_latest_state(repo)
@@ -332,15 +367,21 @@ def status(pr_number: int | None, repo_root_str: str | None) -> None:
         click.echo(f"[FAIL] {e}", err=True)
         raise SystemExit(1) from None
 
-    click.echo(json.dumps(state.model_dump(), indent=2, ensure_ascii=False))
+    data = state.model_dump()
+    data["repo_selector"] = repo_selector(state.repo)
+    click.echo(json.dumps(data, indent=2, ensure_ascii=False))
 
 
 @cli.command()
 @click.option("--pr", "pr_number", default=None, type=int, help="PR 號碼（留空抓最新）")
 @click.option("--repo-root", "repo_root_str", default=None, help="repo 根目錄（留空用 cwd）")
 def resume(pr_number: int | None, repo_root_str: str | None) -> None:
-    """顯示 resume 指引：讀取 state 並告訴 skill 該從哪裡繼續。"""
-    repo = _require_repo(Path(repo_root_str) if repo_root_str else None)
+    """讀取 state；若手動合併已完成，先確認並記錄同一 ship HEAD。"""
+    from .detector import live_review_snapshot
+    from .service import transition as svc_transition
+
+    repo_root = Path(repo_root_str) if repo_root_str else None
+    repo = _require_repo(repo_root)
     if pr_number is None:
         pr_number = find_latest_state(repo)
         if pr_number is None:
@@ -349,9 +390,18 @@ def resume(pr_number: int | None, repo_root_str: str | None) -> None:
 
     try:
         state = _load_state(repo, pr_number)
-    except RuntimeError as e:
-        click.echo(f"[FAIL] {e}", err=True)
-        raise SystemExit(1) from None
+        if state.current_state == PRState.MERGEABLE:
+            live = live_review_snapshot(repo, pr_number, cwd=repo_root)
+            if live.state == "MERGED":
+                state = _apply_merge_receipt(
+                    svc_transition(state, PRState.MERGED, reason="verified remote manual merge"),
+                    live,
+                )
+                _record_transition(state)
+            else:
+                live.open_head()
+    except (RuntimeError, ValueError) as e:
+        _fail(str(e))
 
     click.echo(f"PR #{pr_number} 當前狀態：{state.current_state}")
     click.echo(f"最後 transition：{state.last_transition_at}")
