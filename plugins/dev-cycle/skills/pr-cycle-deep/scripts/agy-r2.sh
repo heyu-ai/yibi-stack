@@ -26,7 +26,8 @@
 # 組織 admin policy 擋下 shell 工具時，agy_isolate.py 會自動用無 shell 模式重跑一次，
 # 理由與實測見 agy_isolate.py 的 ADMIN_POLICY_MARKER 註解。
 #
-# 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 退出碼：0 成功；124 agy print timeout（輸出不完整），或組織 admin policy 擋下後剩餘預算
+# 不足以重跑（未逾時、不隔離輸出；請調高 AGY_PRINT_TIMEOUT_SECS）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
 # 3 組織 admin policy 擋下工具，helper 已呼叫 agy 兩次（第一次被擋、無 shell 重跑後仍有工具
 # 被擋：shell，或讀取 workspace 以外的檔案），直接標 unavailable，不要重跑；
 # 其他非零為其餘失敗（每種失敗都附 [FAIL] stderr 訊息）。

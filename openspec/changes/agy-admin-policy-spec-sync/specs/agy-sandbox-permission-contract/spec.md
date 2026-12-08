@@ -69,7 +69,7 @@ On an enterprise agy backend (selected when the agy settings carry a `gcp.projec
 
 **GIVEN** a test runtime copy in which `agy_isolate.py` is replaced by a stub that sleeps longer than `AGY_PRINT_TIMEOUT_SECS=1` and then exits 3
 **WHEN** `agy-r1-stage1.sh` and `agy-r2.sh` each run
-**THEN** each wrapper MUST exit 3
+**THEN** `test_wrapper_admin_policy_exit_3_wins_over_timeout` MUST observe each wrapper exit 3
   AND stderr MUST contain the instruction to mark agy unavailable
   AND no `*.timeout-partial*` file MUST exist in the review directory
   AND replacing the wrapper's exit-3 condition with a condition that never matches MUST make the test fail
