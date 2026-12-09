@@ -4,7 +4,7 @@
 # 用法：
 #   bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage2.sh
 #
-# 模型固定為 Gemini 3.8 Flash (High)，與 review/debate stages 使用同一模型。
+# 模型固定為 Gemini 4 Hydrogen (High)，與 review/debate stages 使用同一模型。
 #
 # 副作用：
 #   - gemini-r1.json 寫到 $WT_ROOT/.pr-review/
@@ -86,7 +86,7 @@ AGY_EXIT=0
 {
     python3 "$SCRIPT_DIR/agy_stream.py" encode "$REVIEW_DIR/gemini-extract-input.md" |
         agy --input-format stream-json --output-format stream-json \
-            --model 'Gemini 3.8 Flash (High)' \
+            --model 'Gemini 4 Hydrogen (High)' \
             --add-dir "$WT_ROOT" \
             --sandbox \
             --print-timeout "${AGY_PRINT_TIMEOUT_SECS}s" \

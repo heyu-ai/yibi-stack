@@ -39,7 +39,7 @@ def flag(name):
 
 workspace = pathlib.Path(flag('--add-dir'))
 assert workspace.is_absolute() and workspace == pathlib.Path.cwd()
-assert flag('--model') == 'Gemini 3.8 Flash (High)'
+assert flag('--model') == 'Gemini 4 Hydrogen (High)'
 assert '--dangerously-skip-permissions' in args and '--sandbox' not in args
 assert flag('--input-format') == flag('--output-format') == 'stream-json'
 assert '-p' not in args and '--prompt' not in args

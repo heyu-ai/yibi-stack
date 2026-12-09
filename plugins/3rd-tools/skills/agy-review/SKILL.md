@@ -2,7 +2,7 @@
 name: agy-review
 type: tool
 scope: global
-description: Antigravity CLI（agy）對 diff 做 code review（PASS/FAIL gate）或 challenge（對抗模式找 bug/security）；不啟動 mob 流程的輕量單一 reviewer，全程 --sandbox（唯讀，無寫入權）。預設 AGY_MODEL=gemini-3.8-flash-high（2026-09-03 實測台灣可用）。觸發須明確指名 Gemini / agy / antigravity 且要看 diff；未指名的一般「幫我 review」「這樣對嗎」不觸發。純問問題、沒有 diff 要看請改用 /agy-consult；要 OpenAI Codex（而非 Gemini）的 diff review 或第二意見請改用 /codex-review、/codex-consult；跨家 mob review 請改用 /mob-code-review-only 或 /pr-cycle-deep
+description: Antigravity CLI（agy）對 diff 做 code review（PASS/FAIL gate）或 challenge（對抗模式找 bug/security）；不啟動 mob 流程的輕量單一 reviewer，全程 --sandbox（唯讀，無寫入權）。預設 AGY_MODEL=gemini-4-hydrogen-high（2026-12-09 實測台灣可用）。觸發須明確指名 Gemini / agy / antigravity 且要看 diff；未指名的一般「幫我 review」「這樣對嗎」不觸發。純問問題、沒有 diff 要看請改用 /agy-consult；要 OpenAI Codex（而非 Gemini）的 diff review 或第二意見請改用 /codex-review、/codex-consult；跨家 mob review 請改用 /mob-code-review-only 或 /pr-cycle-deep
 ---
 
 # /agy-review — Antigravity CLI diff review 第二意見
@@ -10,11 +10,14 @@ description: Antigravity CLI（agy）對 diff 做 code review（PASS/FAIL gate�
 獨立呼叫 Antigravity CLI（agy），出一份 code review 或對抗模式 bug hunt。
 比 `/pr-cycle-deep` 輕量，不做 R2 cross-debate，適合快速拿第二意見。
 
-> **實際 reviewer 是誰**：`run.sh` 預設 `AGY_MODEL=gemini-3.8-flash-high`。腳本每次執行
+> **實際 reviewer 是誰**：`run.sh` 預設 `AGY_MODEL=gemini-4-hydrogen-high`。腳本每次執行
 > 都會把實際模型以 `[INFO] agy 模型：<model>` 印到 stderr——把本 skill 的結果計入 mob review
 > consensus 前，先讀那一行確認 reviewer 真的不是 Claude。
 >
-> 預設值的由來是 2026-09-03 的實測（agy 1.1.25，台灣）：五個 Gemini model id 全部可用，
+> 預設自 2026-12-09 起為 `gemini-4-hydrogen-high`（agy 1.5.27，台灣實測可用）；`/agy-consult` 另用
+> `gemini-4-neon-high`。此前為 `gemini-3.8-flash-high`。
+>
+> 跨廠商預設的由來是 2026-09-03 的實測（agy 1.1.25，台灣）：五個 Gemini model id 全部可用，
 > 未出現 `FAILED_PRECONDITION: User location is not supported`。此前預設一個 Claude id（見 `agy models`）
 > 的地區限制前提已不成立。完整實測記錄與版本戳記見 `/agy-consult` SKILL.md 開頭同一段。
 >
