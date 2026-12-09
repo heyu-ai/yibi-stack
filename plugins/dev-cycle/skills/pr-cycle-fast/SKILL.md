@@ -248,9 +248,11 @@ pr-orchestrator write-manifest --pr {{pr_number}} --repo-root "$REPO_ROOT"
 
 1. **code-review subagent**（`pr-review-toolkit:code-reviewer`）：只審 PR #{{pr_number}} 的 `{{head_sha_from_3_0}}`，findings 直接回傳給 lead；
    3.0b 有 `[WEAK-RED]` 時把獨立 `.pr-review/red-first.md` 的那幾行與 captured HEAD／PR 附進 prompt
-   （從 REVIEWING resume 時也讀同一份報告並先驗證，不從舊 comment 推定通過）。
-2. **ci-monitor subagent**（`general-purpose`）：`gh pr checks {{pr_number}} --repo "{{repo}}" --watch`，完成後回傳 CI_PASS 或 CI_FAIL
-3. **conflict-detector subagent**（`general-purpose`）：`gh pr view {{pr_number}} --repo "{{repo}}" --json mergeable,mergeStateStatus`，回傳 OK 或 CONFLICT
+   （從 REVIEWING resume 時也讀同一份報告並先驗證，不從舊 comment 推定通過）
+2. **ci-monitor subagent**（`general-purpose`）：`python3 ~/.agents/skills/pr-cycle-deep/scripts/wait_for_checks.py --pr {{pr_number}}`
+   （有界等待 checks 註冊並跑完；exit 0 才算通過，2 代表逾時或沒有任何 check，不可當成通過）。
+   exit 0 回傳 CI_PASS，其餘回傳 CI_FAIL 並附輸出
+3. **conflict-detector subagent**（`general-purpose`）：`gh pr view {{pr_number}} --json mergeable,mergeStateStatus`，回傳 OK 或 CONFLICT
 
 > **若 `pr-review-toolkit:code-reviewer` 不可用**（本專案未安裝外部 pr-review-toolkit plugin）：
 > `[WARN]` 改用內建 `/code-review` skill（或 `general-purpose` subagent）執行 report-only code review，
