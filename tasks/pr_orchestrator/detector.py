@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import re as _re
 import subprocess  # nosec B404
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .models import CIFailure, PRInfo
 
@@ -23,7 +25,110 @@ def _gh(args: list[str], cwd: Path | None = None) -> str:
     return result.stdout.strip()
 
 
-def pr_for_branch(branch: str, cwd: Path | None = None) -> PRInfo:
+_REVIEW_SNAPSHOT_QUERY = """
+query($owner: String!, $name: String!, $pr: Int!, $includeCI: Boolean!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $pr) {
+      number state headRefOid mergeCommit { oid }
+      commits(last: 1) @include(if: $includeCI) {
+        nodes { commit { oid statusCheckRollup { state } } }
+      }
+    }
+  }
+}
+"""
+
+
+def repo_selector(repo: str) -> str:
+    """Make even the historical github.com state key explicit to gh."""
+    return f"github.com/{repo}" if repo.count("/") == 1 else repo
+
+
+@dataclass(frozen=True)
+class ReviewSnapshot:
+    head: str
+    state: str
+    merge_commit: str | None
+    ci_passed: bool
+
+    def open_head(self) -> str:
+        if self.state != "OPEN":
+            raise ValueError(f"PR 狀態為 {self.state}，不接受非 OPEN 的 PR")
+        return self.head
+
+
+def _sha(value: object) -> str | None:
+    if isinstance(value, str) and _re.fullmatch(r"[0-9a-f]{40}", value):
+        return value
+    return None
+
+
+def _ci_on_head(pr: dict[str, Any], head: str) -> bool:
+    try:
+        (node,) = pr["commits"]["nodes"]
+        commit = node["commit"]
+        return bool(commit["oid"] == head and commit["statusCheckRollup"]["state"] == "SUCCESS")
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def live_review_snapshot(
+    repo: str, pr_number: int, *, cwd: Path | None = None, reviewed_head: str | None = None
+) -> ReviewSnapshot:
+    """Read canonical PR identity before considering CI for the reviewed commit."""
+    host, owner, name = repo_selector(repo).split("/", 2)
+    args = [
+        "api",
+        "graphql",
+        "--hostname",
+        host,
+        "-f",
+        f"query={_REVIEW_SNAPSHOT_QUERY}",
+        "-f",
+        f"owner={owner}",
+        "-f",
+        f"name={name}",
+        "-F",
+        f"pr={pr_number}",
+        "-F",
+        f"includeCI={str(reviewed_head is not None).lower()}",
+    ]
+    try:
+        response = json.loads(_gh(args, cwd=cwd))
+        if response.get("errors"):
+            raise ValueError("GitHub 回報 GraphQL errors")
+        pr = response["data"]["repository"]["pullRequest"]
+        number = pr["number"]
+        head = _sha(pr["headRefOid"])
+        state = pr["state"]
+        if (
+            not isinstance(number, int)
+            or isinstance(number, bool)
+            or number != pr_number
+            or head is None
+            or state not in ("OPEN", "CLOSED", "MERGED")
+        ):
+            raise ValueError("PR 身分、狀態或 HEAD 無效")
+        merge = pr.get("mergeCommit")
+        merge_commit = _sha(merge.get("oid")) if isinstance(merge, dict) else None
+        return ReviewSnapshot(
+            head,
+            state,
+            merge_commit,
+            state == "OPEN" and head == reviewed_head and _ci_on_head(pr, head),
+        )
+    except (
+        OSError,
+        subprocess.SubprocessError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as e:
+        raise RuntimeError(f"無法驗證 PR #{pr_number} 的遠端 HEAD／CI：{e}") from e
+
+
+def pr_for_branch(branch: str, cwd: Path | None = None, *, repo: str | None = None) -> PRInfo:
     """回傳目前分支對應的 PR；沒有 PR 或有多筆時 raise RuntimeError。
 
     `cwd` 指向目標 repo 的 checkout；在 `uv run --directory <skill_repo>` 之下
@@ -39,6 +144,7 @@ def pr_for_branch(branch: str, cwd: Path | None = None) -> PRInfo:
             "number,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,author",
             "--limit",
             "5",
+            *(("--repo", repo_selector(repo)) if repo else ()),
         ],
         cwd=cwd,
     )
@@ -62,7 +168,7 @@ def pr_for_branch(branch: str, cwd: Path | None = None) -> PRInfo:
     )
 
 
-def pr_by_number(pr_number: int, cwd: Path | None = None) -> PRInfo:
+def pr_by_number(pr_number: int, cwd: Path | None = None, *, repo: str | None = None) -> PRInfo:
     """以 PR 號碼取得 PRInfo。
 
     `cwd` 指向目標 repo 的 checkout（見 `pr_for_branch` 說明）。
@@ -74,6 +180,7 @@ def pr_by_number(pr_number: int, cwd: Path | None = None) -> PRInfo:
             str(pr_number),
             "--json",
             "number,headRefName,headRefOid,baseRefName,mergeable,mergeStateStatus,author",
+            *(("--repo", repo_selector(repo)) if repo else ()),
         ],
         cwd=cwd,
     )

@@ -75,6 +75,8 @@ class OrchestratorState(BaseModel):
     pr_number: int
     branch: str
     head_sha: str
+    reviewed_head_sha: str | None = None
+    ship_head_sha: str | None = None
     base_branch: str = "main"
     repo: str = ""
     current_state: PRState = PRState.DETECTED

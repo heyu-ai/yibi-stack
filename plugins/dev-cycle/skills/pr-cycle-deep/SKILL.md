@@ -805,16 +805,23 @@ Stage 2 的非零 stream 輸出只進 `gemini-r1.json.tmp`，在 validator／JSO
 bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 ```
 
-The script pins `--model 'Gemini 3.8 Flash (High)'`. Do not remove the flag: `agy`'s
+> **企業版 admin policy**：agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`）時，
+> 組織 policy 可能把 permission-bypass 旗標蓋回需人工核准，shell 工具在 headless 模式被拒。helper 會自動用
+> 無 shell、只讀 workspace 內檔案的模式重跑一次。`agy-r1-stage1.sh` 與 `agy-r2.sh` 的 exit 3 表示重跑後
+> 仍有工具被組織 policy 擋下（shell，或讀取 workspace 以外的檔案），這次已呼叫 agy 兩次；直接把 agy 標成
+> unavailable，不要整段重跑。剩餘預算不足以重跑時不會回 exit 3，而是 exit 124。exit 0 但 stderr log 有
+> `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice summary 註明這個 voice 沒有 shell 探索能力。
+
+The script pins `--model 'Gemini 4 Hydrogen (High)'`. Do not remove the flag: `agy`'s
 auto-select can choose another Gemini tier, and its model list also contains Claude Sonnet/Opus —
 an auto-selected Claude would silently collapse this voice into the same family as the Claude lead,
-defeating the cross-family premise with no warning. `gemini-3.8-flash-high` was verified with
+defeating the cross-family premise with no warning. `gemini-4-hydrogen-high` was verified with
 agy 1.1.25 in Taiwan on 2026-09-03; the High tier preserves review reasoning depth while using the
 newer Flash generation. `agy models` lists the valid display names; an invalid value fails loud and
 prints the list. Raw output lands in `gemini-r1-raw.md` —
 **do not read it in the main context**.
 
-###### Stage 2: Extract with Gemini 3.8 Flash (High)
+###### Stage 2: Extract with Gemini 4 Hydrogen (High)
 
 > **Execution note**: the script writes stderr to `$REVIEW_DIR/gemini-r1.extract.log`; stdout only
 > outputs "agy R1 Stage 2 complete". **Run directly — do not append `> $CLAUDE_JOB_DIR/foo.log 2>&1`**
@@ -825,7 +832,7 @@ prints the list. Raw output lands in `gemini-r1-raw.md` —
 bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage2.sh
 ```
 
-The extract stage pins the same `Gemini 3.8 Flash (High)` model as review and debate, so every agy execution path in this skill uses the requested model rather than auto-selection.
+The extract stage pins the same `Gemini 4 Hydrogen (High)` model as review and debate, so every agy execution path in this skill uses the requested model rather than auto-selection.
 
 ###### Stage 3: Render (same as Codex voice: lead reads JSON → writes compact markdown)
 
@@ -856,6 +863,9 @@ Check:
 3. `*-r1-raw.md` < 200 bytes or contains only error message → re-run Stage 1 (native review)
 
 2 consecutive failures → mark that voice as "unavailable for this PR"; preserve its exact failure reason.
+例外：agy script 退出碼 3 代表組織 admin policy 擋下工具，且 helper 自動用無 shell 模式重跑後仍有工具
+被擋（shell，或讀取 workspace 以外的檔案）。這次已呼叫 agy 兩次，直接把 agy 標成 unavailable，不要再重跑 Stage 1（第一次的 shell 被拒必然重現，
+再跑只是多花兩次呼叫賭模型這次遵守 guard）。exit 0 但有無 shell 模式 `[WARN]` 的處理見 Step 3.2 的說明。
 
 `r1-aggregate.md` only references compact versions (`*-r1.md`); **never reference raw versions (`*-r1-raw.md`)**.
 
@@ -1009,7 +1019,8 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r2.sh
 ```
 
 > **Security note**: `agy-r2.sh` uses the same protected HEAD snapshot and private HOME as Stage 1.
-> Its permission-bypass flag permits command exploration inside OS write containment, not source writes.
+> Its permission-bypass flag permits command exploration inside OS write containment, not source writes —
+> unless an organization admin policy overrides it on the enterprise backend (Step 3.2 note; exit 3 handling is the same).
 > Keep the trusted-repo boundary and the per-script allow-list; do not use a bare `Bash(agy:*)`.
 
 Only send to available voices from this pass's active_voices, not cached CODEX_OK / GEMINI_OK.
@@ -1333,13 +1344,27 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
 2. **Round 2 單檔小修當場結清**：`## Verified Deferred Important` 中已確認在現行架構可觸發的 Round 2 缺陷，
    當本輪準備進 Step 8 時，若修改範圍在**單一檔案**、**15 行以內**且**不改變公開介面或 Review Contract**，
    lead SHOULD 在進 Step 8 前直接修完、**通過本地與遠端 CI**（先跑過 `state.md` 的 `ci_command:`，再以
-   Step 6 的 `preflight-pr-push.sh` 守衛推送，推送成功後立即更新 `state.md` 的 `head:`），不啟動 Round 3 重審，
-   也不建立 issue。
+   Step 6 的 `preflight-pr-push.sh` 守衛推送），不啟動 Round 3 重審，也不建立 issue。**推送前**先確認
+   `resume` 的 next 是 Step 5c（還在 5b 就先 `advance --next "Step 5c"`），且 `state.md` 已有 `ci_command`
+   （Step 5 的 `configure-ci`）；兩者缺一，推送後 `post-fix` 會被拒，而 checkpoint 的 head 與 live head 不符時
+   其他所有 helper 動作也都拒絕，沒有不必手改 `state.md` 的出口。第 2、3 路的修改 MUST 併成**同一個
+   commit、同一次推送**，且只做**一次** `post-fix`：第一次 `post-fix` 之後 next 已是 Step 7，第二次推送的
+   新 HEAD 無法再記錄（`post-fix` 被拒，其後所有 helper 動作也因 head 不符而被拒）。推送與 `post-fix` 是
+   Step 5c 的**最後一個動作**：先完成第 1、4 路的分流與 `deferred-issue.md` 的維護（候選檔的最終內容或刪除
+   都在推送前），因為 `post-fix` 之後 checkpoint 已在 Step 7：pass 2 只剩 `human-review`；pass 1 經 `new-pass` 重走 5c，用掉第二輪。推送成功後 MUST 立即執行
+   `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD（不得手寫 `state.md`）。
+   `post-fix` 只在本輪 `blocking set` 為空時收 Step 5c 的推送，並一律把 next 設為 Step 7：新 HEAD 尚未審查，
+   pass 2 沒有第三輪，所以這段小修仍須經 Step 7 的 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
+   （`human-review`，由人類看過這段 diff）才進 Step 8。
 3. **進行中 Spectra change 優先承接**：若已確認的延後項目（含經 lead 驗證於 `main` 可重現的 `Outside contract`
    既有缺陷）隸屬當前未封存（active）、且**不在本 PR Step 11a 立即封存**（合併後仍維持 active）的 Spectra change
    （如後續開旗標前置條件、跨 PR 收尾項），MUST 直接**寫入該 change 的 `tasks.md`**，通過本地 `ci_command:` 後以
-   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，並立即更新 `state.md` 的 `head:`（若在 Round 1 進入
-   Step 6 前推送，同步更新 Round 1 `baseline` SHA），交由後續該 change 的 `spectra archive` 閘門把關，
+   Step 6 的 `preflight-pr-push.sh` 守衛隨本分支推送，推送前後的規則同第 2 路（與第 2 路併成同一個 commit、
+   同一次推送、只做一次 `post-fix`；推送前 next 要是 Step 5c 且已有 `ci_command`；推送成功後立即執行 `review_checkpoint.py post-fix --pr {{pr_number}}` 記錄新 HEAD；
+   pass 1 因此要求 `new-pass` 重審，`baseline` 維持原始值，helper 不允許改寫）。**任一 pass** 的 `blocking set`
+   非空時（含 circuit breaker 的 `Continue fixing`），helper 不收 Step 5c 的推送（它會跳過 Step 6，且
+   `baseline..HEAD` 的重審看不到未修的 blocking；推送後 checkpoint 沒有不必手改 `state.md` 的出口）：先進
+   Step 6，把 `tasks.md` 的寫入併進 Step 6 的修復批次一起推送。交由後續該 change 的 `spectra archive` 閘門把關，
    禁止另建 issue。若該 change 將在本 PR 的 Step 11a 封存，不得寫入未勾選待辦（應於本 PR 修完，否則改走第 4 路）。
 4. **獨立跨範圍問題留待合併後具名建票**：僅通過上述三道過濾後仍需獨立追蹤的 `## Verified Deferred Important`
    （或經 lead 驗證於 `main` 可重現的獨立 `Outside contract` 既有缺陷），
@@ -1353,8 +1378,9 @@ PR 尚未完成合併前（含 Round 1／Round 2 結束與 circuit breaker 階�
    rm -f "$REVIEW_DIR/deferred-issue.md"
    ```
 
-完成分流後更新 `state.md` 的 `next:`（有守衛推送時確認 `head:` 已同步）：Round 1 `blocking set` 非空 → 進 Step 6；
-`blocking set` 為空（或經 circuit breaker `False positive`）→ 進 Step 8。
+完成分流後依下方 helper 命令推進，不手寫 `state.md`：Round 1 `blocking set` 非空 → 進 Step 6；
+`blocking set` 為空（或經 circuit breaker `False positive`）→ 進 Step 8。第 2、3 路若有推送，已由 `post-fix`
+回到 Step 7，改走 Step 7（pass 1 `new-pass` 重審、pass 2 人類複查），不再執行下一段的 `advance`。
 
 Step 5c 完成（無需開票亦同）後，依本輪 blocking boolean 執行
 `review_checkpoint.py advance --pr {{pr_number}} --next "Step 6"`（有 blockers）或 `--next "Step 8"`（無 blockers）。
@@ -1579,19 +1605,21 @@ stay unmergeable while they decide. Wait for explicit instruction, then act on t
   exit: **Stop** and report to the user, do not resume fixing). Then（resume 的 next 仍為 Step 5b 時先
   `advance --next "Step 5c"`）**完整執行 Step 5c 四路過濾**——circuit breaker 是在 5b 之後跳出的，5c 尚未做；
   特別是第 4 路要合併 Round 1 候選並維護 `$REVIEW_DIR/deferred-issue.md`，否則 Step 10b 合併後不會建延後票。
-  完成後 `advance --next "Step 6"`（blocking set 非空的合法路由）→ Step 6 修正、CI、guarded push、
+  此時 `blocking set` 非空，第 2、3 路**不得**在 5c 推送（helper 會拒絕 `post-fix`，推送後 checkpoint 無出口）；
+  需要寫入 `tasks.md` 就併進 Step 6 的修復批次。完成後 `advance --next "Step 6"`（blocking set 非空的合法路由）→ Step 6 修正、CI、guarded push、
   live recheck → `post-fix`（next=Step 7）→ 依下方 [pass 2 人類複查邊界](#pass-2-人類複查邊界human-review)
   取得人類複查後進 Step 8。不得 `new-pass`、不得 `advance --next "Step 8"`、不得手改 state.md。
 - **Return to redesign**: **Stop** the cycle; the label stays off.
 
 #### Pass 2 人類複查邊界（human-review）
 
-pass 2 已是最後一輪 mob review，之後任何 fix push（Continue fixing、Step 8 後的 concern 修正、
-Step 9 CI 修正、base update）的新 HEAD 都沒有第三輪可審，必須由人類看過修正 diff 後明確認證。
-post-fix 完成、`resume` 回 next=Step 7 後：
+pass 2 已是最後一輪 mob review，之後任何 fix push（Continue fixing、Step 5c 第 2、3 路的推送、
+Step 8 後的 concern 修正、Step 9 CI 修正、base update）的新 HEAD 都沒有第三輪可審，必須由人類看過修正
+diff 後明確認證。post-fix 完成、`resume` 回 next=Step 7 後：
 
 1. 取得 `resume` 輸出的 `reviewed_head`（pass 2 mob 或上一次人類複查過的 HEAD），向人類展示
-   `git diff <reviewed_head>..HEAD --stat` 與完整 diff 路徑，說明每個 commit 對應哪一個 blocking finding。
+   `git diff <reviewed_head>..HEAD --stat` 與完整 diff 路徑，說明每個 commit 對應哪一個 blocking finding
+   （Step 5c 第 2、3 路的推送則對應哪一筆 Verified Deferred Important 或哪個 `tasks.md` 項目）。
 2. **等待人類對這段 diff 的明確表態**（例如「看過了，修正正確」）。沒有人類回覆、只有 agent 自評、
    或人類只說「繼續」而沒有表示看過 diff，都不算複查，不得執行下一步。
 3. 把人類的表態原文（不是 agent 的摘要）帶入 `--reason`：
@@ -1810,15 +1838,19 @@ git ls-remote --tags origin 'refs/tags/v<TAG_VERSION>'
 
 ---
 
+最後執行合併前，依 Step 10 再跑 pre-merge gate 與 `review_checkpoint.py resume`。仍在
+Step 10 才使用 checkpoint 回傳的 `head` 作為 `{{checkpoint_head}}`；不得改用新查到但未核准的
+HEAD。把這個 SHA 帶入 GitHub 的合併條件，涵蓋最後一次檢查與合併之間的競態：
+
 ```bash
-gh pr merge "{{pr_number}}" --squash --delete-branch
+gh pr merge "{{pr_number}}" --squash --delete-branch --match-head-commit "{{checkpoint_head}}"
 ```
 
 > **If a protect-push (or similar) PreToolUse hook blocks `gh pr merge`**: the agent cannot
 > merge in such repos. Ask the user to run it themselves:
-> `! gh pr merge {{pr_number}} --squash --delete-branch` — and from the **main repo
-> directory**, not a linked worktree (worktree merge fails with
-> `'main' is already used by worktree`).
+> `! gh pr merge {{pr_number}} --squash --delete-branch --match-head-commit {{checkpoint_head}}`
+> — from the **main repo directory**, not a linked worktree. If GitHub rejects the SHA, return to the
+> checkpoint; never retry with a newly observed HEAD or omit `--match-head-commit`.
 
 ```bash
 gh pr view "{{pr_number}}" --json state,mergeCommit -q 'select(.state == "MERGED") | .mergeCommit.oid // empty'
@@ -1954,6 +1986,7 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Codex detected but auth failed | `codex login`; or `export OPENAI_API_KEY=...` |
 | agy detected but auth failed | Run `agy` to complete OAuth; or `export GEMINI_API_KEY=...` |
 | agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非 timeout 的 R1／R2 診斷片段可能仍留在原檔名，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
+| agy R1／R2 失敗，stderr 含 `no output produced` 字樣（agy 的確切措辭不固定）與 `終端 result 回答為空`，但 script 已帶 permission-bypass 旗標 | 查 `*.agy.log` 有沒有 `Enforcing ToolPermission = request-review (admin policy`：有的話代表 agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`），組織 policy 把 bypass 蓋回需人工核准。helper 會自動用無 shell 模式重跑一次；重跑後仍有工具被擋（shell，或讀取 workspace 以外的檔案）時回 exit 3，這次已呼叫 agy 兩次，直接標 unavailable。不要拿掉 `gcp.project` 來繞過組織 policy；要恢復 shell 探索請找該 GCP project 的管理員調整 terminal command 的 auto-execution policy。 |
 | agy background bash `>` redirect output not updating target file (unverified) | If this occurs: switch to synchronous bash call (without `run_in_background`) |
 | Codex Stage 1 `codex-r1-raw.md` is empty (review missing) | Stage 1 now uses `codex exec ... > codex-r1-raw.md` (stdout); read `$REVIEW_DIR/codex-r1.stage1.log` (stderr) for the error. For the `codex exec \| tee` stages (Stage 2 / R2), `set -o pipefail` keeps `$?` reflecting the failing command in the pipeline (bash/zsh) |
 | Why Stage 1 uses `codex exec`, not `codex review --base` + a guard prompt | `codex review --base` and a positional `[PROMPT]` are mutually exclusive (codex-cli 0.142.5: `the argument '[PROMPT]' cannot be used with '--base <BRANCH>'`), so the skill-hijack guard cannot ride on `codex review`. Stage 1 drives the review through `codex exec` with the guard on stdin instead (issue #194). Do not "fix" it back to `codex review --base` |

@@ -10,17 +10,57 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import math
 import os
 import shutil
 import signal
 import subprocess  # nosec B404
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from agy_print_timeout import resolve_budget
 from agy_stream import decode_response, encode_prompt
 from agy_validate import rescue_brain_artifact
+
+# 企業版後端（settings.json 設了 gcp.project）會套用組織 admin policy。policy 為
+# TERMINAL_COMMAND_AUTO_EXECUTION_POLICY_REQUIRE_REVIEW 時，agy 把 --dangerously-skip-permissions
+# 蓋回 request-review；headless 模式無法核准，第一個 shell 呼叫就被 soft-deny，整個 review 取消、
+# 回答為空。workspace 內的讀檔不受 terminal policy 管，所以改用「無 shell、只讀 workspace 內
+# 檔案」模式重跑一次——這是順著 policy 走，不是繞過它（不改後端、不動 gcp 設定）。重跑能否成功
+# 取決於模型是否遵守 guard，不是必然：必然重現的只有第一次的 shell 被拒。
+# <!-- verified: probe, agy 1.5.25（2026-12-07）：企業版後端 log 出現下面兩行；同一後端下
+# 單檔讀取 probe 成功；以真實 PR prompt 跑 helper，第一版 guard（未釘 workspace 根目錄）重跑在
+# 第 22 步 ReadFile 被拒，釘住根目錄後重跑成功（n=1）。log 字串不是 API，升級 agy 後要重驗。 -->
+ADMIN_POLICY_MARKER = b"Enforcing ToolPermission = request-review (admin policy"
+SOFT_DENY_MARKER = b"soft-denying tool confirmation"
+# 無 shell 重跑後仍有工具被 admin policy 擋下（shell，或讀取 workspace 以外的檔案）時的退出碼：
+# 呼叫端應直接把 voice 標成 unavailable，不要再整段重跑。第一次的 shell 被拒必然重現，整段重跑
+# 只是多花兩次呼叫，賭模型這次會遵守 guard。回這個碼時 helper 一定已經呼叫 agy 兩次。
+ADMIN_POLICY_EXIT = 3
+# 重跑預算額外扣掉的安全邊際（秒）。wrapper 的 AGY_ELAPSED 從啟動 helper 之前開始算，涵蓋
+# 直譯器啟動、import 與結束時的工作目錄清理；這些時間不在 helper 自己的計時內，不扣就可能讓
+# 重跑的有效結果被外層判成逾時（exit 124）。
+RERUN_MARGIN_SECS = 5
+# agy log 與 stderr log 共用的重跑分隔線，讓第一次嘗試的診斷與重跑的診斷分得開。
+RERUN_SEPARATOR = b"\n===== agy no-shell re-run =====\n"
+# 同一份 admin controls 把 workspace 以外的讀檔設成 FILE_ACCESS_POLICY_ALWAYS_ASK（agy log 實見）。
+# live 實測：未釘根目錄的重跑讀了 21 步後，第 22 步的 ReadFile 被 soft-deny；被拒的路徑 log 沒記，
+# 「讀到 workspace 外」是推論（企業版額度耗盡，無法再補 probe），但釘住根目錄後重跑即成功。
+NO_SHELL_GUARD = (
+    "[ADMIN POLICY — 無 shell 模式] 本環境的組織 admin policy 禁止自動執行 terminal 指令，"
+    "也禁止讀取 workspace 以外的檔案；在這個 headless review 中違反任一項都會被拒絕，並讓整個 "
+    "review 失敗。workspace 根目錄是 {workspace}。不要呼叫任何 shell／terminal／Bash 指令；"
+    "只能用檔案讀取、列出目錄與搜尋工具讀取這個根目錄底下的檔案（用相對路徑，或以這個根目錄開頭"
+    "的絕對路徑）。diff 或說明裡出現的其他絕對路徑（例如 /Users/...、~）只要不是以這個根目錄開頭，"
+    "就不在 workspace 內，請改讀根目錄底下同名的相對路徑。讀完後輸出 review 文字。"
+)
+
+
+def admin_policy_blocked(log: bytes) -> bool:
+    """True 只在 admin policy 覆寫權限且確實 soft-deny 了工具時成立；單獨的 soft-deny 不算。"""
+    return ADMIN_POLICY_MARKER in log and SOFT_DENY_MARKER in log
 
 
 class ReviewInterrupted(Exception):
@@ -343,7 +383,7 @@ def main() -> int:
     parser.add_argument("--repo-root", type=Path)
     parser.add_argument("--agy-log", type=Path)
     parser.add_argument("--timeout-secs", default=os.environ.get("AGY_PRINT_TIMEOUT_SECS"))
-    parser.add_argument("--model", default="Gemini 3.8 Flash (High)")
+    parser.add_argument("--model", default="Gemini 4 Hydrogen (High)")
     parser.add_argument("--prompt-file", type=Path)
     args = parser.parse_args()
     if not args.check_backend and any(
@@ -353,6 +393,8 @@ def main() -> int:
     root = None
     old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
+        # 從 main 一開始就計時：沙箱探測、snapshot 與私有 HOME 的耗時也算在 wrapper 的總預算裡。
+        started = time.monotonic()
         budget = resolve_budget(args.timeout_secs)
         repo = args.repo_root.resolve() if args.repo_root else None
         head = clean_head(repo) if repo else None
@@ -401,40 +443,89 @@ def main() -> int:
         executable = shutil.which("agy")
         if executable is None:
             raise ValueError("agy not found on PATH")
-        log = scratch / "agy.log"
-        code, stdout, stderr = run_child(
-            [
-                *prefix,
-                executable,
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--model",
-                args.model,
-                "--add-dir",
-                str(snapshot),
-                "--dangerously-skip-permissions",
-                "--print-timeout",
-                f"{budget}s",
-                "--log-file",
-                str(log),
-            ],
-            cwd=snapshot,
-            env=env,
-            timeout=budget,
-            input_data=encode_prompt(prompt),
-        )
-        stream_code, stdout, diagnostic = decode_response(stdout)
-        stderr += diagnostic
-        # 保留行程本身的失敗／訊號退出碼，不能讓 stream 解析掩蓋真正原因。
-        if code == 0:
-            code = stream_code
-        # Copy only the explicitly requested log. Never follow a reviewer-created
-        # symlink out of scratch when recovering artifacts.
-        if log.is_symlink():
-            raise ValueError("agy log was replaced by a symlink; refusing artifact recovery")
-        args.agy_log.write_bytes(log.read_bytes() if log.is_file() else b"")
+
+        def invoke(text: str, log: Path, seconds: int) -> tuple[int, bytes, bytes, bytes]:
+            code, stdout, stderr = run_child(
+                [
+                    *prefix,
+                    executable,
+                    "--input-format",
+                    "stream-json",
+                    "--output-format",
+                    "stream-json",
+                    "--model",
+                    args.model,
+                    "--add-dir",
+                    str(snapshot),
+                    "--dangerously-skip-permissions",
+                    "--print-timeout",
+                    f"{seconds}s",
+                    "--log-file",
+                    str(log),
+                ],
+                cwd=snapshot,
+                env=env,
+                timeout=seconds,
+                input_data=encode_prompt(text),
+            )
+            stream_code, stdout, diagnostic = decode_response(stdout)
+            # 保留行程本身的失敗／訊號退出碼，不能讓 stream 解析掩蓋真正原因。
+            if code == 0:
+                code = stream_code
+            # Copy only the explicitly requested log. Never follow a reviewer-created
+            # symlink out of scratch when recovering artifacts.
+            if log.is_symlink():
+                raise ValueError("agy log was replaced by a symlink; refusing artifact recovery")
+            return code, stdout, stderr + diagnostic, log.read_bytes() if log.is_file() else b""
+
+        code, stdout, stderr, log_bytes = invoke(prompt, scratch / "agy.log", budget)
+        # 第一次的 agy log 先落地，重跑途中拋例外也不會遺失 denial 證據。
+        args.agy_log.write_bytes(log_bytes)
+        # agy 本身也用 exit 3（實測：企業版額度耗盡時 RESOURCE_EXHAUSTED 即 exit 3），先改成
+        # 一般失敗，讓 exit 3 只代表下面的 admin policy 路徑。
+        if code == ADMIN_POLICY_EXIT:
+            code = 1
+        if code not in (0, 124) and code < 128 and admin_policy_blocked(log_bytes):
+            # 重跑只用剩餘預算，外層以總耗時對照同一個 budget 判定 timeout；無條件進位並扣掉
+            # 安全邊際，寧可少給也不要多給。
+            remaining = budget - math.ceil(time.monotonic() - started) - RERUN_MARGIN_SECS
+            if remaining < 1:
+                stderr += (
+                    "[FAIL] 組織 admin policy 擋下 agy 的工具呼叫，但剩餘預算不足，"
+                    "無法進行無 shell 重跑；可調高 AGY_PRINT_TIMEOUT_SECS 後再試\n"
+                ).encode()
+                code = 124
+            else:
+                stderr += (
+                    "[WARN] 組織 admin policy 要求工具呼叫需人工核准，agy 的工具（通常是 shell）在 "
+                    "headless 模式被拒；改用無 shell（只讀檔）模式重跑一次\n"
+                ).encode()
+                # 第一次嘗試的診斷先寫出，重跑途中拋例外也不會遺失。
+                sys.stderr.buffer.write(stderr)
+                sys.stderr.flush()
+                stderr = RERUN_SEPARATOR
+                code, stdout, retry_stderr, retry_log = invoke(
+                    NO_SHELL_GUARD.format(workspace=snapshot) + "\n\n" + prompt,
+                    scratch / "agy-noshell.log",
+                    remaining,
+                )
+                stderr += retry_stderr
+                log_bytes += RERUN_SEPARATOR + retry_log
+                if code == 0:
+                    stderr += (
+                        "[WARN] 本次 review 在無 shell 模式產出：這個 voice 只能讀檔，"
+                        "無法跑指令探索周邊程式碼\n"
+                    ).encode()
+                elif code != 124 and code < 128 and admin_policy_blocked(retry_log):
+                    stderr += (
+                        "[FAIL] 無 shell 重跑仍有工具被組織 admin policy 擋下（shell，或讀取 "
+                        "workspace 以外的檔案）；agy 已呼叫兩次，請直接把這個 voice 標成 "
+                        "unavailable，不要再重跑\n"
+                    ).encode()
+                    code = ADMIN_POLICY_EXIT
+                elif code == ADMIN_POLICY_EXIT:
+                    code = 1
+                args.agy_log.write_bytes(log_bytes)
         text = stdout.decode("utf-8", errors="replace")
         if code == 0:
             text, rescued = rescue_brain_artifact(text, home)

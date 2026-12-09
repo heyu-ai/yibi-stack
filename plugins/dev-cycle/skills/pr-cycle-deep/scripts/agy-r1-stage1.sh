@@ -4,10 +4,10 @@
 # 用法（在 worktree 目錄執行）：
 #   bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 #
-# 模型以 --model 固定為 Gemini 3.8 Flash (High)：agy 的自動選型可能挑到其他 Gemini
+# 模型以 --model 固定為 Gemini 4 Hydrogen (High)：agy 的自動選型可能挑到其他 Gemini
 # tier，且可選清單含 Claude Sonnet/Opus——auto-select 挑到 Claude 會讓「跨家 review」退化成
-# 與主 session 同源，且不會有任何警告。2026-09-03 以 agy 1.1.25 在台灣實測
-# gemini-3.8-flash-high 可穩定回應；High tier 保留 mob review 所需的推理深度。
+# 與主 session 同源，且不會有任何警告。2026-12-09 以 agy 1.5.27 在台灣實測
+# gemini-4-hydrogen-high 可穩定回應（此前為 Gemini 3.8 Flash (High)）；High tier 保留 mob review 所需的推理深度。
 # 值必須用 `agy models` 的完整 display name；無效值會 fail-loud 並列出可用清單。
 #
 # 副作用：
@@ -33,13 +33,19 @@
 # 解，只有 --dangerously-skip-permissions，或在 ~/.gemini/antigravity-cli/settings.json 的
 # permissions.allow 補 command(...) 唯讀項，才能讓 sandbox 下的 review 產出。升級 agy 版本
 # 後仍應重新驗證這個結論。
+# 例外：agy 走企業版後端（settings.json 設了 gcp.project）時，組織 admin policy 可能把
+# --dangerously-skip-permissions 蓋回 request-review，shell 工具一樣被 soft-deny。agy_isolate.py
+# 偵測到這個情況會改用無 shell（只讀檔）模式重跑一次；理由與實測見它的 ADMIN_POLICY_MARKER 註解。
 #
 # issue #153：nested worktree 下 agy 無法解析 @file，靜默進入 agentic 模式（wrong-target
 # review / brain-artifact / timeout）。修法：(1) stdin 直接傳完整 prompt 取代 @file，移除
 # agentic 觸發點；(2) 使用不複製舊 scratch 的私有 HOME；(3) 跑 agy_validate.py
 # 做 fail-loud 驗證（timeout / agentic narration / 缺 Verdict / 沒提到 changed file）。
 #
-# 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 退出碼：0 成功；124 agy print timeout（輸出不完整），或組織 admin policy 擋下後剩餘預算
+# 不足以重跑（未逾時、不隔離輸出；請調高 AGY_PRINT_TIMEOUT_SECS）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 3 組織 admin policy 擋下工具，helper 已呼叫 agy 兩次（第一次被擋、無 shell 重跑後仍有工具
+# 被擋：shell，或讀取 workspace 以外的檔案），直接標 unavailable，不要重跑；
 # 其他非零為其餘失敗（每種失敗都附 [FAIL] stderr 訊息）。
 
 set -euo pipefail
@@ -108,7 +114,7 @@ trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
     --prompt-file "$REVIEW_DIR/gemini-r1-input.md" \
-    --model 'Gemini 3.8 Flash (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
+    --model 'Gemini 4 Hydrogen (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r1.stage1.agy.log" \
     > "$REVIEW_DIR/gemini-r1-raw.md" 2>"$REVIEW_DIR/gemini-r1.stage1.log" &
 AGY_PID=$!
@@ -134,6 +140,12 @@ POST_TREE=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain)
 if [ "$PRE_TREE" != "$POST_TREE" ]; then
     echo "[WARN] agy 在 review 階段改動了工作樹（review 應唯讀）；請稽核以下變更並在採用前 revert 非預期編輯：" >&2
     git status --short >&2
+fi
+
+# admin policy 的 exit 3 要在 timeout 檢查之前處理：policy 被擋的結果不能被改寫成 124。
+if [ "$AGY_EXIT" -eq 3 ]; then
+    echo "[FAIL] agy R1 Stage 1 被組織 admin policy 擋下（exit 3，無 shell 重跑後仍有工具被拒），請查看 ${REVIEW_DIR}/gemini-r1.stage1.log；直接把 agy 標成 unavailable，不要重跑" >&2
+    exit 3
 fi
 
 # issue #443：逾時判定必須在「輸出空白」檢查之前，否則卡在 429 重試而逾時的空輸出會被誤報成

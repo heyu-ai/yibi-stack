@@ -120,7 +120,7 @@ tests:
 
 [MODIFIED]
 
-The English and Traditional Chinese README install sections SHALL document plugin installation and CLI installation as two separate, complementary tracks. The CLI track and every migrated SKILL.md failure gate SHALL use the same exact tag-pinned Git command containing the recorded release tag. All seven documentation files—the README and six migrated SKILL.md files—SHALL carry that identical recorded-tag command. Phase A documentation SHALL NOT contain a PyPI install command for mycelium or yibi-stack.
+The English and Traditional Chinese README install sections SHALL document plugin installation and CLI installation as two separate, complementary tracks. The shared CLI track and migrated skill failure gates SHALL use the same exact tag-pinned Git command containing the recorded release tag, except for the Fast `pr-orchestrator` capability recovery described below. Phase A documentation SHALL NOT contain a PyPI install command for mycelium or yibi-stack.
 
 #### Scenario: readme-shows-two-track-install -- README explains both install tracks
 
@@ -195,7 +195,7 @@ tests:
 
 [MODIFIED]
 
-The six skills `pr-cycle-fast`, `pr-control-log`, `pr-retrospective`, `mycelium`, `learn`, and `local-port-manager` SHALL invoke installed console scripts instead of `uv run ... python -m tasks.*`. Before its first tasks-backed operation, each skill SHALL run `command -v` for every console script it actually invokes: `pr-cycle-fast` SHALL preflight `pr-orchestrator` and SHALL also preflight `mycelium` if the selected path invokes it; `pr-control-log`, `pr-retrospective`, `mycelium`, and `learn` SHALL preflight `mycelium`; `local-port-manager` SHALL preflight `portman`. If any required preflight fails, the skill SHALL print a `[FAIL]` message containing the exact tag-pinned Git command formed with the recorded release tag, SHALL exit non-zero, and SHALL NOT fall back to a checkout.
+The six skills `pr-cycle-fast`, `pr-control-log`, `pr-retrospective`, `mycelium`, `learn`, and `local-port-manager` SHALL invoke installed console scripts instead of `uv run ... python -m tasks.*`. Before its first tasks-backed operation, each skill SHALL run `command -v` for every console script it actually invokes: `pr-cycle-fast` SHALL preflight `pr-orchestrator` and SHALL also preflight `mycelium` if the selected path invokes it; `pr-control-log`, `pr-retrospective`, `mycelium`, and `learn` SHALL preflight `mycelium`; `local-port-manager` SHALL preflight `portman`. If any required preflight fails, the skill SHALL print `[FAIL]`, exit non-zero, and SHALL NOT fall back to a checkout. The failure message SHALL contain the exact recorded-tag install command except when Fast cannot establish that `pr-orchestrator` supports its required capabilities.
 
 #### Scenario: missing-mycelium-fails-before-skill-work -- Missing required binary blocks skill work
 
@@ -203,7 +203,15 @@ The six skills `pr-cycle-fast`, `pr-control-log`, `pr-retrospective`, `mycelium`
 
 **GIVEN** any of the six skills starts in an environment whose PATH omits a console script that the selected skill path will actually invoke, even if another distribution console script is present
 **WHEN** the skill preflights every console script required by that path before its first tasks-backed operation
-**THEN** the skill MUST stop before that operation, identify the missing script, print `[FAIL]` plus the exact recorded-tag install command, and MUST NOT attempt `SKILL_REPO`, `uv run`, `uvx`, or `python -m tasks.*`
+**THEN** the skill MUST stop before that operation, identify the missing script, and MUST NOT attempt `SKILL_REPO`, `uv run`, `uvx`, or `python -m tasks.*`
+**AND** it MUST print `[FAIL]` plus the exact recorded-tag install command unless Fast is reporting a missing `pr-orchestrator`, which uses its capability recovery instead
+
+#### Scenario: fast-capability-recovery -- Fast does not recommend an incompatible or unpublished install
+
+**GIVEN** Fast cannot verify its required `pr-orchestrator` capabilities
+**WHEN** it reports how to recover
+**THEN** it MUST stop and MAY offer a user-run install from the exact available compatible release tag, or, only when that tag is absent or confirmed incompatible, from a full canonical `main` commit SHA whose source has been checked for the required CLI capabilities
+**AND** it MUST NOT offer an install command if that target cannot be established, install or execute downloaded code itself, or continue without a successful capability recheck
 
 #### Scenario: six-skills-run-without-checkout -- Six skills use installed commands
 

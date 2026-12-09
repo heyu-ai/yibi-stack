@@ -35,11 +35,11 @@ AGY_CONSULT_SKILL_MD = REPO_ROOT / "plugins" / "3rd-tools" / "skills" / "agy-con
 # below runs against both -- a regression in either script must fail this suite.
 AGY_SCRIPTS = [AGY_RUN_SH, AGY_CONSULT_SH]
 
-# 兩支腳本的預設模型各自獨立：agy-consult 改用 gemini-4-carbon-high（agy 1.5.10 實測可用），
-# agy-review 仍是 gemini-3.8-flash-high。依腳本查表，避免把一支的預設誤套到另一支。
+# 兩支腳本的預設模型各自獨立：agy-consult 用 gemini-4-neon-high、agy-review 用
+# gemini-4-hydrogen-high（agy 1.5.27 實測可用）。依腳本查表，避免把一支的預設誤套到另一支。
 _DEFAULT_MODEL = {
-    AGY_RUN_SH: "gemini-3.8-flash-high",
-    AGY_CONSULT_SH: "gemini-4-carbon-high",
+    AGY_RUN_SH: "gemini-4-hydrogen-high",
+    AGY_CONSULT_SH: "gemini-4-neon-high",
 }
 
 # Matches a pipe into `agy --print` / `agy -p` with no prompt value of its own -- the broken

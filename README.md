@@ -108,7 +108,8 @@ Track 2 is required by these six skills, grouped by their plugin pack:
 - `growth`: `pr-control-log`, `pr-retrospective`, `mycelium`, and `learn`
 - `dev-cycle`: `pr-cycle-fast` and `local-port-manager`
 
-Without Track 2, those skills fail loud before doing any work and show the same command above as the install hint.
+These skills stop before doing any work if a required CLI is missing. The command above is the shared install.
+`pr-cycle-fast` checks additional ship capabilities; if they are missing, stop and follow its Step 0 guidance rather than reinstalling the shared version.
 
 #### Developer/contributor path — local checkout
 
@@ -265,7 +266,8 @@ uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"
 - `growth`：`pr-control-log`、`pr-retrospective`、`mycelium`、`learn`
 - `dev-cycle`：`pr-cycle-fast`、`local-port-manager`
 
-若未安裝 Track 2，這些 skill 會在執行任何工作前明確輸出 `[FAIL]`，並顯示與上方完全相同的安裝提示。
+缺少必要的 CLI 時，這些 skill 會先停止。共同安裝指令如上。
+`pr-cycle-fast` 另會檢查合併所需的介面；若介面不足，請停下並依 Step 0 的指引處理，不要重裝共同版本。
 
 #### 開發者／貢獻者路徑 — local checkout
 

@@ -4,7 +4,7 @@
 # 用法（在 worktree 目錄執行）：
 #   bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r2.sh
 #
-# 模型以 --model 固定為 Gemini 3.8 Flash (High)，與 agy-r1-stage1.sh 相同。
+# 模型以 --model 固定為 Gemini 4 Hydrogen (High)，與 agy-r1-stage1.sh 相同。
 # R2 是跨家 debate，若 auto-select 挑到清單裡的 Claude 模型，「跨家」前提會靜默失效。
 #
 # 前置條件：$WT_ROOT/.pr-review/prompt-r2.md 與 r1-aggregate.md 已存在。
@@ -23,7 +23,13 @@
 # （<!-- verified: probe, agy 1.1.12，2026-08-13 重驗仍成立 -->）；allow-list 同樣用本 script
 # 絕對路徑逐一放行。
 #
-# 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 組織 admin policy 擋下 shell 工具時，agy_isolate.py 會自動用無 shell 模式重跑一次，
+# 理由與實測見 agy_isolate.py 的 ADMIN_POLICY_MARKER 註解。
+#
+# 退出碼：0 成功；124 agy print timeout（輸出不完整），或組織 admin policy 擋下後剩餘預算
+# 不足以重跑（未逾時、不隔離輸出；請調高 AGY_PRINT_TIMEOUT_SECS）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
+# 3 組織 admin policy 擋下工具，helper 已呼叫 agy 兩次（第一次被擋、無 shell 重跑後仍有工具
+# 被擋：shell，或讀取 workspace 以外的檔案），直接標 unavailable，不要重跑；
 # 其他非零為其餘失敗（每種失敗都附 [FAIL] stderr 訊息）。
 
 set -euo pipefail
@@ -83,7 +89,7 @@ trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
     --prompt-file "$REVIEW_DIR/gemini-r2-input.md" \
-    --model 'Gemini 3.8 Flash (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
+    --model 'Gemini 4 Hydrogen (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r2.agy.log" \
     > "$REVIEW_DIR/gemini-r2.md" 2>"$REVIEW_DIR/gemini-r2.log" &
 AGY_PID=$!
@@ -107,6 +113,12 @@ POST_TREE=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain)
 if [ "$PRE_TREE" != "$POST_TREE" ]; then
     echo "[WARN] agy 在 review 階段改動了工作樹（review 應唯讀）；請稽核以下變更並在採用前 revert 非預期編輯：" >&2
     git status --short >&2
+fi
+
+# admin policy 的 exit 3 要在 timeout 檢查之前處理：policy 被擋的結果不能被改寫成 124。
+if [ "$AGY_EXIT" -eq 3 ]; then
+    echo "[FAIL] agy R2 被組織 admin policy 擋下（exit 3，無 shell 重跑後仍有工具被拒），請查看 ${REVIEW_DIR}/gemini-r2.log；直接把 agy 標成 unavailable，不要重跑" >&2
+    exit 3
 fi
 
 # issue #443：逾時判定必須在「輸出空白」檢查之前，否則卡在 429 重試而逾時的空輸出會被誤報成

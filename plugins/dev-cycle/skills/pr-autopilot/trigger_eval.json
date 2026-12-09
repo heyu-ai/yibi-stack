@@ -1,0 +1,19 @@
+{
+  "version": "1.0",
+  "skill": "pr-autopilot",
+  "direct": [
+    { "prompt": "跑 pr-autopilot 把這個 PR 從 push 一路帶到清理，中斷了要能接續", "expect_trigger": true },
+    { "prompt": "autopilot run 這個分支，不要重複 push、留言或建 issue", "expect_trigger": true }
+  ],
+  "indirect": [
+    { "prompt": "PR 流程跑到一半額度用完了，等額度回來要接著跑，已經貼過的留言別再貼", "expect_trigger": true },
+    { "prompt": "我想要一個被殺掉再重啟也不會重複動作的 PR review 到 merge 的流程", "expect_trigger": true }
+  ],
+  "negative": [
+    { "prompt": "這個小 PR 用快速版 lifecycle 幫我一路 auto-fix 到 merge", "expect_trigger": false },
+    { "prompt": "找 codex 跟 agy 一起 mob review 這個高風險 PR，由你逐步帶我走", "expect_trigger": false },
+    { "prompt": "只幫我 review 同事的 PR 給建議，不要改 code 也不要 merge", "expect_trigger": false },
+    { "prompt": "PR 已經 merge 了，幫我寫收尾回顧並整理教訓", "expect_trigger": false },
+    { "prompt": "清掉已經 merge 的本地分支跟 worktree", "expect_trigger": false }
+  ]
+}
