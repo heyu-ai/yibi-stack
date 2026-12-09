@@ -812,16 +812,16 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 > unavailable，不要整段重跑。剩餘預算不足以重跑時不會回 exit 3，而是 exit 124。exit 0 但 stderr log 有
 > `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice summary 註明這個 voice 沒有 shell 探索能力。
 
-The script pins `--model 'Gemini 3.8 Flash (High)'`. Do not remove the flag: `agy`'s
+The script pins `--model 'Gemini 4 Hydrogen (High)'`. Do not remove the flag: `agy`'s
 auto-select can choose another Gemini tier, and its model list also contains Claude Sonnet/Opus —
 an auto-selected Claude would silently collapse this voice into the same family as the Claude lead,
-defeating the cross-family premise with no warning. `gemini-3.8-flash-high` was verified with
+defeating the cross-family premise with no warning. `gemini-4-hydrogen-high` was verified with
 agy 1.1.25 in Taiwan on 2026-09-03; the High tier preserves review reasoning depth while using the
 newer Flash generation. `agy models` lists the valid display names; an invalid value fails loud and
 prints the list. Raw output lands in `gemini-r1-raw.md` —
 **do not read it in the main context**.
 
-###### Stage 2: Extract with Gemini 3.8 Flash (High)
+###### Stage 2: Extract with Gemini 4 Hydrogen (High)
 
 > **Execution note**: the script writes stderr to `$REVIEW_DIR/gemini-r1.extract.log`; stdout only
 > outputs "agy R1 Stage 2 complete". **Run directly — do not append `> $CLAUDE_JOB_DIR/foo.log 2>&1`**
@@ -832,7 +832,7 @@ prints the list. Raw output lands in `gemini-r1-raw.md` —
 bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage2.sh
 ```
 
-The extract stage pins the same `Gemini 3.8 Flash (High)` model as review and debate, so every agy execution path in this skill uses the requested model rather than auto-selection.
+The extract stage pins the same `Gemini 4 Hydrogen (High)` model as review and debate, so every agy execution path in this skill uses the requested model rather than auto-selection.
 
 ###### Stage 3: Render (same as Codex voice: lead reads JSON → writes compact markdown)
 

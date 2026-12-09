@@ -4,10 +4,10 @@
 # 用法（在 worktree 目錄執行）：
 #   bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 #
-# 模型以 --model 固定為 Gemini 3.8 Flash (High)：agy 的自動選型可能挑到其他 Gemini
+# 模型以 --model 固定為 Gemini 4 Hydrogen (High)：agy 的自動選型可能挑到其他 Gemini
 # tier，且可選清單含 Claude Sonnet/Opus——auto-select 挑到 Claude 會讓「跨家 review」退化成
-# 與主 session 同源，且不會有任何警告。2026-09-03 以 agy 1.1.25 在台灣實測
-# gemini-3.8-flash-high 可穩定回應；High tier 保留 mob review 所需的推理深度。
+# 與主 session 同源，且不會有任何警告。2026-12-09 以 agy 1.5.27 在台灣實測
+# gemini-4-hydrogen-high 可穩定回應（此前為 Gemini 3.8 Flash (High)）；High tier 保留 mob review 所需的推理深度。
 # 值必須用 `agy models` 的完整 display name；無效值會 fail-loud 並列出可用清單。
 #
 # 副作用：
@@ -114,7 +114,7 @@ trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
     --prompt-file "$REVIEW_DIR/gemini-r1-input.md" \
-    --model 'Gemini 3.8 Flash (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
+    --model 'Gemini 4 Hydrogen (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r1.stage1.agy.log" \
     > "$REVIEW_DIR/gemini-r1-raw.md" 2>"$REVIEW_DIR/gemini-r1.stage1.log" &
 AGY_PID=$!

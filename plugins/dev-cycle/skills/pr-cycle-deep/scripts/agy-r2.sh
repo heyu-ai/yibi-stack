@@ -4,7 +4,7 @@
 # 用法（在 worktree 目錄執行）：
 #   bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r2.sh
 #
-# 模型以 --model 固定為 Gemini 3.8 Flash (High)，與 agy-r1-stage1.sh 相同。
+# 模型以 --model 固定為 Gemini 4 Hydrogen (High)，與 agy-r1-stage1.sh 相同。
 # R2 是跨家 debate，若 auto-select 挑到清單裡的 Claude 模型，「跨家」前提會靜默失效。
 #
 # 前置條件：$WT_ROOT/.pr-review/prompt-r2.md 與 r1-aggregate.md 已存在。
@@ -89,7 +89,7 @@ trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
     --prompt-file "$REVIEW_DIR/gemini-r2-input.md" \
-    --model 'Gemini 3.8 Flash (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
+    --model 'Gemini 4 Hydrogen (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r2.agy.log" \
     > "$REVIEW_DIR/gemini-r2.md" 2>"$REVIEW_DIR/gemini-r2.log" &
 AGY_PID=$!
