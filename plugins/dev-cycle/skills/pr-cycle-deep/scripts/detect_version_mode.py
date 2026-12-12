@@ -12,7 +12,12 @@
 
 stdout 只印一個字：
   skip = 至少有一個版號檔，而且全部都是 0.0.0 → 不問，只確認 PR 標題的 conventional type
-  ask  = 有任何一個不是 0.0.0，或根本沒有版號檔（例：Go 專案的版號只在 git tag）→ 照舊詢問
+  ask  = 照舊詢問。下列任一情況：
+         - 有任何一個版號檔不是 0.0.0
+         - 根本沒有版號檔
+         - 追蹤中有本腳本不讀的版號載體（Cargo.toml、go.mod、VERSION、setup.py、pom.xml 等）
+         - pyproject 的 version 宣告為 dynamic
+         後兩項是為了不把「真正版號放在別處、只有某個工具的 package.json 是 0.0.0」誤判成 skip
 stderr 列出每個版號檔與讀到的版號，讓使用者看得到判定依據。
 
 退出碼：0 = 已判定（看 stdout）；2 = 無法判定（不是 git repo、版號檔讀不了或格式錯誤），
@@ -30,6 +35,22 @@ from pathlib import Path, PurePosixPath
 
 PLACEHOLDER = "0.0.0"
 _VERSION_FILES = {"package.json", "pyproject.toml", "pubspec.yaml"}
+# 本腳本不讀、但可能才是 repo 真正版號所在的檔案。追蹤中出現任何一個就照舊詢問：
+# 否則一個 0.0.0 的工具用 package.json 會讓 Rust／Go 等 repo 被誤判成 skip。
+_OTHER_CARRIERS = {
+    "cargo.toml",
+    "go.mod",
+    "version",
+    "version.txt",
+    "setup.py",
+    "setup.cfg",
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "mix.exs",
+}
+_OTHER_CARRIER_SUFFIXES = (".gemspec", ".csproj")
+DYNAMIC = object()  # pyproject 的版號由建置工具產生（`dynamic = ["version"]`），讀不到實際值
 _PUBSPEC_VERSION = re.compile(r"^version:\s*['\"]?([^\s'\"#]+)", re.MULTILINE)
 
 
@@ -57,13 +78,18 @@ def _git(cwd: Path, *args: str) -> str:
     return proc.stdout
 
 
-def _tracked_version_files(root: Path) -> list[str]:
-    listing = _git(root, "ls-files", "-z")
-    return sorted(p for p in listing.split("\0") if p and PurePosixPath(p).name in _VERSION_FILES)
+def _tracked_files(root: Path) -> list[str]:
+    return sorted(p for p in _git(root, "ls-files", "-z").split("\0") if p)
 
 
-def _read_version(path: Path) -> str | None:
-    """回傳版號；沒有 version 欄位回 None；讀不了或格式錯誤丟 DetectError。"""
+def _is_other_carrier(rel: str) -> bool:
+    name = PurePosixPath(rel).name.lower()
+    return name in _OTHER_CARRIERS or name.endswith(_OTHER_CARRIER_SUFFIXES)
+
+
+def _read_version(path: Path) -> object:
+    """回傳版號字串；沒有 version 欄位回 None；pyproject 宣告 dynamic 回 DYNAMIC；
+    讀不了或格式錯誤丟 DetectError。"""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
@@ -85,7 +111,10 @@ def _read_version(path: Path) -> str | None:
             data = tomllib.loads(text)
         except tomllib.TOMLDecodeError as e:
             raise DetectError(f"{path} 不是合法的 TOML：{e}") from e
-        for section in (data.get("project"), data.get("tool", {}).get("poetry")):
+        project = data.get("project")
+        if isinstance(project, dict) and "version" in (project.get("dynamic") or []):
+            return DYNAMIC
+        for section in (project, data.get("tool", {}).get("poetry")):
             if isinstance(section, dict) and isinstance(section.get("version"), str):
                 return section["version"]
         return None
@@ -96,10 +125,23 @@ def _read_version(path: Path) -> str | None:
 def detect(start: Path) -> tuple[str, list[str]]:
     """回傳 (skip|ask, 說明行)。start 可以是 repo 內任何目錄，一律從 repo 根目錄掃描。"""
     root = Path(_git(start, "rev-parse", "--show-toplevel").strip())
+    tracked = _tracked_files(root)
+    others = [rel for rel in tracked if _is_other_carrier(rel)]
+    if others:
+        return "ask", [
+            f"{rel}: 本腳本不讀這類版號檔，無法確認版號是否在部署時推導" for rel in others
+        ] + ["有無法判讀的版號檔：照舊詢問要不要升版"]
     found: list[tuple[str, str]] = []
-    for rel in _tracked_version_files(root):
+    for rel in tracked:
+        if PurePosixPath(rel).name not in _VERSION_FILES:
+            continue
         version = _read_version(root / rel)
-        if version is not None:
+        if version is DYNAMIC:
+            return "ask", [
+                f"{rel}: version 宣告為 dynamic，由建置工具產生",
+                "有無法判讀的版號檔：照舊詢問要不要升版",
+            ]
+        if isinstance(version, str):
             found.append((rel, version))
     if not found:
         return "ask", ["找不到含 version 欄位、且受 git 追蹤的版號檔，無法判定，照舊詢問"]

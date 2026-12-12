@@ -13,6 +13,8 @@ import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parent.parent / "detect_version_mode.py"
 
 
@@ -171,7 +173,46 @@ def test_subdirectory_start_scans_whole_repo(tmp_path: Path) -> None:
     assert proc.stdout.strip() == "ask"
 
 
+@pytest.mark.parametrize(
+    "carrier",
+    [
+        "Cargo.toml",
+        "crates/cli/Cargo.toml",
+        "go.mod",
+        "VERSION",
+        "setup.py",
+        "setup.cfg",
+        "pom.xml",
+        "build.gradle.kts",
+        "x.gemspec",
+    ],
+)
+def test_unrecognized_version_carrier_keeps_asking(tmp_path: Path, carrier: str) -> None:
+    # 真正的版號放在腳本不讀的檔案時，一個 0.0.0 的工具用 package.json 不可讓判定變成 skip
+    repo = _repo(tmp_path, {carrier: "version = 1.2.3\n", "tools/package.json": _pkg("0.0.0")})
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ask"
+    assert carrier in proc.stderr
+
+
+def test_dynamic_pyproject_version_keeps_asking(tmp_path: Path) -> None:
+    # 版號由建置工具從 git tag 等來源產生，讀不到實際值，不可忽略後判定 skip
+    repo = _repo(
+        tmp_path,
+        {
+            "pyproject.toml": '[project]\nname = "x"\ndynamic = ["version"]\n',
+            "web/package.json": _pkg("0.0.0"),
+        },
+    )
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ask"
+    assert "pyproject.toml" in proc.stderr
+
+
 def test_not_a_git_repo_exits_2(tmp_path: Path) -> None:
     proc = _run(tmp_path)
     assert proc.returncode == 2
     assert proc.stdout.strip() == ""
+    assert "[FAIL]" in proc.stderr
