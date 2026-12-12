@@ -98,7 +98,7 @@ stdout 最後一行是一個 JSON object（`phase`、`status`、`pause`、`state
 | 情境（`pause.reason`／`kind`） | 指令 |
 | --- | --- |
 | `approval_required`／任一 kind | `autopilot.py approve --branch "$BRANCH" --kind <kind> --statement "<人類原話>"` |
-| merge 核准 | 同上，另加 `--extra version_bump=none\|patch\|minor\|major`（必填，沿用 pre-merge version bump 確認）。先在 PR checkout 跑 `python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py`：exit 0 且印出 `skip`（版號檔全是 `0.0.0`、部署時推導）就直接填 `none`，不另外詢問升版；其他結果照舊請人類決定 |
+| merge 核准 | 同上，另加 `--extra version_bump=none\|patch\|minor\|major`（必填，沿用 pre-merge version bump 確認）。先在 PR checkout 跑 `python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py --rev <merge 核准綁定的 head SHA>`（`pause.request` 裡的 head）。只有 exit 0、stdout 為 `skip`（版號檔全是 `0.0.0`、部署時推導）且 stderr 第一行 `evaluated:` 等於該 head 時，才可不另外詢問升版：先確認 PR 標題的 conventional type 正確（部署時依它推導版號），並告知人類 `version bump skipped` 與偵測器 stderr 的每一行，再填 `none`。印出 `ask`、任何非 0 exit（附上完整 stderr）或 SHA 不符時，照舊請人類決定 |
 | `awaiting_manual_merge` | 人類在**主 repo 目錄**執行 `pause.detail` 印出的 `! gh pr merge …`，之後再 `run`（autopilot 只觀察，不執行 merge） |
 | `stale_head` | 人類看過遠端新 commit 並整合後：`autopilot.py accept-head --branch "$BRANCH" --statement "<原話>"`。本輪已審過時不會重派 reviewer，改要求 `human_review`；等手動 merge 時發生的也會退回重驗 CI |
 | `reviewer_outstanding` | `autopilot.py mark-unavailable --branch "$BRANCH" --voice <v> --round <n> --reason "<原因>"`，原因會揭露在 review summary。只接受 `pause.request` 列出的聲部與輪次，其他一律回錯誤 |

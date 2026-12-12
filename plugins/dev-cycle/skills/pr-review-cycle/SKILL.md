@@ -395,17 +395,27 @@ Local CI is authoritative: when CI and local results differ, trust local output 
 
 ### Pre-merge check: version bump
 
-First detect whether this repo derives its versions at deploy time (run inside the PR checkout):
+First detect whether this repo derives its versions at deploy time. Run it inside the PR checkout and
+pass the PR head being merged, so the result is bound to that commit rather than the working tree.
+Read the head SHA first:
 
 ```bash
-python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py
+gh pr view "{{pr_number}}" --json headRefOid -q .headRefOid
 ```
+
+Then pass that SHA as `{{pr_head_sha}}` (run `git fetch` first if the commit is not local yet):
+
+```bash
+python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py --rev "{{pr_head_sha}}"
+```
+
+The first stderr line is `evaluated: <SHA>`; if it is not `{{pr_head_sha}}`, treat the result as `ask`.
 
 | Detector result | Action |
 |-----------------|--------|
 | exit 0, stdout `skip` | **Do not ask.** Every git-tracked version file is the `0.0.0` placeholder: versions are derived at deploy time and PRs never bump them. Confirm the PR title's conventional type is right (it drives the derived version), tell the user `version bump skipped` with the detector's stderr lines, and proceed to merge as if the user had said "no bump needed" |
 | exit 0, stdout `ask` | Ask as below |
-| any non-zero exit | Ask as below and show the `[FAIL]` line; never treat it as `skip` |
+| any non-zero exit | Ask as below and show the detector's full stderr; never treat it as `skip` |
 
 When the detector says `ask`, before running `gh pr merge`, pause and ask the user:
 
