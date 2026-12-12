@@ -263,11 +263,69 @@ def test_pubspec_with_bom_is_read(tmp_path: Path) -> None:
         pytest.param('name: app\nversion: ""\n', id="empty-string"),
         pytest.param("version:\nenvironment:\n  sdk: '>=3.0.0'\n", id="value-on-next-line"),
         pytest.param("version: 1.0.0\nversion: 0.0.0\n", id="duplicate-key"),
+        # 版號不在第 0 欄的 block key：讀不到就不能當成沒有版號，否則真版號被略過、判定變成 skip
+        pytest.param("  name: app\n  version: 1.2.3\n", id="indented-root"),
+        pytest.param("{name: app, version: 1.2.3}\n", id="flow-mapping"),
+        pytest.param("--- {name: app,\n  version: 1.2.3}\n", id="doc-marker-flow"),
     ],
 )
 def test_malformed_pubspec_version_exits_2(tmp_path: Path, body: str) -> None:
     repo = _repo(tmp_path, {"pubspec.yaml": body, "web/package.json": _pkg("0.0.0")})
     _assert_exit_2(_run(repo))
+
+
+def test_pubspec_block_without_version_is_not_counted(tmp_path: Path) -> None:
+    # 一般的 block 寫法、只是沒有 version：不算版號檔，不可誤判成格式錯誤
+    repo = _repo(
+        tmp_path,
+        {
+            "pubspec.yaml": "# app\n---\nname: app\nenvironment:\n  sdk: '>=3.0.0'\n",
+            "web/package.json": _pkg("0.0.0"),
+        },
+    )
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "skip"
+
+
+def test_pubspec_after_directive_and_marker_is_read(tmp_path: Path) -> None:
+    repo = _repo(
+        tmp_path,
+        {
+            "pubspec.yaml": "%YAML 1.2\n# c\n---\nname: app\nversion: 1.2.3\n",
+            "web/package.json": _pkg("0.0.0"),
+        },
+    )
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ask"
+    assert "pubspec.yaml: 1.2.3" in proc.stderr
+
+
+def test_unexpected_internal_error_exits_2(tmp_path: Path) -> None:
+    # 極深巢狀讓 json.loads 丟 RecursionError（不是 JSONDecodeError），
+    # 只靠 main() 的最後防線維持 exit 2
+    deep = '{"a":' * 200000 + "1" + "}" * 200000
+    repo = _repo(tmp_path, {"package.json": deep})
+    proc = _run(repo)
+    _assert_exit_2(proc)
+    assert "內部錯誤" in proc.stderr
+
+
+def test_project_version_takes_precedence_over_poetry(tmp_path: Path) -> None:
+    # Poetry 2 常同時設兩個 table；[tool.poetry] 的舊 0.0.0 不可蓋掉 [project] 的真版號
+    repo = _repo(
+        tmp_path,
+        {
+            "pyproject.toml": (
+                '[project]\nname = "x"\nversion = "1.2.3"\n\n[tool.poetry]\nversion = "0.0.0"\n'
+            )
+        },
+    )
+    proc = _run(repo)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ask"
+    assert "pyproject.toml: 1.2.3" in proc.stderr
 
 
 def test_unparseable_version_file_exits_2(tmp_path: Path) -> None:

@@ -66,6 +66,8 @@ _PUBSPEC_VERSION_LINE = re.compile(
     r"""^(?:version|"version"|'version')[ \t]*:(?P<rest>[^\r\n]*)""", re.MULTILINE
 )
 _PUBSPEC_TRAILING_COMMENT = re.compile(r"(?:^|[ \t]+)#.*$")
+# 第 0 欄的 block key（可帶引號）；找不到 version 時用來確認文件確實是本腳本讀得懂的 block 寫法
+_PUBSPEC_BLOCK_KEY = re.compile(r"""^(?:[A-Za-z_][\w.\-]*|"[^"\r\n]+"|'[^'\r\n]+')[ \t]*:""")
 _PUBSPEC_VERSION_VALUE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+\-]*")
 # 繼承的 GIT_DIR 等變數會蓋過 -C，讓偵測讀到別的 repo
 _GIT_ENV_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
@@ -177,6 +179,17 @@ def _read_pubspec(rel: str, text: str) -> str | None:
     text = text.removeprefix("\ufeff")
     matches = list(_PUBSPEC_VERSION_LINE.finditer(text))
     if not matches:
+        # 縮排的 root、flow mapping 等寫法讀不到頂層 version，不能當成沒有版號
+        # （會讓真版號被略過而錯判 skip）
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith(("#", "%")) or stripped == "---":
+                continue
+            if not _PUBSPEC_BLOCK_KEY.match(line):
+                raise DetectError(
+                    f"{rel} 不是第 0 欄 block 寫法的 mapping，無法確認有沒有 version：{line!r}"
+                )
+            break
         return None
     if len(matches) > 1:
         raise DetectError(f"{rel} 有 {len(matches)} 行頂層 version，無法判定")

@@ -1833,7 +1833,7 @@ When the detector says `ask`, before `gh pr merge` ask the user whether this cha
 - **No** → confirm and proceed.
 - **Unsure** → describe the change; agent suggests a bump type and **waits for confirmation**.
 
-Only merge after the detector printed `skip`, or the user says "no bump" or "I've run `/bump-version`". If bumped, confirm the
+Only merge after the detector exited 0, printed `skip`, and its `evaluated:` line equals `{{checkpoint_head}}`, or the user says "no bump" or "I've run `/bump-version`". If bumped, confirm the
 release commit and tag both reached remote (commit push and tag push are independent — tags silently fail to push):
 
 ```bash
