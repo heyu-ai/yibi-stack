@@ -1803,7 +1803,19 @@ gh pr ready "{{pr_number}}"
 
 ### Pre-merge check: version bump
 
-Before `gh pr merge`, ask the user whether this change needs a version bump (pre-evaluate first):
+First detect whether this repo derives its versions at deploy time (run inside the PR checkout):
+
+```bash
+python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py
+```
+
+| Detector result | Action |
+| --------- | ------ |
+| exit 0, stdout `skip` | **Do not ask.** Every git-tracked version file is the `0.0.0` placeholder: versions are derived at deploy time and PRs never bump them. Confirm the PR title's conventional type is right (it drives the derived version), tell the user `version bump skipped` with the detector's stderr lines, and continue as if the user had said "no bump" |
+| exit 0, stdout `ask` | Ask as below |
+| any non-zero exit | Ask as below and show the `[FAIL]` line; never treat it as `skip` |
+
+When the detector says `ask`, before `gh pr merge` ask the user whether this change needs a version bump (pre-evaluate first):
 
 | Change type | Recommendation |
 | --------- | ------ |
@@ -1817,7 +1829,7 @@ Before `gh pr merge`, ask the user whether this change needs a version bump (pre
 - **No** → confirm and proceed.
 - **Unsure** → describe the change; agent suggests a bump type and **waits for confirmation**.
 
-Only merge after the user says "no bump" or "I've run `/bump-version`". If bumped, confirm the
+Only merge after the detector printed `skip`, or the user says "no bump" or "I've run `/bump-version`". If bumped, confirm the
 release commit and tag both reached remote (commit push and tag push are independent — tags silently fail to push):
 
 ```bash

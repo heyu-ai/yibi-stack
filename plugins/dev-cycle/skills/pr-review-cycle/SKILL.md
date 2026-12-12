@@ -395,7 +395,19 @@ Local CI is authoritative: when CI and local results differ, trust local output 
 
 ### Pre-merge check: version bump
 
-Before running `gh pr merge`, pause and ask the user:
+First detect whether this repo derives its versions at deploy time (run inside the PR checkout):
+
+```bash
+python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py
+```
+
+| Detector result | Action |
+|-----------------|--------|
+| exit 0, stdout `skip` | **Do not ask.** Every git-tracked version file is the `0.0.0` placeholder: versions are derived at deploy time and PRs never bump them. Confirm the PR title's conventional type is right (it drives the derived version), tell the user `version bump skipped` with the detector's stderr lines, and proceed to merge as if the user had said "no bump needed" |
+| exit 0, stdout `ask` | Ask as below |
+| any non-zero exit | Ask as below and show the `[FAIL]` line; never treat it as `skip` |
+
+When the detector says `ask`, before running `gh pr merge`, pause and ask the user:
 
 > Does this change require a version bump?
 >
@@ -416,7 +428,7 @@ Decision guide (agent may pre-evaluate before asking):
 
 (This guide is for quick assessment only; full definition in [`/bump-version`](../bump-version/SKILL.md) Step 1.)
 
-Only proceed to `gh pr merge` after the user explicitly says "no bump needed" or "I've run `/bump-version`".
+Only proceed to `gh pr merge` after the detector printed `skip`, or the user explicitly says "no bump needed" or "I've run `/bump-version`".
 If the user says "I've run `/bump-version`", confirm the bump commit was pushed to remote:
 
 ```bash
