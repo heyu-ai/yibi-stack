@@ -1,4 +1,4 @@
-.PHONY: help lint lint-md format typecheck test check ci probe-agy install install-agent-wrappers install-project install-one install-force-one status status-own uninstall promote install-scheduler uninstall-scheduler scheduler-status build-tools install-handover-hooks uninstall-handover-hooks install-all patch-pr-review-agents patch-gemini-allow-list patch-agy-allow-list release
+.PHONY: help lint lint-md format typecheck test check red-first-check-self-test red-first-check-mutation ci probe-agy install install-agent-wrappers install-project install-one install-force-one status status-own uninstall promote install-scheduler uninstall-scheduler scheduler-status build-tools install-handover-hooks uninstall-handover-hooks install-all patch-pr-review-agents patch-gemini-allow-list patch-agy-allow-list release
 
 # ─── Help ────────────────────────────────────────────────────────────────────
 
@@ -35,6 +35,12 @@ check: sdd-parser-deps ## Run all checks (lint + format check + typecheck + test
 	uv run pytest
 	python3 scripts/lint_skill_bash.py
 	python3 scripts/lint_skill_overlap.py
+
+red-first-check-self-test: ## 執行 scripts/red-first-check.py 的內建自我測試（make ci 的 pytest 也會跑）
+	uv run python scripts/red-first-check.py --self-test
+
+red-first-check-mutation: ## 逐層 mutation 證明 red-first self-test 守得住每一層（數分鐘，不在 make ci 內）
+	uv run python scripts/red-first-check-mutation.py
 
 ci: ## 本地 CI fallback（pre-commit + tests；AgentShield security-scan 略過）
 	@echo "━━━ [1/2] pre-commit（lint / format / type / security）━━━"
