@@ -395,7 +395,29 @@ Local CI is authoritative: when CI and local results differ, trust local output 
 
 ### Pre-merge check: version bump
 
-Before running `gh pr merge`, pause and ask the user:
+First detect whether this repo derives its versions at deploy time. Run it inside the PR checkout and
+pass the PR head being merged, so the result is bound to that commit rather than the working tree.
+Read the head SHA first:
+
+```bash
+gh pr view "{{pr_number}}" --json headRefOid -q .headRefOid
+```
+
+Then pass that SHA as `{{pr_head_sha}}` (run `git fetch` first if the commit is not local yet):
+
+```bash
+python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_version_mode.py --rev "{{pr_head_sha}}"
+```
+
+The first stderr line is `evaluated: <SHA>`; if it is not `{{pr_head_sha}}`, treat the result as `ask`.
+
+| Detector result | Action |
+|-----------------|--------|
+| exit 0, stdout `skip` | **Do not ask.** Every git-tracked version file is the `0.0.0` placeholder: versions are derived at deploy time and PRs never bump them. Confirm the PR title's conventional type is right (it drives the derived version), tell the user `version bump skipped` with the detector's stderr lines, then still ask one merge go-ahead question (`version bump skipped — merge now?`). Only the version-bump question is dropped; this is the last human stop before `gh pr merge`, so the merge confirmation stays |
+| exit 0, stdout `ask` | Ask as below |
+| any non-zero exit | Ask as below and show the detector's full stderr; never treat it as `skip` |
+
+When the detector says `ask`, before running `gh pr merge`, pause and ask the user:
 
 > Does this change require a version bump?
 >
@@ -416,7 +438,8 @@ Decision guide (agent may pre-evaluate before asking):
 
 (This guide is for quick assessment only; full definition in [`/bump-version`](../bump-version/SKILL.md) Step 1.)
 
-Only proceed to `gh pr merge` after the user explicitly says "no bump needed" or "I've run `/bump-version`".
+Only proceed to `gh pr merge` after either (a) the detector exited 0, printed `skip`, its `evaluated:` line
+equals `{{pr_head_sha}}`, and the user confirmed the merge, or (b) the user explicitly says "no bump needed" or "I've run `/bump-version`".
 If the user says "I've run `/bump-version`", confirm the bump commit was pushed to remote:
 
 ```bash
@@ -443,11 +466,13 @@ Confirm the output contains the exact version tag, not just older tags; if empty
 
 ---
 
-After CI is fully green, squash merge:
+After CI is fully green, squash merge pinned to the head the version-bump check evaluated:
 
 ```bash
-gh pr merge {{pr_number}} --squash --delete-branch
+gh pr merge {{pr_number}} --squash --delete-branch --match-head-commit "{{pr_head_sha}}"
 ```
+
+If GitHub rejects it because the head moved, re-read the head and redo the version-bump check; never retry without `--match-head-commit`.
 
 ---
 
@@ -459,7 +484,7 @@ gh pr merge {{pr_number}} --squash --delete-branch
 |-------|---------------|
 | How to avoid the three pr-test-analyzer traps (fake test / presence-only / no-CI)? | Three anti-patterns to always check: (1) **Fake test** (inverse of mutation testing) — the test case logic has a silent bug; all cases PASS but some test action never fires (e.g. env-var override test takes the unset branch; empty value not actually exported, so it runs the same path as another case); "all green" masks a scenario never tested. Fix: mutation testing intuition — intentionally break one production line and check whether that test case **really** fails; if not, it's a fake test. (2) **Presence test ≠ contract test** — `grep function_name` confirming the function is called is the weakest form; if the invariant is "the function must be called **with the correct args**" (e.g. the deploy script must call the guard helper with the **correct default context**), the test must verify the full contract (`function_name <expected_arg>` paired), not just function name presence. (3) **Test not wired to CI = half-finished test** — submitting a test file with no CI / pre-commit / git-hook / `make test` trigger means regressions are only caught when an operator manually runs tests; operators rarely do this spontaneously. Fix: "wired to CI?" should be listed alongside "what to test" and "how to test" as the three required test-design elements. Choose the mechanism per tech stack: Python repos use pre-commit local hook + `files:` regex; TS/JS use husky / lefthook; Go / Rust use `make test` + CI workflow `step: run: make test`. Common requirement: changing production code triggers tests automatically. |
 | Step 3 agents have no git diff to read | Run Step 1 to create a branch/PR first |
-| Step 7 `gh pr merge` blocked by a protect-push (or similar) PreToolUse hook | The agent cannot merge in repos with a merge-blocking hook. Ask the user to run it themselves: `! gh pr merge {{pr_number}} --squash --delete-branch`. Also run it from the main repo directory, not a linked worktree (worktree merge fails with `'main' is already used by worktree`) |
+| Step 7 `gh pr merge` blocked by a protect-push (or similar) PreToolUse hook | The agent cannot merge in repos with a merge-blocking hook. Ask the user to run it themselves: `! gh pr merge {{pr_number}} --squash --delete-branch --match-head-commit "{{pr_head_sha}}"`. Also run it from the main repo directory, not a linked worktree (worktree merge fails with `'main' is already used by worktree`) |
 | Cannot find local CI command | Read `Makefile` / `package.json` / `pyproject.toml`, or ask the user |
 | Linter fails | Check the tool's `--fix` option (ruff: `ruff check --fix`; eslint: `--fix`; gofmt: auto-format) |
 | Type checker fails | Check untyped third-party lib config (mypy: `follow_imports = skip`; tsc: add `@types/<pkg>` or set `skipLibCheck: true`) |
