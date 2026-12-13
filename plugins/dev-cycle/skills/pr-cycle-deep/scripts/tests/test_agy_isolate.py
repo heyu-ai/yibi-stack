@@ -39,7 +39,7 @@ def flag(name):
 
 workspace = pathlib.Path(flag('--add-dir'))
 assert workspace.is_absolute() and workspace == pathlib.Path.cwd()
-assert flag('--model') == 'Gemini 4 Hydrogen (High)'
+assert flag('--model') == 'Gemini 4 Neon (High)'
 assert '--dangerously-skip-permissions' in args and '--sandbox' not in args
 assert flag('--input-format') == flag('--output-format') == 'stream-json'
 assert '-p' not in args and '--prompt' not in args
@@ -289,6 +289,34 @@ def test_real_os_contains_review_and_keeps_artifacts(
     text = raw.read_text()
     assert "seed.txt" in text
     assert report["workspace"] not in text
+    assert_preserved(isolated_repo)
+
+
+def test_helper_default_model_pins_gemini_4_neon_high(isolated_repo: dict) -> None:
+    """直接呼叫 agy_isolate.py 且省略 --model 時，預設值必須傳入 Gemini 4 Neon (High)。"""
+    require_isolation()
+    log_path = isolated_repo["review"] / "default-model.agy.log"
+    result = subprocess.run(  # nosec B603
+        [
+            sys.executable,
+            str(HELPER),
+            "--repo-root",
+            str(isolated_repo["repo"]),
+            "--prompt-file",
+            str(isolated_repo["review"] / "prompt-r1.md"),
+            "--agy-log",
+            str(log_path),
+        ],
+        cwd=isolated_repo["repo"],
+        env=isolated_repo["env"],
+        capture_output=True,
+        text=True,
+        timeout=40,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "seed.txt" in result.stdout
+    report = json.loads(log_path.read_text())
+    assert len(report["blocked"]) == 8
     assert_preserved(isolated_repo)
 
 
