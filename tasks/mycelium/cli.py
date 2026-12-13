@@ -1820,16 +1820,12 @@ def memory_save(content: str, tier: str, tags: tuple[str, ...]) -> None:
 
     範例：mycelium memory save --tag pitfall "never cherry-pick after squash merge"
     """
-    import os
-
     from .lessons_service import save_lesson
 
-    source_bot = os.environ.get("AGENT_TYPE", "claude")
     result = save_lesson(
         content=content,
         tier=tier,
         tags=list(tags),
-        source_bot=source_bot,
     )
     click.echo(f"✓ lesson 已儲存 (id={result['id']})")
 

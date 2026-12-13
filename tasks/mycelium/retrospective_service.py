@@ -54,7 +54,7 @@ def write_retrospective(  # pylint: disable=too-many-arguments,too-many-locals
     effective_dir = Path(working_dir).resolve() if working_dir else Path.cwd().resolve()
 
     token_fields = compute_auto_token_fields(effective_dir, auto_token_usage)
-    resolved_agent_type = agent_type or detect_agent_type()
+    resolved_agent_type = detect_agent_type(caller=agent_type)
 
     record = RetrospectiveRecord(
         id=str(uuid.uuid4()),

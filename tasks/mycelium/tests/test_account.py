@@ -14,7 +14,7 @@ from tasks.mycelium.models import AgentsConfig
 
 def _write_config(path: Path, **overrides: object) -> Path:
     """寫一份測試用 ~/.agents/config.json。"""
-    defaults = {"device_id": "test-device", "default_account": None, "default_agent": "claude"}
+    defaults = {"device_id": "test-device", "default_account": None}
     merged = {**defaults, **overrides}
     config = AgentsConfig.model_validate(merged)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -68,16 +68,16 @@ class TestDetectAccount:
 
 class TestDetectAgentType:
     def test_agents_dt_004_env_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AGENTS-DT-004：AGENT_TYPE env var 最優先。"""
+        """AGENTS-DT-004：未指定 caller 時採用 AGENT_TYPE。"""
         monkeypatch.setenv("AGENT_TYPE", "gemini")
         with patch("tasks.mycelium.account.load_agents_config", return_value=None):
             assert detect_agent_type() == "gemini"
 
     def test_agents_dt_005_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AGENTS-DT-005：無 env、無 config 時回傳預設 claude。"""
+        """AGENTS-DT-005：沒有 session 身分時保留 unknown，不推測為 Claude。"""
         monkeypatch.delenv("AGENT_TYPE", raising=False)
         with patch("tasks.mycelium.account.load_agents_config", return_value=None):
-            assert detect_agent_type() == "claude"
+            assert detect_agent_type() == "unknown"
 
 
 class TestDetectProject:
@@ -180,20 +180,28 @@ class TestDetectAgentTypeWithCaller:
         with patch("tasks.mycelium.account.load_agents_config", return_value=None):
             assert detect_agent_type(caller="gemini") == "gemini"
 
-    def test_agents_dt_015_env_overrides_caller(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AGENTS-DT-015：env var 設定時優先於 caller。"""
+    def test_agents_dt_015_caller_overrides_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """AGENTS-DT-015：明確 caller 優先於繼承的環境變數。"""
         monkeypatch.setenv("AGENT_TYPE", "codex")
-        with patch("tasks.mycelium.account.load_agents_config", return_value=None):
-            assert detect_agent_type(caller="gemini") == "codex"
+        assert detect_agent_type(caller="gemini") == "gemini"
 
-    def test_agents_dt_016_no_caller_falls_back_to_config(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize("configured_agent", ["claude", "gemini", "codex"])
+    def test_agents_dt_016_shared_config_is_not_session_identity(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured_agent: str
     ) -> None:
-        """AGENTS-DT-016：caller 未傳，config.json 有值時讀 config。"""
+        """AGENTS-DT-016：舊機器設定可讀取，但不再決定目前 session 身分。"""
+        from tasks.mycelium.config import load_agents_config
+
         monkeypatch.delenv("AGENT_TYPE", raising=False)
-        cfg = AgentsConfig(device_id="d", default_agent="gemini")
-        with patch("tasks.mycelium.account.load_agents_config", return_value=cfg):
-            assert detect_agent_type() == "gemini"
+        config_path = tmp_path / "config.json"
+        config_path.write_text(
+            '{"device_id": "d", "default_agent": "' + configured_agent + '"}',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr("tasks.mycelium.config.AGENTS_CONFIG_PATH", config_path)
+        config = load_agents_config()
+        assert config is not None and config.device_id == "d"
+        assert detect_agent_type() == "unknown"
 
 
 class TestAgentsConfigSkillRepo:

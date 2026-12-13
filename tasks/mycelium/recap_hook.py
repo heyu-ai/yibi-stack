@@ -78,7 +78,7 @@ def run_hook(
 
     # 先建立所有 record（可能因 validator 失敗拋出），再寫入
     try:
-        account = detect_account(warn=False)
+        account = detect_account(agent_type="claude", warn=False)
         device = detect_device()
         seen_uuids = _load_seen_uuids(out_path)
         new_records = [

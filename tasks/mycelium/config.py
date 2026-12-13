@@ -58,7 +58,6 @@ def generate_default_config() -> AgentsConfig:
     return AgentsConfig(
         device_id=_detect_hostname(),
         default_account=None,
-        default_agent="claude",
     )
 
 

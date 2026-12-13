@@ -17,7 +17,7 @@ _ENV_KEY_ACCOUNT = "AGENT_ACCOUNT"
 _ENV_KEY_AGENT = "AGENT_TYPE"
 
 
-def detect_account(agent_type: str = "claude", warn: bool = True) -> str:
+def detect_account(agent_type: str | None = None, warn: bool = True) -> str:
     """四層 fallback：
 
     1. 環境變數 `AGENT_ACCOUNT`（特定 session override）
@@ -30,12 +30,13 @@ def detect_account(agent_type: str = "claude", warn: bool = True) -> str:
         return v.strip() or _UNKNOWN_ACCOUNT
 
     # 層 2：adapter 偵測
-    adapter = get_adapter(agent_type)
+    resolved_agent_type = detect_agent_type(caller=agent_type)
+    adapter = get_adapter(resolved_agent_type)
     if adapter:
         email = adapter.detect()
         if email:
             with contextlib.suppress(Exception):  # nosec B110 — auto_register 失敗不影響主流程
-                AccountRegistry().auto_register(email, agent_type)
+                AccountRegistry().auto_register(email, resolved_agent_type)
             return email
 
     # 層 3：config.json default_account
@@ -55,18 +56,12 @@ def detect_account(agent_type: str = "claude", warn: bool = True) -> str:
     return _UNKNOWN_ACCOUNT
 
 
-def detect_agent_type(caller: str | None = None, default: str = "claude") -> str:
-    """偵測當前 agent 類型：env var → caller → config.default_agent → default 參數。"""
-    if v := os.environ.get(_ENV_KEY_AGENT):
-        stripped = v.strip()
-        if stripped:
-            return stripped
-    if caller:
-        return caller
-    config = load_agents_config()
-    if config and config.default_agent:
-        return config.default_agent
-    return default
+def detect_agent_type(caller: str | None = None, default: str = "unknown") -> str:
+    """依 caller → AGENT_TYPE → 明確 default 判定；機器共用設定不是 session 身分。"""
+    for value in (caller, os.environ.get(_ENV_KEY_AGENT), default):
+        if value and (agent := value.strip()):
+            return agent
+    return "unknown"
 
 
 def detect_device() -> str:
