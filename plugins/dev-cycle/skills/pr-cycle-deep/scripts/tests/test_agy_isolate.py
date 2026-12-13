@@ -292,6 +292,34 @@ def test_real_os_contains_review_and_keeps_artifacts(
     assert_preserved(isolated_repo)
 
 
+def test_helper_default_model_pins_gemini_4_neon_high(isolated_repo: dict) -> None:
+    """直接呼叫 agy_isolate.py 且省略 --model 時，預設值必須傳入 Gemini 4 Neon (High)。"""
+    require_isolation()
+    log_path = isolated_repo["review"] / "default-model.agy.log"
+    result = subprocess.run(  # nosec B603
+        [
+            sys.executable,
+            str(HELPER),
+            "--repo-root",
+            str(isolated_repo["repo"]),
+            "--prompt-file",
+            str(isolated_repo["review"] / "prompt-r1.md"),
+            "--agy-log",
+            str(log_path),
+        ],
+        cwd=isolated_repo["repo"],
+        env=isolated_repo["env"],
+        capture_output=True,
+        text=True,
+        timeout=40,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "seed.txt" in result.stdout
+    report = json.loads(log_path.read_text())
+    assert len(report["blocked"]) == 8
+    assert_preserved(isolated_repo)
+
+
 RERUN_SEPARATOR = "===== agy no-shell re-run ====="
 
 
