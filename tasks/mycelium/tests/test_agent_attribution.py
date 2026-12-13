@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from tasks.mycelium import config, db, handover_service, retrospective_service
+from tasks.mycelium import config, db, handover_service, metrics_service, retrospective_service
 from tasks.mycelium.account import detect_account, detect_agent_type
 from tasks.mycelium.cli import cli
 from tasks.mycelium.debug_report_service import list_debug_reports, save_debug_report
@@ -28,10 +28,13 @@ def _isolate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     monkeypatch.setattr(config, "AGENTS_CONFIG_PATH", path)
     monkeypatch.setattr(db, "HANDOVER_DB_PATH", tmp_path / "records.db")
-    for module in (handover_service, retrospective_service):
+    for module in (handover_service, retrospective_service, metrics_service):
         monkeypatch.setattr(module, "HANDOVER_DB_PATH", tmp_path / "records.db")
     monkeypatch.setattr(handover_service, "HANDOVER_JSONL_PATH", tmp_path / "handover.jsonl")
     monkeypatch.setattr(retrospective_service, "RETRO_JSONL_PATH", tmp_path / "retro.jsonl")
+    monkeypatch.setattr(
+        metrics_service, "HANDOVER_EVENTS_JSONL_PATH", tmp_path / "handover_events.jsonl"
+    )
     monkeypatch.setenv("AGENT_ACCOUNT", "test-account")
     monkeypatch.delenv("AGENT_TYPE", raising=False)
 
@@ -78,6 +81,14 @@ def test_agent_st_001_cli_roundtrip_does_not_guess_identity(
     mirror = json.loads((tmp_path / f"{command}.jsonl").read_text(encoding="utf-8"))
     assert mirror["id"] == rows[0]["id"] and mirror["agent_type"] == expected
     assert mirror["subscription_account"] == "test-account"
+    if command == "handover":
+        events = metrics_service.list_events()
+        assert [(event["event_type"], event["handover_id"]) for event in events] == [
+            ("handover_written", rows[0]["id"])
+        ]
+        event_mirror = json.loads((tmp_path / "handover_events.jsonl").read_text(encoding="utf-8"))
+        assert event_mirror["id"] == events[0]["id"]
+        assert event_mirror["handover_id"] == rows[0]["id"]
 
 
 @pytest.mark.parametrize("command", ["retro", "handover"])
@@ -164,3 +175,68 @@ def test_agent_eg_001_empty_identity_never_inherits_machine_default(
     _isolate(tmp_path, monkeypatch)
     monkeypatch.setenv("AGENT_TYPE", "  ")
     assert detect_agent_type(caller=caller, default=" ") == "unknown"
+
+
+@pytest.mark.parametrize("agent", [None, "   ", "codex"])
+def test_agent_st_005_memory_cli_preserves_caller_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, agent: str | None
+) -> None:
+    """AGENT-ST-005：經實際 memory save CLI 寫入，防止入口重新硬寫 Claude。"""
+    _isolate(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    if agent is not None:
+        monkeypatch.setenv("AGENT_TYPE", agent)
+    result = CliRunner().invoke(cli, ["memory", "save", "Record the actual caller identity"])
+    assert result.exit_code == 0, result.output
+    rows = show_lessons_typed(include_legacy=False)
+    assert len(rows) == 1
+    expected = (agent or "").strip() or "unknown"
+    assert rows[0]["agent_type"] == expected
+    assert rows[0]["source_bot"] == ("codex" if agent == "codex" else None)
+
+
+@pytest.mark.parametrize("hook", ["insight", "recap"])
+@pytest.mark.parametrize("agent", [None, "codex"])
+def test_agent_st_006_claude_hooks_keep_known_identity_and_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hook: str, agent: str | None
+) -> None:
+    """AGENT-ST-006：Claude 專用 hook 的來源與帳號不受其他 session 環境覆寫。"""
+    from tasks.mycelium import insight_hook, recap_hook, registry
+    from tasks.mycelium.adapters import claude, codex
+    from tasks.mycelium.tests.test_recap_hook import make_away_entry
+
+    _isolate(tmp_path, monkeypatch)
+    monkeypatch.delenv("AGENT_ACCOUNT")
+    if agent is not None:
+        monkeypatch.setenv("AGENT_TYPE", agent)
+    claude_path = tmp_path / "claude.json"
+    claude_path.write_text(json.dumps({"userID": "test-user"}), encoding="utf-8")
+    accounts_path = tmp_path / "accounts.json"
+    accounts_path.write_text(
+        json.dumps([{"email": "claude@example.test", "agent_type": "claude", "hash": "test-user"}]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(claude, "_DEFAULT_CLAUDE_JSON", claude_path)
+    monkeypatch.setattr(codex, "_DEFAULT_PATH", tmp_path / "absent-codex.json")
+    monkeypatch.setattr(registry, "_DEFAULT_ACCOUNTS_PATH", accounts_path)
+    transcript = tmp_path / "transcript.jsonl"
+    entries = [
+        {"type": "user", "sessionId": "session", "cwd": str(tmp_path), "gitBranch": "test"},
+        {
+            "type": "assistant",
+            "message": {
+                "content": [{"type": "text", "text": "`★ Insight ─────`\n來源測試\n`─────`"}]
+            },
+        },
+        make_away_entry(cwd=str(tmp_path)),
+    ]
+    transcript.write_text(
+        "".join(json.dumps(entry, ensure_ascii=False) + "\n" for entry in entries),
+        encoding="utf-8",
+    )
+    payload = json.dumps({"hook_event_name": "Stop", "transcript_path": str(transcript)})
+    output = tmp_path / f"{hook}.jsonl"
+    run_hook = insight_hook.run_hook if hook == "insight" else recap_hook.run_hook
+    assert run_hook(payload, output_path=output) == 0
+    row = json.loads(output.read_text(encoding="utf-8"))
+    assert (row["agent_type"], row["account"]) == ("claude", "claude@example.test")
