@@ -88,7 +88,7 @@ class LessonRecord(BaseModel):
     retrospective_id: str | None = None
     retro_pr: int | None = None
     device: str | None = None
-    agent_type: str = "claude"
+    agent_type: str = "unknown"
     source_bot: str | None = None
     tags: list[str] = Field(default_factory=list)
     tier: str = "working"
@@ -174,7 +174,6 @@ class AgentsConfig(BaseModel):
     version: str = "1.0"
     device_id: str
     default_account: str | None = None
-    default_agent: str = "claude"
     operator: str = "howie"
     # make install 時寫入；供跨機器 command 找到 uv 專案。
     # 機器本地絕對路徑，不套用 to_portable_path（不應跨機器同步）。
@@ -248,7 +247,7 @@ class HandoverRecord(BaseModel):
 
     # Layer 2: Environment-specific
     device: str | None = None
-    agent_type: str = "claude"
+    agent_type: str = "unknown"
     subscription_account: str | None = None
     branch: str | None = None
     working_dir: str | None = None
@@ -279,7 +278,7 @@ class RetrospectiveRecord(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
     device: str | None = None
-    agent_type: str = "claude"
+    agent_type: str = "unknown"
     subscription_account: str | None = None
     branch: str | None = None
     working_dir: str | None = None
@@ -385,7 +384,7 @@ class InsightRecord(BaseModel):
     project: str
     working_dir: str
     branch: str
-    agent_type: str = "claude"
+    agent_type: str = "unknown"
     account: str = "unknown"
     device: str | None = None
     insight_text: str
@@ -405,7 +404,7 @@ class RecapRecord(BaseModel):
     project: str
     working_dir: str
     branch: str
-    agent_type: str = "claude"
+    agent_type: str = "unknown"
     account: str = "unknown"
     device: str | None = None
     recap_text: str
@@ -440,7 +439,7 @@ class DebugReportRecord(BaseModel):
     symptom_summary: str
     root_cause: str
     prevention_tags: list[str] = Field(default_factory=list)
-    agent_type: str = "claude"
+    agent_type: str = "unknown"
     account: str = "unknown"
     device: str | None = None
 

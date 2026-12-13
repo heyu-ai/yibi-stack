@@ -111,6 +111,12 @@ Track 2 is required by these six skills, grouped by their plugin pack:
 These skills stop before doing any work if a required CLI is missing. The command above is the shared install.
 `pr-cycle-fast` checks additional ship capabilities; if they are missing, stop and follow its Step 0 guidance rather than reinstalling the shared version.
 
+Mycelium records agent identity from an explicit `--agent` (handover/retro) or `AGENT_TYPE`.
+When neither identifies the caller, new records use `unknown`, not `claude`.
+The old machine-wide `default_agent` setting is ignored; it cannot identify a session in a multi-agent setup.
+For example, Codex callers should pass `--agent codex` or set `AGENT_TYPE=codex` for that invocation.
+Existing records are not relabeled automatically; Claude-specific insight/recap hooks still record `claude`.
+
 #### Developer/contributor path — local checkout
 
 Use a local checkout when developing or contributing to yibi-stack, or when installing repo-managed skills, hooks, and the scheduler.

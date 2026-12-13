@@ -13,6 +13,8 @@ from math import floor
 from pathlib import Path
 from typing import Any
 
+from .account import detect_agent_type
+
 # search_lessons 內部查詢上限：用 query_lessons 載入所有含教訓的記錄再 Python 過濾，
 # 確保 limit 語意為「回傳教訓條目數」而非「掃描 handover 記錄數」
 _SEARCH_INTERNAL_LIMIT = 500
@@ -30,6 +32,9 @@ def add_lesson(
     from .models import LessonRecord
 
     record = LessonRecord.model_validate(record_data)
+    record.agent_type = detect_agent_type(
+        caller=record.agent_type if "agent_type" in record_data else None
+    )
 
     db = AgentsDB(db_path=db_path)
     try:
@@ -50,6 +55,9 @@ def park_lesson(
     from .models import LessonRecord
 
     record = LessonRecord.model_validate(record_data)
+    record.agent_type = detect_agent_type(
+        caller=record.agent_type if "agent_type" in record_data else None
+    )
     if record.confidence > 4:
         raise ValueError("parked lesson 的 confidence 必須 ≤ 4")
 
@@ -722,6 +730,7 @@ def save_lesson(
     else:
         lesson_type_enum = LessonType.pattern
 
+    agent_type = detect_agent_type(caller=source_bot)
     record = LessonRecord(
         project=project,
         type=lesson_type_enum,
@@ -729,7 +738,8 @@ def save_lesson(
         insight=content,
         confidence=confidence,
         source=LessonSource.observed,
-        source_bot=source_bot,
+        agent_type=agent_type,
+        source_bot=agent_type if agent_type != "unknown" else None,
         tags=tags or [],
         tier=tier,
     )
@@ -795,14 +805,13 @@ def get_lessons(
         eff = _apply_decay(row["confidence"], row["source"], row["ts"])
         results.append({**row, "effective_confidence": eff})
 
-    import os
     from datetime import UTC, datetime
 
     from .models import LessonRecord, LessonSource, LessonType
     from .trust_scoring import compute_bot_trust_weight
 
     now = datetime.now(UTC)
-    querying_agent = os.environ.get("AGENT_TYPE", "claude")
+    querying_agent = detect_agent_type()
 
     accessed_ids: list[str] = []
     for r in results:

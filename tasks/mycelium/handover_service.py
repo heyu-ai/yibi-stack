@@ -77,6 +77,7 @@ def write_handover(  # pylint: disable=too-many-arguments,too-many-locals
 
     # 統一有效工作目錄，確保 working_dir、project、branch 來自同一 caller context。
     effective_dir = Path(working_dir).resolve() if working_dir else Path.cwd().resolve()
+    resolved_agent_type = detect_agent_type(caller=agent_type)
 
     record = HandoverRecord(
         id=str(uuid.uuid4()),
@@ -93,9 +94,8 @@ def write_handover(  # pylint: disable=too-many-arguments,too-many-locals
         attempted_approaches=attempted_approaches or [],
         tags=tags or [],
         device=device or detect_device(),
-        agent_type=agent_type or detect_agent_type(),
-        subscription_account=account
-        or detect_account(agent_type=agent_type or "claude", warn=False),
+        agent_type=resolved_agent_type,
+        subscription_account=account or detect_account(agent_type=resolved_agent_type, warn=False),
         branch=branch if branch is not None else detect_branch(effective_dir),
         working_dir=to_portable_path(str(effective_dir)),
         last_files=[to_portable_path(f) for f in (last_files or [])],

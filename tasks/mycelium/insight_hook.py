@@ -75,7 +75,7 @@ def run_hook(
     if not matches:
         return 0
 
-    account = detect_account(warn=False)
+    account = detect_account(agent_type="claude", warn=False)
     device = detect_device()
     out_path = output_path or INSIGHTS_JSONL_PATH
 

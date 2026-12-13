@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .account import detect_account, detect_branch, detect_device, detect_project
+from .account import detect_account, detect_agent_type, detect_branch, detect_device, detect_project
 from .config import DEBUG_REPORTS_JSONL_PATH, to_portable_path
 from .models import DebugReportRecord
 
@@ -26,6 +26,7 @@ def save_debug_report(
 ) -> DebugReportRecord:
     """將 debug report 摘要寫入 JSONL；未指定 project 時沿用 git 推斷。"""
     now = datetime.now(UTC).astimezone().replace(microsecond=0).isoformat()
+    agent_type = detect_agent_type()
     record = DebugReportRecord(
         id=str(uuid.uuid4()),
         timestamp=now,
@@ -37,8 +38,8 @@ def save_debug_report(
         symptom_summary=symptom_summary,
         root_cause=root_cause,
         prevention_tags=prevention_tags or [],
-        agent_type="claude",
-        account=detect_account(warn=False),
+        agent_type=agent_type,
+        account=detect_account(agent_type=agent_type, warn=False),
         device=detect_device(),
     )
     out_path = output_path or DEBUG_REPORTS_JSONL_PATH
