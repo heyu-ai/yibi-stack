@@ -133,10 +133,6 @@ class TestNormalizeModelId:
         ):
             assert _model_cost(model, UsageAccumulator(input_tokens=1)).priced is True, model
 
-    def test_toksvc_dt_015_fable_5_2_has_its_own_row_not_fable_5(self) -> None:
-        """TOKSVC-DT-015：fable-5-2 必須有自己的一列，否則會落到 claude-fable-5（issue #653）。"""
-        assert "claude-fable-5-2" in _PRICING_USD_PER_1M
-
 
 class TestProjectSlugForCwd:
     """回歸測試：linked worktree 的 slug 不可收斂到主 repo 根目錄，`.` 也要換成 `-`。
@@ -406,6 +402,24 @@ class TestModelCost:
         fable = _model_cost("claude-fable-5-1[1m]", acc)
         assert fable.cost_usd is not None
         assert abs(fable.cost_usd - (10.00 + 0.25)) < 1e-9
+
+    def test_toksvc_st_016_fable_5_2_prices_every_token_class(self) -> None:
+        """TOKSVC-ST-016：fable-5-2（含 `[1m]`）各類 token 都用自己的官方牌價（issue #653）。
+
+        逐項斷言定價頁的金額；缺這一列時會落到 claude-fable-5 的 $10/$50/$1/$12.50/$20。
+        """
+        expected = {
+            "input_tokens": 8.00,
+            "output_tokens": 40.00,
+            "cache_read_tokens": 0.20,
+            "cache_creation_5m_tokens": 10.00,
+            "cache_creation_1h_tokens": 16.00,
+        }
+        for model in ("claude-fable-5-2", "claude-fable-5-2[1m]"):
+            for field, cost in expected.items():
+                breakdown = _model_cost(model, UsageAccumulator(**{field: 1_000_000}))
+                assert breakdown.cost_usd is not None, (model, field)
+                assert abs(breakdown.cost_usd - cost) < 1e-9, (model, field)
 
     def test_toksvc_dt_011_unpriced_model_returns_none_cost(self) -> None:
         """TOKSVC-DT-011：定價表沒有的 model，cost_usd=None、priced=False。"""
