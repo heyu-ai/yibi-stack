@@ -131,6 +131,7 @@ class TestNormalizeModelId:
             "claude-fable-5-2",
             "claude-mythos-5-1",
         ):
+            assert model in _PRICING_USD_PER_1M, model
             assert _model_cost(model, UsageAccumulator(input_tokens=1)).priced is True, model
 
 

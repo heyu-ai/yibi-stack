@@ -7,12 +7,13 @@ Test ID 規則見 .claude/rules/09-test-conventions.md。
   2026-09-30 依官方定價 $5/$25 修正，所有項目等比例為 1/3）
 - 04:00 UTC 已知低用量小時 $0.18/hr：FUG-DT-002
 - (message.id, requestId) 去重不可移除：FUG-DT-003
-- Claude Fable 特價／標準價、context suffix、視窗與全 pricing formula：FUG-DT-004..009
+- Claude Fable 特價、context suffix、視窗與全 pricing formula：FUG-DT-004..009
 - 未定價 model、未知 qualifier、缺欄位與非 object usage 不得靜默通過：FUG-EG-001..004, FUG-EG-007
 - 不一致 signature 的重複 request 排除且回報 incomplete：FUG-EG-005
 - 高用量超標 + 未定價 model 並存時超標判定不得被 incomplete 壓過：FUG-EG-006
 - 官方定價頁現行價格（opus-5-5、sonnet-5、opus 家族、mythos-5-1、sonnet-4-6）：FUG-DT-010..016
 - Fable 5.2 全部 token 類別與 `[1m]` suffix（Issue #653）：FUG-DT-017..018
+- Claude Fable 5 標準價（不經 fallback）：FUG-DT-019
 - CLI 輸出可供 skill 決定廣播，設定缺失／時間戳無效會 fail loud：FUG-ST-001..002 / FUG-VL-001
 """
 
@@ -217,7 +218,7 @@ class TestPricingRules:
         assert result.estimated_cost_usd == Decimal("0.20")
 
     def test_fug_dt_017_fable_5_2_prices_every_token_class(self, tmp_path: Path) -> None:
-        """FUG-DT-017:Fable 5.2 各類 token 都用自己的價格，不落到 claude-fable-5。
+        """FUG-DT-017: Fable 5.2 各類 token 都用自己的價格，不落到 claude-fable-5。
 
         各 1M token：input $8 + output $40 + cache read $0.20 + 5m write $10 + 1h write $16
         （官方定價頁；寫入倍率 1.25x / 2x 與其他 model 相同）。
@@ -249,7 +250,7 @@ class TestPricingRules:
         assert result.estimated_cost_usd == Decimal("74.20")
 
     def test_fug_dt_018_context_suffix_preserves_fable_5_2_pricing(self, tmp_path: Path) -> None:
-        """FUG-DT-018:`[1m]` context suffix 不得讓 Fable 5.2 落到 claude-fable-5 的價格。"""
+        """FUG-DT-018: `[1m]` context suffix 不得讓 Fable 5.2 落到 claude-fable-5 的價格。"""
         _write_usage_row(
             tmp_path / "project" / "session.jsonl",
             model="claude-fable-5-2[1m]",
@@ -265,6 +266,13 @@ class TestPricingRules:
 
         assert result.status == "below_threshold"
         assert result.estimated_cost_usd == Decimal("0.20")
+
+    def test_fug_dt_019_fable_5_keeps_standard_price(self, tmp_path: Path) -> None:
+        """FUG-DT-019: claude-fable-5 維持 input $10 + output $50 + cache read $1（各 1M）。"""
+        cost = _single_row_cost(
+            tmp_path, "claude-fable-5", _io_usage(1_000_000, 1_000_000, 1_000_000)
+        )
+        assert cost == Decimal("61.00")
 
     def test_fug_eg_002_missing_core_counters_is_measurement_incomplete(
         self, tmp_path: Path
