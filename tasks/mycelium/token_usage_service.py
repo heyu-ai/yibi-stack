@@ -32,11 +32,13 @@ class ModelPricing(NamedTuple):
 
 
 # 定價來源：Anthropic 官方定價頁 platform.claude.com/docs/en/about-claude/pricing
-# （與 claude.com/pricing 交叉比對）。最後確認日期：2026-09-30。
-# cache read 倍率依 model 而異：Fable 5.1 / Mythos 5.1 為 0.025x、Opus 5.5 為 0.05x，
-# 其餘為標準 0.1x。
+# （與 claude.com/pricing 交叉比對）。最後確認日期：2026-12-18。
+# cache read 倍率依 model 而異：Fable 5.1 / Fable 5.2 / Mythos 5.1 為 0.025x、Opus 5.5 為 0.05x，
+# 其餘為標準 0.1x。Fable 5.2 的牌價是 $8 / $40（不是 5.1 的 $10 / $50），
+# 缺這一列會落到 claude-fable-5。
 # 遇到表中沒有的 model id 時不要用最接近的價格硬猜——交給呼叫端標記 computed_partial。
 _PRICING_USD_PER_1M: dict[str, ModelPricing] = {
+    "claude-fable-5-2": ModelPricing(8.00, 40.00, 0.025),
     "claude-fable-5-1": ModelPricing(10.00, 50.00, 0.025),
     "claude-mythos-5-1": ModelPricing(10.00, 50.00, 0.025),
     "claude-fable-5": ModelPricing(10.00, 50.00),

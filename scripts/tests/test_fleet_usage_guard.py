@@ -193,8 +193,12 @@ class TestPricingRules:
         assert result.unpriced_models == ("claude-unknown-9000",)
         assert fleet_usage_guard.build_broadcast_message(result) is None
 
-    def test_fug_dt_006_non_5_1_fable_uses_standard_cache_read_rate(self, tmp_path: Path) -> None:
-        """FUG-DT-006: Fable 5.2 不得誤用 5.1 的 0.025x cache-read 特價。"""
+    def test_fug_dt_006_fable_5_2_has_its_own_cache_read_rate(self, tmp_path: Path) -> None:
+        """FUG-DT-006: Fable 5.2 的 input 是 $8，cache read 是 0.025x，即 $0.20 / MTok。
+
+        官方定價頁：Fable 5.2 的 cache hit 為 $0.20 / MTok，且與 5.1 同為 0.025x 倍率。
+        若價格表缺這一列，長前綴比對會落到 claude-fable-5（$10、0.1x），算成 $1.00（issue #653）。
+        """
         _write_usage_row(
             tmp_path / "project" / "session.jsonl",
             model="claude-fable-5-2",
@@ -208,8 +212,58 @@ class TestPricingRules:
             threshold_usd_per_hour=Decimal("0.5"),
         )
 
-        assert result.status == "burn_rate_exceeded"
-        assert result.estimated_cost_usd == Decimal("1.0")
+        assert result.status == "below_threshold"
+        assert result.estimated_cost_usd == Decimal("0.20")
+
+    def test_fug_dt_008_fable_5_2_prices_every_token_class(self, tmp_path: Path) -> None:
+        """FUG-DT-008: Fable 5.2 各類 token 都用自己的價格，不落到 claude-fable-5。
+
+        各 1M token：input $8 + output $40 + cache read $0.20 + 5m write $10 + 1h write $16
+        （官方定價頁；寫入倍率 1.25x / 2x 與其他 model 相同）。
+        """
+        _write_usage_row(
+            tmp_path / "project" / "session.jsonl",
+            model="claude-fable-5-2",
+            cache_read_tokens=0,
+            usage_override={
+                "input_tokens": 1_000_000,
+                "output_tokens": 1_000_000,
+                "cache_read_input_tokens": 1_000_000,
+                "cache_creation_input_tokens": 2_000_000,
+                "cache_creation": {
+                    "ephemeral_5m_input_tokens": 1_000_000,
+                    "ephemeral_1h_input_tokens": 1_000_000,
+                },
+            },
+        )
+
+        result = fleet_usage_guard.evaluate_burn_rate(
+            tmp_path,
+            now=_at(7),
+            window_minutes=60,
+            threshold_usd_per_hour=Decimal("1000"),
+        )
+
+        assert result.status == "below_threshold"
+        assert result.estimated_cost_usd == Decimal("74.20")
+
+    def test_fug_dt_009_context_suffix_preserves_fable_5_2_pricing(self, tmp_path: Path) -> None:
+        """FUG-DT-009: `[1m]` context suffix 不得讓 Fable 5.2 落到 claude-fable-5 的價格。"""
+        _write_usage_row(
+            tmp_path / "project" / "session.jsonl",
+            model="claude-fable-5-2[1m]",
+            cache_read_tokens=1_000_000,
+        )
+
+        result = fleet_usage_guard.evaluate_burn_rate(
+            tmp_path,
+            now=_at(7),
+            window_minutes=60,
+            threshold_usd_per_hour=Decimal("1"),
+        )
+
+        assert result.status == "below_threshold"
+        assert result.estimated_cost_usd == Decimal("0.20")
 
     def test_fug_eg_002_missing_core_counters_is_measurement_incomplete(
         self, tmp_path: Path

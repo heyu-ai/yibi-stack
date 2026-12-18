@@ -123,9 +123,19 @@ class TestNormalizeModelId:
                     assert order[longer] < order[shorter], (longer, shorter)
 
     def test_toksvc_dt_014_new_models_are_priced(self) -> None:
-        """TOKSVC-DT-014：opus-5 / opus-5-5 / fable-5-1 / mythos-5-1 都在定價表內。"""
-        for model in ("claude-opus-5", "claude-opus-5-5", "claude-fable-5-1", "claude-mythos-5-1"):
+        """TOKSVC-DT-014：opus-5 / opus-5-5 / fable-5-1 / fable-5-2 / mythos-5-1 都在定價表內。"""
+        for model in (
+            "claude-opus-5",
+            "claude-opus-5-5",
+            "claude-fable-5-1",
+            "claude-fable-5-2",
+            "claude-mythos-5-1",
+        ):
             assert _model_cost(model, UsageAccumulator(input_tokens=1)).priced is True, model
+
+    def test_toksvc_dt_015_fable_5_2_has_its_own_row_not_fable_5(self) -> None:
+        """TOKSVC-DT-015：fable-5-2 必須有自己的一列，否則會落到 claude-fable-5（issue #653）。"""
+        assert "claude-fable-5-2" in _PRICING_USD_PER_1M
 
 
 class TestProjectSlugForCwd:
@@ -371,11 +381,12 @@ class TestModelCost:
     def test_toksvc_st_014_cache_read_multiplier_is_per_model(self) -> None:
         """TOKSVC-ST-014：cache read 倍率依 model 而異。
 
-        fable/mythos-5-1 為 0.025x、opus-5-5 為 0.05x、其他 0.1x。
+        fable-5-1 / fable-5-2 / mythos-5-1 為 0.025x、opus-5-5 為 0.05x、其他 0.1x。
         """
         acc = UsageAccumulator(cache_read_tokens=1_000_000)
         expected = {
             "claude-fable-5-1": 0.25,  # 10 * 0.025
+            "claude-fable-5-2": 0.20,  # 8 * 0.025（官方定價頁：cache hit $0.20 / MTok）
             "claude-mythos-5-1": 0.25,  # 10 * 0.025
             "claude-opus-5-5": 0.20,  # 4 * 0.05
             "claude-fable-5": 1.00,  # 10 * 0.1
