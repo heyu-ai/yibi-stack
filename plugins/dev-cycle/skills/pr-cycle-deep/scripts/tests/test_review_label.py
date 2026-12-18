@@ -56,7 +56,8 @@ if args[:2] == ["label", "list"]:
         bail("label list unavailable")
     save()
     if state.get("label_list_raw") is not None:
-        print(state["label_list_raw"])
+        # 不補換行：gh 搜尋不到 label 時真的是 0 bytes（issue #690），print 會多出一個 "\\n"。
+        sys.stdout.write(state["label_list_raw"])
     else:
         print(json.dumps([{{"name": n}} for n in state["repo_labels"]]))
 elif args[:2] == ["pr", "view"]:
@@ -260,6 +261,32 @@ def test_malformed_pr_label_metadata_fails_loud(case: Case, raw: str, action: st
 @pytest.mark.parametrize("raw", ['{"name": "x"}', "null", '"oops"'])
 def test_add_fails_when_label_list_is_not_an_array(case: Case, raw: str) -> None:
     """RLB-EG-007: label list 回傳非陣列必須 [FAIL]，不可誤報成 exit 10（repo 沒有 label）。"""
+    case.configure(label_list_raw=raw)
+    result = case.run("add", "7")
+    assert result.returncode == 1
+    assert "malformed metadata" in result.stderr
+    assert case.edit_calls() == []
+
+
+def test_add_treats_empty_label_search_output_as_no_label(case: Case) -> None:
+    """RLB-EG-010: gh 搜尋不到 label 時 exit 0 但 stdout 是 0 bytes（不是 `[]`，issue #690）。
+
+    這是「repo 沒有這個 label」，要走設計好的 exit 10 並 [WARN]，不能誤報 malformed metadata。
+    """
+    case.configure(label_list_raw="")
+    result = case.run("add", "7")
+    assert result.returncode == 10, result.stderr
+    assert "[WARN]" in result.stderr
+    assert "malformed" not in result.stderr
+    assert case.edit_calls() == []
+    assert case.pr_numbers_seen() == set()
+
+
+@pytest.mark.parametrize("raw", [" ", "  \t "])
+def test_add_still_fails_closed_on_whitespace_only_label_search_output(
+    case: Case, raw: str
+) -> None:
+    """RLB-EG-011: 只有「完全空的輸出」才視為空陣列；空白字元不是合法 JSON，仍要 fail-closed。"""
     case.configure(label_list_raw=raw)
     result = case.run("add", "7")
     assert result.returncode == 1
