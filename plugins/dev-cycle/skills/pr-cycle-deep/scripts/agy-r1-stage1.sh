@@ -4,7 +4,7 @@
 # 用法（在 worktree 目錄執行）：
 #   bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 #
-# 模型以 --model 固定為 Gemini 4 Neon (High)：agy 的自動選型可能挑到其他 Gemini
+# 模型以 --model 固定為代號 gemini-4-neon-high（顯示名會改，見 #706）：agy 的自動選型可能挑到其他 Gemini
 # tier，且可選清單含 Claude Sonnet/Opus——auto-select 挑到 Claude 會讓「跨家 review」退化成
 # 與主 session 同源，且不會有任何警告。2026-12-13 以 agy 1.5.30 在企業訂閱路徑實測
 # gemini-4-neon-high 回傳 NEON_OK、status=SUCCESS；不代表所有帳號都有此模型權限。
@@ -114,7 +114,7 @@ trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
     --prompt-file "$REVIEW_DIR/gemini-r1-input.md" \
-    --model 'Gemini 4 Neon (High)' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
+    --model 'gemini-4-neon-high' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r1.stage1.agy.log" \
     > "$REVIEW_DIR/gemini-r1-raw.md" 2>"$REVIEW_DIR/gemini-r1.stage1.log" &
 AGY_PID=$!

@@ -113,7 +113,7 @@ Outcome mapping for this skill:
 | **2** (Codex + agy) | **3-voice full mob** |
 
 Any `BINARY_OK + NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` → do **not** silently drop the voice; show
-the fix command and wait for re-auth, then re-run detection (identical to `/pr-cycle-deep`).
+the fix command and wait for re-auth, then re-run detection (identical to `/pr-cycle-deep`). Handle `GEMINI_MODEL: MISSING` as `/pr-cycle-deep` does.
 
 Report the detected mode and wait for the user to confirm before continuing.
 

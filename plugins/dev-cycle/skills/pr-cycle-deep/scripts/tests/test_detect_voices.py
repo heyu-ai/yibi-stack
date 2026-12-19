@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess  # nosec B404
 import sys
@@ -291,6 +292,94 @@ class TestAllowList:
 
 
 # --------------------------------------------------------------------------- #
+# agy 模型可用性
+# --------------------------------------------------------------------------- #
+
+# 取自 agy 1.6.1 的 `agy models`：代號與顯示名以 tab 分隔
+_MODELS = "gemini-4-neon-high\tGemini Neon (High)\ngemini-4-hydrogen-high\tGemini Hydrogen (High)\n"
+
+
+def _fake_agy(tmp_path: Path, body: str) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    agy = bin_dir / "agy"
+    agy.write_text(f"#!/bin/sh\n{body}\n")
+    agy.chmod(0o755)
+    return {"PATH": f"{bin_dir}:{os.defpath}"}
+
+
+def _agy_printing(tmp_path: Path, stdout: str) -> dict[str, str]:
+    listing = tmp_path / "models.txt"
+    listing.write_text(stdout)
+    return _fake_agy(tmp_path, f'[ "$1" = models ] || exit 9\ncat "{listing}"')
+
+
+class TestGeminiModel:
+    def test_dv_dt_050_available(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+        """DV-DT-050: `agy models` 左欄有釘選的代號 → AVAILABLE，不警告。"""
+        assert dv.gemini_model(_agy_printing(tmp_path, _MODELS), "ONBOARDED") == "AVAILABLE"
+        assert capsys.readouterr().err == ""
+
+    def test_dv_dt_051_missing_lists_gemini_choices(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-051: 清單沒有釘選的代號 → MISSING，stderr 列出可用的 Gemini 代號（#706）。
+
+        相近代號（xhigh）不可當成命中；Claude 代號不列，避免有人改用同家模型。
+        """
+        listing = "gemini-4-neon-xhigh\tGemini Neon (XHigh)\nclaude-opus-5-5-high\tClaude\n"
+        assert dv.gemini_model(_agy_printing(tmp_path, listing), "KEY_SET") == "MISSING"
+        err = capsys.readouterr().err
+        assert "[WARN]" in err and "gemini-4-neon-high" in err and "gemini-4-neon-xhigh" in err
+        assert "claude" not in err
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "exit 1",  # 指令失敗
+            "exit 0",  # 沒有任何輸出
+            "echo 'Gemini Neon (High)'",  # 只有顯示名、沒有代號欄的格式
+        ],
+    )
+    def test_dv_dt_052_inconclusive_is_unknown_not_missing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], body: str
+    ) -> None:
+        """DV-DT-052: 查不出結論 → UNKNOWN + [WARN]；不可當成 MISSING 而丟掉可用的 voice。"""
+        assert dv.gemini_model(_fake_agy(tmp_path, body), "ONBOARDED") == "UNKNOWN"
+        assert "[WARN]" in capsys.readouterr().err
+
+    def test_dv_dt_053_timeout_is_unknown(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """DV-DT-053: `agy models` 卡住 → 逾時後 UNKNOWN + [WARN]，不會卡住 Step 0。"""
+        monkeypatch.setattr(dv, "AGY_MODELS_TIMEOUT_SECS", 0.2)
+        assert dv.gemini_model(_fake_agy(tmp_path, "exec sleep 5"), "ONBOARDED") == "UNKNOWN"
+        assert "[WARN]" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("auth", ["NOT_AUTHED", "KEY_WHITESPACE_PREFIX"])
+    def test_dv_dt_054_not_checked_without_auth(self, tmp_path: Path, auth: str) -> None:
+        """DV-DT-054: 沒登入就不呼叫 agy（可能觸發登入流程）→ NOT_CHECKED。"""
+        called = tmp_path / "called"
+        env = _fake_agy(tmp_path, f'touch "{called}"')
+        assert dv.gemini_model(env, auth) == "NOT_CHECKED"
+        assert not called.exists()
+
+    def test_dv_dt_055_not_checked_without_binary(self, tmp_path: Path) -> None:
+        """DV-DT-055: 沒裝 agy → NOT_CHECKED。"""
+        assert dv.gemini_model({"PATH": str(tmp_path)}, "ONBOARDED") == "NOT_CHECKED"
+
+    @pytest.mark.parametrize(
+        "name", ["agy-r1-stage1.sh", "agy-r1-stage2.sh", "agy-r2.sh", "agy_isolate.py"]
+    )
+    def test_dv_dt_056_detects_the_model_the_scripts_pin(self, name: str) -> None:
+        """DV-DT-056: 偵測的代號就是各 agy 執行入口釘選的代號；改一處漏改另一處會紅。"""
+        src = (SCRIPT.parent / name).read_text(encoding="utf-8")
+        code = "\n".join(ln for ln in src.splitlines() if not ln.lstrip().startswith("#"))
+        pins = re.findall(r"""--model(?:",\s*default=|\s+)['"]([^'"]+)['"]""", code)
+        assert pins == [dv.AGY_MODEL]
+
+
+# --------------------------------------------------------------------------- #
 # End-to-end CLI
 # --------------------------------------------------------------------------- #
 
@@ -318,10 +407,11 @@ def _run(home: Path, path: str, *args: str, extra_env: dict[str, str] | None = N
 
 class TestCli:
     def test_dv_dt_030_full_output_lines_in_order(self, tmp_path: Path) -> None:
-        """DV-DT-030: 預設模式依序輸出 5 行，前綴與原 SKILL.md bash 區塊一致。"""
+        """DV-DT-030: 預設模式依序輸出 6 行，前綴與原 SKILL.md bash 區塊一致。"""
         bin_dir = tmp_path / "bin"
         _fake_bin(bin_dir, "codex")
         _fake_bin(bin_dir, "agy")
+        (bin_dir / "agy").write_text("#!/bin/sh\necho 'gemini-4-neon-high x'\n")
         _write_onboarding(tmp_path, {"onboardingComplete": True})
         _write_settings(tmp_path, _agy_allow_entries(tmp_path))
         result = _run(tmp_path, str(bin_dir), extra_env={"OPENAI_API_KEY": "sk"})
@@ -331,6 +421,7 @@ class TestCli:
             "CODEX_AUTH: KEY_SET",
             "GEMINI: BINARY_OK",
             "GEMINI_AUTH: ONBOARDED",
+            "GEMINI_MODEL: AVAILABLE",
             "GEMINI_ALLOW_LIST: OK",
         ]
 
@@ -345,7 +436,7 @@ class TestCli:
         assert "GEMINI: NOT_FOUND" in lines
 
     def test_dv_dt_032_auth_only(self, tmp_path: Path) -> None:
-        """DV-DT-032: --auth-only（Step 0a warm path）只輸出兩行 auth。"""
+        """DV-DT-032: --auth-only（Step 0a warm path）只輸出兩行 auth 與一行模型狀態。"""
         empty = tmp_path / "empty"
         empty.mkdir()
         result = _run(tmp_path, str(empty), "--auth-only")
@@ -353,6 +444,7 @@ class TestCli:
         assert result.stdout.splitlines() == [
             "CODEX_AUTH: NOT_AUTHED",
             "GEMINI_AUTH: NOT_AUTHED",
+            "GEMINI_MODEL: NOT_CHECKED",
         ]
 
     def test_dv_dt_033_unknown_flag_is_usage_error(self, tmp_path: Path) -> None:
@@ -373,14 +465,14 @@ class TestCli:
         assert secret not in result.stderr
 
     def test_dv_dt_035_unhashable_allow_entry_end_to_end(self, tmp_path: Path) -> None:
-        """DV-DT-035: allow 含 dict → 仍 exit 0、5 行齊全，最後一行 MISSING（不 traceback）。"""
+        """DV-DT-035: allow 含 dict → 仍 exit 0、6 行齊全，最後一行 MISSING（不 traceback）。"""
         p = tmp_path / ".claude" / "settings.json"
         p.parent.mkdir(parents=True)
         p.write_text(json.dumps({"permissions": {"allow": [{"a": 1}]}}))
         result = _run(tmp_path, os.defpath)
         assert result.returncode == 0, result.stderr
         lines = result.stdout.splitlines()
-        assert len(lines) == 5
+        assert len(lines) == 6
         assert lines[-1] == "GEMINI_ALLOW_LIST: MISSING"
 
     def test_dv_dt_036_non_utf8_settings_end_to_end(self, tmp_path: Path) -> None:
@@ -391,7 +483,7 @@ class TestCli:
         result = _run(tmp_path, os.defpath)
         assert result.returncode == 0, result.stderr
         lines = result.stdout.splitlines()
-        assert len(lines) == 5
+        assert len(lines) == 6
         assert lines[-1] == "GEMINI_ALLOW_LIST: MISSING"
         assert "[WARN]" in result.stderr
 
@@ -404,11 +496,12 @@ class TestCli:
         assert result.stdout.splitlines() == [
             "CODEX_AUTH: NOT_AUTHED",
             "GEMINI_AUTH: KEY_SET",
+            "GEMINI_MODEL: NOT_CHECKED",
         ]
         assert "[WARN]" in result.stderr
 
     def test_dv_dt_038_unreadable_dirs_end_to_end(self, tmp_path: Path) -> None:
-        """DV-DT-038: ~/.codex 與 ~/.claude 都無權限 → exit 0、5 行齊全、NOT_AUTHED／MISSING。
+        """DV-DT-038: ~/.codex 與 ~/.claude 都無權限 → exit 0、6 行齊全、NOT_AUTHED／MISSING。
 
         兩個檔案都要在 stderr 各留一行 [WARN]（不能因為讀不到就當成不存在而靜默）。
         """
@@ -426,7 +519,7 @@ class TestCli:
                 d.chmod(stat.S_IRWXU)
         assert result.returncode == 0, result.stderr
         lines = result.stdout.splitlines()
-        assert len(lines) == 5
+        assert len(lines) == 6
         assert lines[1] == "CODEX_AUTH: NOT_AUTHED"
         assert lines[-1] == "GEMINI_ALLOW_LIST: MISSING"
         assert "auth.json" in result.stderr

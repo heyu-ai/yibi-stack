@@ -26,9 +26,9 @@ claude plugin install 3rd-tools@yibi-stack
 
 > `agy-review` 自 2026-12-09 起預設使用 `gemini-4-hydrogen-high`（agy 1.5.27 在台灣實測可用）。
 > `agy-consult` 自 2026-12-09 起預設 `gemini-4-neon-high`（agy 1.5.27 在台灣實測可用）。
-> `/pr-cycle-deep` 自 2026-12-13 起所有 agy stages 固定使用 `Gemini 4 Neon (High)`；
+> `/pr-cycle-deep` 自 2026-12-13 起所有 agy stages 固定使用 `gemini-4-neon-high`；
 > 已以 agy 1.5.30 在企業訂閱路徑實測文字回應成功，其他帳號仍須具備 Neon 權限。
-> 明確指定完整 display name，避免 auto-select 選到其他模型或 Claude 而破壞預期的模型與跨廠商 review 獨立性。
+> 明確指定模型代號（顯示名會隨 agy 版本改變），避免 auto-select 選到其他模型或 Claude 而破壞預期的模型與跨廠商 review 獨立性。
 
 ## Migration
 
