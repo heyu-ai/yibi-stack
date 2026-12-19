@@ -72,14 +72,14 @@ Use the Read tool to try reading `~/.claude/mob-detection-cache`:
   reuse. Trust the cached binary detection + mode, but **re-verify the auth tokens** for the
   cached-available voices (auth can go stale even when the binary is unchanged). Run the detection
   script in auth-only mode and read only the lines for the voices the cache marks available
-  (`CODEX_AUTH:` when `CODEX_OK=1`, `GEMINI_AUTH:` when `GEMINI_OK=1`):
+  (`CODEX_AUTH:` when `CODEX_OK=1`, `GEMINI_AUTH:` and `GEMINI_MODEL:` when `GEMINI_OK=1`):
 
   ```bash
   python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_voices.py --auth-only
   ```
 
   Then branch on the result:
-  - **All cached-available voices still auth OK** → report one line and **go directly to Step 1**:
+  - **All cached-available voices still auth OK** (with `GEMINI_OK=1`, also `GEMINI_MODEL: AVAILABLE`, or `UNKNOWN` with its `[WARN]` relayed) → report one line and **go directly to Step 1**:
 
     ```text
     [Cache] Reusing detection ({{DATE}}): planned Mode={{MODE}} — static auth metadata OK; runtime availability is unverified until R1.
@@ -88,14 +88,14 @@ Use the Read tool to try reading `~/.claude/mob-detection-cache`:
   - **Any cached-available voice now `NOT_AUTHED` / `KEY_WHITESPACE_PREFIX`** → that token expired
     or broke. Do **not** proceed and do **not** silently drop the voice. Show the fix command for
     that voice (see the Step 0b report block / Troubleshooting), wait for the user to
-    re-authenticate, then re-run Step 0 from **0b** (full re-detect + refresh cache).
-  - **Non-zero exit, or not exactly 2 lines** → `[FAIL]`, stop; see **Script failure** in Step 0b.
+    re-authenticate, then re-run Step 0 from **0b** (full re-detect + refresh cache). `GEMINI_MODEL:` `MISSING` / `NOT_CHECKED` → re-run **0b** too.
+  - **Non-zero exit, or not exactly 3 lines** → `[FAIL]`, stop; see **Script failure** in Step 0b.
 - **File does not exist** (Read tool returns error): run Step 0b directly.
 
 > **Why re-verify instead of asking**: valid auth is the common case, so silent reuse is the
-> default; only a real auth failure stops the flow. A present-but-expired token that slips the
+> default; only a real auth failure or a missing pinned model stops the flow. A present-but-expired token that slips the
 > static check is caught at use-time by R1 fail-loud (`agy_validate.py` / codex error), which marks
-> that voice unavailable；剩餘外部聲部為 0 時必須由 Step 3.3 停下詢問，不自動完成 mob review。The warm path re-verifies auth only,
+> that voice unavailable；剩餘外部聲部為 0 時必須由 Step 3.3 停下詢問，不自動完成 mob review。The warm path re-verifies auth and the pinned model,
 > not `GEMINI_ALLOW_LIST` (a stale allow-list only adds a per-call prompt). Force a full re-detect
 > by deleting `~/.claude/mob-detection-cache`.
 
@@ -110,7 +110,7 @@ run prompted):
 python3 ~/.agents/skills/pr-cycle-deep/scripts/detect_voices.py
 ```
 
-It prints five lines, always in this order, and exits 0 whatever the detection result:
+It prints six lines, always in this order, and exits 0 whatever the detection result:
 
 | Line | Values | Meaning |
 |------|--------|---------|
@@ -118,15 +118,15 @@ It prints five lines, always in this order, and exits 0 whatever the detection r
 | `CODEX_AUTH:` | `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `FILE_EXISTS` / `NOT_AUTHED` | `CODEX_API_KEY` or `OPENAI_API_KEY`, else non-empty `~/.codex/auth.json` |
 | `GEMINI:` | `BINARY_OK` / `NOT_FOUND` | `agy` on `PATH` (the `GEMINI` prefix is kept for the cache's `GEMINI_OK` key) |
 | `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY` |
+| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models`; `UNKNOWN` = the query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
 | `GEMINI_ALLOW_LIST:` | `OK` / `MISSING` | all 3 agy script paths are allow-listed in `~/.claude/settings.json` |
 
 A `[WARN]` on stderr means `~/.codex/auth.json`, agy `onboarding.json` or `settings.json` could not be checked,
-read or parsed, or has the wrong shape; the script treats it as absent — relay the `[WARN]` text to the user.
-It never prints a key's value.
+read or parsed, or has the wrong shape (treated as absent), or the pinned model is missing or unconfirmed — relay the `[WARN]` text to the user. It never prints a key's value.
 **Script failure (Step 0a and 0b)**: any non-zero exit (2 = bad argument, or python could not find the script),
-or a line count other than 5 (2 with `--auth-only`), is `[FAIL]` — stop and show stderr verbatim.
-stderr containing `can't open file` means the installed skill copy is missing or stale (update the plugin /
-re-run `make install` from the main repo). Never fall back to re-typing the checks as inline bash,
+or a line count other than 6 (3 with `--auth-only`), is `[FAIL]` — stop and show stderr verbatim.
+stderr containing `can't open file`, or a wrong line count with exit 0, means the installed copy is missing or
+older than this file (a plugin update does not refresh it): `git pull` and `make install` in the main repo. Never fall back to re-typing the checks as inline bash,
 and never count a failed run as 0 voices.
 Allow-list it once with two exact entries (no wildcard needed):
 `Bash(python3 /Users/<you>/.agents/skills/pr-cycle-deep/scripts/detect_voices.py)` and
@@ -134,18 +134,18 @@ Allow-list it once with two exact entries (no wildcard needed):
 
 ### Mode determination
 
-An external reviewer is "available" = binary OK + auth OK (Codex or Gemini).
+An external reviewer is "available" = binary OK + auth OK (Codex or Gemini); Gemini also needs `GEMINI_MODEL` ≠ `MISSING` (`UNKNOWN` still counts: relay the `[WARN]`, R1 decides).
 
 **Gemini (agy) auth OK states**: `KEY_SET` and `ONBOARDED` both count as auth OK (`ONBOARDED` means `onboardingComplete: true`, i.e. OAuth completed).
 
 **`BINARY_OK + NOT_AUTHED` handling**: a binary found but with failed auth (`NOT_AUTHED` /
 `KEY_WHITESPACE_PREFIX`) is **not** "available". Do not enter the count table below and do not
 silently count it as one fewer voice (the user would then assume it is uninstalled, not broken):
-**stop**, show the fix command, and re-run Step 0 after they confirm.
+**stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (it adds 0 below); never switch models.
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (all NOT_FOUND, no auth failures) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
 | **1** (Codex or Gemini) | **2-voice mob** (Claude + 1 external; cross-model debate is already meaningful) |
 | **2** (Codex + Gemini) | **3-voice full mob** (broadest coverage) |
 
@@ -157,8 +157,8 @@ Detection results:
 - Codex   ✓ / ✗ / ✗ (auth failed; run codex login then re-run Step 0)
 - Gemini (agy) ✓ / ✗ / ✗ (auth failed: ONBOARDED or KEY_SET either works;
                 run agy to complete browser OAuth (onboardingComplete → true), or set GEMINI_API_KEY env var)
-- Allow list: OK / MISSING (MISSING does not block execution, but every agy call will prompt for confirmation;
-              fix: run make patch-agy-allow-list or make install-all)
+- Gemini model: AVAILABLE / MISSING / UNKNOWN / NOT_CHECKED
+- Allow list: OK / MISSING (MISSING only adds a prompt per agy call; fix: make patch-agy-allow-list)
 
 External reviewer count: {{N}}/2
 Mode: {{2-voice-mob | 3-voice-full-mob | REDIRECT}}
@@ -168,7 +168,7 @@ Mode: {{2-voice-mob | 3-voice-full-mob | REDIRECT}}
 Proceed to Step 1?
 ```
 
-After detection completes (not REDIRECT, no auth failures), write the result to `~/.claude/mob-detection-cache` using the Write tool (for Step 0a reuse next time):
+After detection completes (not REDIRECT, no auth failures, `GEMINI_MODEL` not `MISSING`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` with the Write tool (for Step 0a):
 
 ```text
 DATE={{today YYYY-MM-DD}}
@@ -812,14 +812,14 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 > unavailable，不要整段重跑。剩餘預算不足以重跑時不會回 exit 3，而是 exit 124。exit 0 但 stderr log 有
 > `[WARN] 本次 review 在無 shell 模式產出` 時，review 有效，但要在 voice summary 註明這個 voice 沒有 shell 探索能力。
 
-腳本固定傳入 `--model 'Gemini 4 Neon (High)'`，不可移除：agy 自動選型可能挑到
+腳本固定傳入代號 `--model 'gemini-4-neon-high'`，不可移除，也不要改用顯示名（agy 1.6.1 曾改名，PR #712）：自動選型可能挑到
 其他 Gemini tier 或 Claude Sonnet/Opus，讓預期的模型與跨廠商審查獨立性失效。
 2026-12-13 以 agy 1.5.30、企業訂閱路徑實際呼叫 `gemini-4-neon-high`，
 回傳 `NEON_OK`、`status=SUCCESS`、exit 0；此結果不代表所有帳號都有 Neon 權限。
-`agy models` 列出目前帳號可選的 display name；不可用時依既有 voice failure 流程處理，
+`agy models` 左欄是代號；Step 0 的 `GEMINI_MODEL` 會先檢查，R1 才發現不可用時依既有 voice failure 流程處理，
 不自動降級為其他模型。原始輸出存入 `gemini-r1-raw.md`，**不要讀進主 context**。
 
-###### Stage 2: Extract with Gemini 4 Neon (High)
+###### Stage 2: Extract with `gemini-4-neon-high`
 
 > **Execution note**: the script writes stderr to `$REVIEW_DIR/gemini-r1.extract.log`; stdout only
 > outputs "agy R1 Stage 2 complete". **Run directly — do not append `> $CLAUDE_JOB_DIR/foo.log 2>&1`**
@@ -830,7 +830,7 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage1.sh
 bash ~/.agents/skills/pr-cycle-deep/scripts/agy-r1-stage2.sh
 ```
 
-萃取階段與 review、debate 同樣固定使用 `Gemini 4 Neon (High)`；本 skill 的所有 agy 執行入口均明確選模，不使用自動選型。
+萃取階段與 review、debate 同樣固定使用 `gemini-4-neon-high`；本 skill 的所有 agy 執行入口均明確選模，不使用自動選型。
 
 ###### Stage 3: Render (same as Codex voice: lead reads JSON → writes compact markdown)
 
@@ -1997,8 +1997,8 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Step 0 detects `KEY_WHITESPACE_PREFIX` | Key has a leading space (e.g. copied from terminal); run `export CODEX_API_KEY="${CODEX_API_KEY# }"` or the corresponding key name to strip leading space, then re-run Step 0 |
 | `GEMINI_AUTH: NOT_AUTHED` (agy not configured) | Run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true; or `export GEMINI_API_KEY=...` |
 | Step 0 detects only one external voice (Codex or agy, not both) | Enter 2-voice mob (Claude + that voice); normal workflow |
-| Codex detected but auth failed | `codex login`; or `export OPENAI_API_KEY=...` |
-| agy detected but auth failed | Run `agy` to complete OAuth; or `export GEMINI_API_KEY=...` |
+| Codex or agy detected but auth failed | Codex: `codex login`, or `export OPENAI_API_KEY=...`; agy: run `agy` to complete OAuth, or `export GEMINI_API_KEY=...` |
+| `GEMINI_MODEL: MISSING` / `UNKNOWN` | Run `agy models` to see the cause. `MISSING`: skip Gemini this run, or change the pin in all five places together: the three `agy-*.sh` scripts, `agy_isolate.py`, and `AGY_MODEL` in `detect_voices.py` (DV-DT-056 fails on drift). `UNKNOWN`: continue; R1 decides |
 | agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非 timeout 的 R1／R2 診斷片段可能仍留在原檔名，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
 | agy R1／R2 失敗，stderr 含 `no output produced` 字樣（agy 的確切措辭不固定）與 `終端 result 回答為空`，但 script 已帶 permission-bypass 旗標 | 查 `*.agy.log` 有沒有 `Enforcing ToolPermission = request-review (admin policy`：有的話代表 agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`），組織 policy 把 bypass 蓋回需人工核准。helper 會自動用無 shell 模式重跑一次；重跑後仍有工具被擋（shell，或讀取 workspace 以外的檔案）時回 exit 3，這次已呼叫 agy 兩次，直接標 unavailable。不要拿掉 `gcp.project` 來繞過組織 policy；要恢復 shell 探索請找該 GCP project 的管理員調整 terminal command 的 auto-execution policy。 |
 | agy background bash `>` redirect output not updating target file (unverified) | If this occurs: switch to synchronous bash call (without `run_in_background`) |

@@ -383,7 +383,7 @@ def main() -> int:
     parser.add_argument("--repo-root", type=Path)
     parser.add_argument("--agy-log", type=Path)
     parser.add_argument("--timeout-secs", default=os.environ.get("AGY_PRINT_TIMEOUT_SECS"))
-    parser.add_argument("--model", default="Gemini 4 Neon (High)")
+    parser.add_argument("--model", default="gemini-4-neon-high")
     parser.add_argument("--prompt-file", type=Path)
     args = parser.parse_args()
     if not args.check_backend and any(
