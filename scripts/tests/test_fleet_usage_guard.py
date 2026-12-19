@@ -14,6 +14,7 @@ Test ID 規則見 .claude/rules/09-test-conventions.md。
 - 官方定價頁現行價格（opus-5-5、sonnet-5、opus 家族、mythos-5-1、sonnet-4-6）：FUG-DT-010..016
 - Fable 5.2 全部 token 類別與 `[1m]` suffix（Issue #653）：FUG-DT-017..018
 - Claude Fable 5 標準價（不經 fallback）：FUG-DT-019
+- Sonnet 5.5 cache read 倍率、Mythos 5.2 全部 token 類別（Issue #711）：FUG-DT-020..021
 - CLI 輸出可供 skill 決定廣播，設定缺失／時間戳無效會 fail loud：FUG-ST-001..002 / FUG-VL-001
 """
 
@@ -487,6 +488,33 @@ class TestCurrentListPrices:
         """FUG-DT-016: sonnet-4-6 以 $3/$15 計價，不是未定價 model。"""
         cost = _single_row_cost(tmp_path, "claude-sonnet-4-6", _io_usage(1_000_000, 1_000_000))
         assert cost == Decimal("18.00")
+
+    def test_fug_dt_020_sonnet_5_5_cache_read_uses_own_multiplier(self, tmp_path: Path) -> None:
+        """FUG-DT-020: sonnet-5-5 cache read 為 $0.10/MTok（0.05x）；sonnet-5 仍為 $0.20（0.1x）。"""
+        usage = _io_usage(0, 0, 1_000_000)
+        for index, (model, expected) in enumerate(
+            (
+                ("claude-sonnet-5-5", "0.10"),
+                ("claude-sonnet-5-5[1m]", "0.10"),
+                ("claude-sonnet-5", "0.20"),
+            )
+        ):
+            cost = _single_row_cost(tmp_path / str(index), model, usage)
+            assert cost == Decimal(expected), model
+
+    def test_fug_dt_021_mythos_5_2_prices_every_token_class(self, tmp_path: Path) -> None:
+        """FUG-DT-021: mythos-5-2 用自己的牌價，不落到 claude-mythos-5 的 $10/$50。
+
+        各 1M token：input $8 + output $40 + cache read $0.20 + 5m write $10 + 1h write $16。
+        """
+        usage = _io_usage(1_000_000, 1_000_000, 1_000_000)
+        usage["cache_creation_input_tokens"] = 2_000_000
+        usage["cache_creation"] = {
+            "ephemeral_5m_input_tokens": 1_000_000,
+            "ephemeral_1h_input_tokens": 1_000_000,
+        }
+        for index, model in enumerate(("claude-mythos-5-2", "claude-mythos-5-2[1m]")):
+            assert _single_row_cost(tmp_path / str(index), model, usage) == Decimal("74.20"), model
 
 
 class TestSkillContract:
