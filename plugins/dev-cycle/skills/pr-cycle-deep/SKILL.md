@@ -79,7 +79,7 @@ Use the Read tool to try reading `~/.claude/mob-detection-cache`:
   ```
 
   Then branch on the result:
-  - **All cached-available voices still auth OK** → report one line and **go directly to Step 1**:
+  - **All cached-available voices still auth OK** (with `GEMINI_OK=1`, also `GEMINI_MODEL: AVAILABLE`, or `UNKNOWN` with its `[WARN]` relayed) → report one line and **go directly to Step 1**:
 
     ```text
     [Cache] Reusing detection ({{DATE}}): planned Mode={{MODE}} — static auth metadata OK; runtime availability is unverified until R1.
@@ -88,7 +88,7 @@ Use the Read tool to try reading `~/.claude/mob-detection-cache`:
   - **Any cached-available voice now `NOT_AUTHED` / `KEY_WHITESPACE_PREFIX`** → that token expired
     or broke. Do **not** proceed and do **not** silently drop the voice. Show the fix command for
     that voice (see the Step 0b report block / Troubleshooting), wait for the user to
-    re-authenticate, then re-run Step 0 from **0b** (full re-detect + refresh cache). `GEMINI_MODEL: MISSING` → re-run **0b** and follow its handling below.
+    re-authenticate, then re-run Step 0 from **0b** (full re-detect + refresh cache). `GEMINI_MODEL:` `MISSING` / `NOT_CHECKED` → re-run **0b** too.
   - **Non-zero exit, or not exactly 3 lines** → `[FAIL]`, stop; see **Script failure** in Step 0b.
 - **File does not exist** (Read tool returns error): run Step 0b directly.
 
@@ -141,7 +141,7 @@ An external reviewer is "available" = binary OK + auth OK (Codex or Gemini); Gem
 **`BINARY_OK + NOT_AUTHED` handling**: a binary found but with failed auth (`NOT_AUTHED` /
 `KEY_WHITESPACE_PREFIX`) is **not** "available". Do not enter the count table below and do not
 silently count it as one fewer voice (the user would then assume it is uninstalled, not broken):
-**stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks no Gemini this run, or fixing the pin; never switch models.
+**stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (count it as 0 below); never switch models.
 
 | Available external reviewers | Action |
 | ---: | --- |
@@ -168,7 +168,7 @@ Mode: {{2-voice-mob | 3-voice-full-mob | REDIRECT}}
 Proceed to Step 1?
 ```
 
-After detection completes (not REDIRECT, no auth failures), write the result to `~/.claude/mob-detection-cache` using the Write tool (for Step 0a reuse next time):
+After detection completes (not REDIRECT, no auth failures, `GEMINI_MODEL` not `MISSING`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` with the Write tool (for Step 0a):
 
 ```text
 DATE={{today YYYY-MM-DD}}

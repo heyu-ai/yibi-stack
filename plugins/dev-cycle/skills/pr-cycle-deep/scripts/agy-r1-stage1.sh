@@ -8,7 +8,7 @@
 # tier，且可選清單含 Claude Sonnet/Opus——auto-select 挑到 Claude 會讓「跨家 review」退化成
 # 與主 session 同源，且不會有任何警告。2026-12-13 以 agy 1.5.30 在企業訂閱路徑實測
 # gemini-4-neon-high 回傳 NEON_OK、status=SUCCESS；不代表所有帳號都有此模型權限。
-# 值必須用 `agy models` 的完整 display name；無效值會 fail-loud 並列出可用清單。
+# 值用 `agy models` 左欄的代號，不用會改名的顯示名；無效值會 fail-loud 並列出可用清單。
 #
 # 副作用：
 #   - gemini-r1-raw.md 寫到 $WT_ROOT/.pr-review/

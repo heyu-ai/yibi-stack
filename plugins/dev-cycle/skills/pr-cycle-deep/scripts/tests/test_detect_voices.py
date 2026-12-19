@@ -491,7 +491,9 @@ class TestCli:
         """DV-DT-037: onboarding.json 不是 UTF-8 → exit 0、退回 env key 判斷、stderr [WARN]。"""
         p = _write_onboarding(tmp_path, "{}")
         p.write_bytes(b"\xff")
-        result = _run(tmp_path, os.defpath, "--auth-only", extra_env={"GOOGLE_API_KEY": "k"})
+        empty = tmp_path / "empty"
+        empty.mkdir()
+        result = _run(tmp_path, str(empty), "--auth-only", extra_env={"GOOGLE_API_KEY": "k"})
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines() == [
             "CODEX_AUTH: NOT_AUTHED",
