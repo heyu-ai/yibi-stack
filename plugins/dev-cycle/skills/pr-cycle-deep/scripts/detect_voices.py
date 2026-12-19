@@ -155,11 +155,13 @@ def gemini_model(env: Mapping[str, str], auth: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as e:
         _warn(f"`agy models` 無法完成（{type(e).__name__}），未確認 {AGY_MODEL} 是否可用")
         return "UNKNOWN"
-    # 代號是小寫 kebab-case；只有顯示名的輸出格式抓不到任何代號，落到 UNKNOWN
-    slugs = re.findall(r"^([a-z][a-z0-9.]*(?:-[a-z0-9.]+)+)(?=\s|$)", proc.stdout, re.MULTILINE)
+    # 每列是「代號<TAB>顯示名」（agy 1.6.1 實測）。要求 tab：一般文字（例如要求登入的訊息）
+    # 或只有顯示名的格式抓不到任何代號，落到 UNKNOWN，不會誤判成 MISSING 或 AVAILABLE
+    slugs = re.findall(r"^([a-z][a-z0-9.]*(?:-[a-z0-9.]+)+)\t", proc.stdout, re.MULTILINE)
     if proc.returncode != 0 or not slugs:
         _warn(
-            f"`agy models` 沒有列出模型代號（exit {proc.returncode}），未確認 {AGY_MODEL} 是否可用"
+            f"`agy models` 失敗或輸出無法解析（exit {proc.returncode}），"
+            f"未確認 {AGY_MODEL} 是否可用；請直接執行 `agy models` 看原因"
         )
         return "UNKNOWN"
     if AGY_MODEL in slugs:

@@ -108,7 +108,7 @@ Outcome mapping for this skill:
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (all NOT_FOUND, no auth failures) | **Terminate** — tell the user to run `/pr-review-cycle` (Claude-only review, also review-only) |
+| 0 (all NOT_FOUND, no auth failures; or Gemini skipped after `GEMINI_MODEL: MISSING`) | **Terminate** — tell the user to run `/pr-review-cycle` (Claude-only review, also review-only) |
 | **1** (Codex or agy) | **2-voice mob** (Claude + 1 external) |
 | **2** (Codex + agy) | **3-voice full mob** |
 
