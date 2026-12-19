@@ -436,7 +436,10 @@ class GhCli:
                 ["label", "list", "--search", label, "--limit", "100", "--json", "name",
                  *self._repo_flag()]
             )  # fmt: skip
-            rows = self._rows(self._json(out, "label list"), "label list", name=str)
+            # 搜尋不到 label 時 gh exit 0 但輸出 0 bytes，不是 `[]`（gh 2.108.0，issue #710）。
+            # 只在這裡處理：pr list／run list 沒有結果時會印 `[]`，空輸出仍是異常。
+            data = self._json(out, "label list") if out != "" else []
+            rows = self._rows(data, "label list", name=str)
             if label not in {d["name"] for d in rows}:
                 raise LabelMissing(label)
         elif label not in self._pr_labels(pr):
