@@ -42,7 +42,8 @@ python3 ~/.agents/skills/fleet-usage-guard/scripts/fleet_usage_guard.py
 ```
 
 工具會掃 `~/.claude/projects/**/*.jsonl`，只取 assistant usage entry，依
-`(message.id, requestId)` 去重，再以設定的最近 N 分鐘視窗外推 USD/hour。估值包含 input、output、cache read、5-minute cache write、1-hour cache write；Claude Fable 5.1 cache read 使用 0.025 倍 input 單價，其餘支援 model 使用 0.1 倍。
+`(message.id, requestId)` 去重，再以設定的最近 N 分鐘視窗外推 USD/hour。估值包含 input、output、cache read、5-minute cache write、1-hour cache write。
+cache read 單價為 input 的倍數：Fable 5.1 / Fable 5.2 / Mythos 5.1 為 0.025 倍、Opus 5.5 為 0.05 倍，其餘支援 model 為 0.1 倍。
 
 ### Exit code 分支
 

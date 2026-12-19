@@ -39,12 +39,17 @@ class ModelPrice:
 
 # Longest prefixes are checked first. Prices are API list-price estimates, not billing rates.
 # 價格來源：Anthropic 官方定價頁 platform.claude.com/docs/en/about-claude/pricing
-# （與 claude.com/pricing 交叉比對），最後確認日期：2026-09-30。
-# cache read 倍率：Fable 5.1 / Mythos 5.1 為 0.025x、Opus 5.5 為 0.05x，其餘為標準 0.1x。
-# 長前綴優先比對，所以 claude-opus-5-5 必須有自己的一列，否則會落到 claude-opus-5。
+# （與 claude.com/pricing 交叉比對），整表最後確認日期：2026-09-30；
+# 只有 Fable 5.2 這一列於 2026-12-18 確認。
+# 已知差異：官方 Sonnet 5.5 的 cache read 為 0.05x，此表仍用 0.1x，會高估。
+# cache read 倍率：Fable 5.1 / Fable 5.2 / Mythos 5.1 為 0.025x、Opus 5.5 為 0.05x，
+# 此表其餘各列用預設 0.1x。
+# 長前綴優先比對，所以 claude-opus-5-5 與 claude-fable-5-2 必須有自己的一列，
+# 否則會分別落到 claude-opus-5 / claude-fable-5（Fable 5.2 牌價 $8 / $40，不是 $10 / $50）。
 _MODEL_PRICES = tuple(
     sorted(
         (
+            ModelPrice("claude-fable-5-2", Decimal("8"), Decimal("40"), Decimal("0.025")),
             ModelPrice("claude-fable-5-1", Decimal("10"), Decimal("50"), Decimal("0.025")),
             ModelPrice("claude-mythos-5-1", Decimal("10"), Decimal("50"), Decimal("0.025")),
             ModelPrice("claude-fable-5", Decimal("10"), Decimal("50")),
