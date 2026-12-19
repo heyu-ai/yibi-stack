@@ -282,11 +282,11 @@ def test_add_treats_empty_label_search_output_as_no_label(case: Case) -> None:
     assert case.pr_numbers_seen() == set()
 
 
-@pytest.mark.parametrize("raw", [" ", "  \t "])
+@pytest.mark.parametrize("raw", [" ", "  \t ", "\n", "\n\n", " \n"])
 def test_add_still_fails_closed_on_whitespace_only_label_search_output(
     case: Case, raw: str
 ) -> None:
-    """RLB-EG-011: 只有「完全空的輸出」才視為空陣列；空白字元不是合法 JSON，仍要 fail-closed。"""
+    """RLB-EG-011: 只有「完全空的輸出」才視為空陣列；空白字元（含只有換行）仍要 fail-closed。"""
     case.configure(label_list_raw=raw)
     result = case.run("add", "7")
     assert result.returncode == 1

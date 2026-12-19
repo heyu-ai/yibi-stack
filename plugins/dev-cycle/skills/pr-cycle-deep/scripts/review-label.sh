@@ -48,9 +48,12 @@ pr_has_label() {
 }
 
 if [ "$ACTION" = add ]; then
-    if ! LABELS_JSON=$(gh label list --search "$LABEL" --limit 100 --json name); then
+    # $(...) 會去掉結尾換行；尾端加標記字元 x 再去掉，才分得出 0 bytes 和只有換行的輸出。
+    # gh 失敗時 && 不會印 x，整個 $(...) 仍是非零，照樣走下面的 fail。
+    if ! LABELS_JSON=$(gh label list --search "$LABEL" --limit 100 --json name && printf x); then
         fail "gh label list failed; cannot tell whether this repo defines ${LABEL}"
     fi
+    LABELS_JSON=${LABELS_JSON%x}
     # gh 搜尋不到任何 label 時 exit 0 但 stdout 是 0 bytes，不是 `[]`（gh 2.106.1，issue #690）。
     # 只把「完全空」視為空陣列；非空但不是 array 仍走下面的 malformed fail-closed。
     if [ -z "$LABELS_JSON" ]; then
