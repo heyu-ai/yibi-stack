@@ -12,11 +12,16 @@ allow-list 只需兩條精確 entry（預設模式與 `--auth-only` 各一條絕
   CODEX_AUTH: KEY_SET | KEY_WHITESPACE_PREFIX | FILE_EXISTS | NOT_AUTHED
   GEMINI: BINARY_OK | NOT_FOUND            （agy；保留 GEMINI 前綴以相容 cache 的 GEMINI_OK）
   GEMINI_AUTH: ONBOARDED | KEY_SET | KEY_WHITESPACE_PREFIX | NOT_AUTHED
+  GEMINI_MODEL: AVAILABLE | MISSING | UNKNOWN | NOT_CHECKED
   GEMINI_ALLOW_LIST: OK | MISSING
 
+GEMINI_MODEL 以 `agy models` 確認釘選的模型代號（AGY_MODEL）存在；只在有 agy 且 auth 正常時查。
+模型清單會因帳號與時間而不同，不查的話要到 R1 才失敗（issue #706）。查不出結論是 UNKNOWN
+（[WARN]），不是 MISSING：不能因為查詢失敗就丟掉可用的 voice。
+
 用法：
-  python3 detect_voices.py              # Step 0b：完整偵測（5 行）
-  python3 detect_voices.py --auth-only  # Step 0a warm path：只重驗 auth（2 行）
+  python3 detect_voices.py              # Step 0b：完整偵測（6 行）
+  python3 detect_voices.py --auth-only  # Step 0a warm path：只重驗 auth 與模型（3 行）
 
 退出碼：0 偵測完成（不論結果——NOT_FOUND／NOT_AUTHED 是偵測結果，不是 script 失敗；
 設定檔讀不到、壞掉或形狀不對時在 stderr 印 [WARN] 並視為不存在，仍 exit 0）；2 參數錯誤。
@@ -31,8 +36,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import stat
+import subprocess  # nosec B404
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -40,6 +47,10 @@ from pathlib import Path
 CODEX_KEYS = ("CODEX_API_KEY", "OPENAI_API_KEY")
 GEMINI_KEYS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
 AGY_SCRIPTS = ("agy-r1-stage1.sh", "agy-r1-stage2.sh", "agy-r2.sh")
+# 必須與 AGY_SCRIPTS、agy_isolate.py 的 --model 相同（DV-DT-056 檢查）。用代號不用顯示名：
+# agy 1.6.1 把顯示名 `Gemini 4 Neon (High)` 改成 `Gemini Neon (High)`，代號沒變。
+AGY_MODEL = "gemini-4-neon-high"
+AGY_MODELS_TIMEOUT_SECS = 30.0
 # 「讀不到檔案」與「JSON 內容是 null」要分開：前者是正常的沒安裝，後者是形狀錯誤要警告
 _ABSENT = object()
 
@@ -125,6 +136,41 @@ def gemini_auth(env: Mapping[str, str], home: Path) -> str:
     return _key_state(env, GEMINI_KEYS) or "NOT_AUTHED"
 
 
+def gemini_model(env: Mapping[str, str], auth: str) -> str:
+    """釘選的模型代號是否在 `agy models` 左欄。auth 不正常時不呼叫 agy（可能觸發登入流程）。"""
+    agy = shutil.which("agy", path=env.get("PATH"))
+    if agy is None or auth not in ("ONBOARDED", "KEY_SET"):
+        return "NOT_CHECKED"
+    try:
+        proc = subprocess.run(  # nosec B603
+            [agy, "models"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=dict(env),
+            timeout=AGY_MODELS_TIMEOUT_SECS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        _warn(f"`agy models` 無法完成（{type(e).__name__}），未確認 {AGY_MODEL} 是否可用")
+        return "UNKNOWN"
+    # 每列是「代號<TAB>顯示名」（agy 1.6.1 實測）。要求 tab：一般文字（例如要求登入的訊息）
+    # 或只有顯示名的格式抓不到任何代號，落到 UNKNOWN，不會誤判成 MISSING 或 AVAILABLE
+    slugs = re.findall(r"^([a-z][a-z0-9.]*(?:-[a-z0-9.]+)+)\t", proc.stdout, re.MULTILINE)
+    if proc.returncode != 0 or not slugs:
+        _warn(
+            f"`agy models` 失敗或輸出無法解析（exit {proc.returncode}），"
+            f"未確認 {AGY_MODEL} 是否可用；請直接執行 `agy models` 看原因"
+        )
+        return "UNKNOWN"
+    if AGY_MODEL in slugs:
+        return "AVAILABLE"
+    choices = ", ".join(s for s in slugs if s.startswith("gemini-")) or "無"
+    _warn(f"帳號沒有釘選的模型 {AGY_MODEL}；可用的 Gemini 代號：{choices}")
+    return "MISSING"
+
+
 def agy_allow_list(home: Path) -> str:
     """三支 agy script 的 `Bash(bash <abs path>)` entry 是否都在 ~/.claude/settings.json。
 
@@ -161,16 +207,17 @@ def _binary(name: str, env: Mapping[str, str]) -> str:
 
 
 def detect(env: Mapping[str, str], home: Path, *, auth_only: bool) -> list[str]:
+    codex = codex_auth(env, home)
+    gemini = gemini_auth(env, home)
+    model = gemini_model(env, gemini)
     if auth_only:
-        return [
-            f"CODEX_AUTH: {codex_auth(env, home)}",
-            f"GEMINI_AUTH: {gemini_auth(env, home)}",
-        ]
+        return [f"CODEX_AUTH: {codex}", f"GEMINI_AUTH: {gemini}", f"GEMINI_MODEL: {model}"]
     return [
         f"CODEX: {_binary('codex', env)}",
-        f"CODEX_AUTH: {codex_auth(env, home)}",
+        f"CODEX_AUTH: {codex}",
         f"GEMINI: {_binary('agy', env)}",
-        f"GEMINI_AUTH: {gemini_auth(env, home)}",
+        f"GEMINI_AUTH: {gemini}",
+        f"GEMINI_MODEL: {model}",
         f"GEMINI_ALLOW_LIST: {agy_allow_list(home)}",
     ]
 
@@ -182,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--auth-only",
         action="store_true",
-        help="只重驗 auth（Step 0a cache warm path 用），不檢查 binary 與 allow-list",
+        help="只重驗 auth 與模型（Step 0a cache warm path 用），不檢查 binary 與 allow-list",
     )
     args = parser.parse_args(argv)
     for line in detect(os.environ, Path.home(), auth_only=args.auth_only):
