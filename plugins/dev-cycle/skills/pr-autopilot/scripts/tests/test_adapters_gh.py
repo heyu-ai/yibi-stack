@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 from pr_autopilot.adapters import GhCli, HeadMovedError, LabelMissing
-from pr_autopilot.ports import GhError, ShellResult
+from pr_autopilot.ports import GhDataError, GhError, ShellResult
 
 REPO = "heyu-ai/yibi-stack"
 HEAD = "bb37ef2198b9380d46c2a482bebc614cc2d72ff4"
@@ -409,6 +409,32 @@ def test_label_the_repo_does_not_define_is_a_distinct_non_fatal_condition() -> N
     with pytest.raises(LabelMissing):
         gh(shell).set_label(5, LABEL, True)
     shell.done()  # 沒定義就不該去 edit
+
+
+def test_empty_label_search_output_means_the_repo_does_not_define_it() -> None:
+    """實測 gh 2.108.0：搜尋不到任何 label 時 exit 0、stdout 0 bytes，不是 ``[]``（issue #710）。"""
+    shell = ScriptedShell((["gh", "label", "list"], ShellResult(0, "", "")))
+    with pytest.raises(LabelMissing):
+        gh(shell).set_label(5, LABEL, True)
+    shell.done()  # 沒定義就不該去 edit
+
+
+@pytest.mark.parametrize("raw", ["\n", " ", "{}", "null", "[{"])
+def test_only_zero_byte_label_output_counts_as_empty(raw: str) -> None:
+    """只有完全空的輸出算「沒有 label」；空白、換行或格式錯誤仍是資料錯誤。"""
+    shell = ScriptedShell((["gh", "label", "list"], ShellResult(0, raw, "")))
+    with pytest.raises(GhDataError):
+        gh(shell).set_label(5, LABEL, True)
+    shell.done()
+
+
+def test_failed_label_search_with_empty_output_is_not_label_missing() -> None:
+    """gh 失敗時 stdout 也常是空的；必須回報 GhError，不可當成「沒有這個 label」。"""
+    shell = ScriptedShell((["gh", "label", "list"], ShellResult(1, "", "HTTP 502")))
+    with pytest.raises(GhError) as excinfo:
+        gh(shell).set_label(5, LABEL, True)
+    assert not isinstance(excinfo.value, LabelMissing)
+    shell.done()
 
 
 def test_add_label_readback_mismatch_is_an_error() -> None:
