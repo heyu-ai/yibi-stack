@@ -296,7 +296,8 @@ class TestAllowList:
 # --------------------------------------------------------------------------- #
 
 # 取自 agy 1.6.1 的 `agy models`：代號與顯示名以 tab 分隔
-_MODELS = "gemini-4-neon-high\tGemini Neon (High)\ngemini-4-hydrogen-high\tGemini Hydrogen (High)\n"
+# 釘選的代號刻意不放第一列，才測得到「只讀第一列」的錯誤
+_MODELS = "gemini-4-hydrogen-high\tGemini Hydrogen (High)\ngemini-4-neon-high\tGemini Neon (High)\n"
 
 
 def _fake_agy(tmp_path: Path, body: str) -> dict[str, str]:
@@ -625,7 +626,10 @@ class TestSkillMdWiring:
             "NOT_CHECKED",
         ]
         assert "`GEMINI_MODEL: MISSING` → also **stop**" in src
-        assert "`GEMINI_MODEL: MISSING`" in WIRED_SKILL_MDS[1].read_text(encoding="utf-8")
+        assert "(`UNKNOWN` still counts" in src
+        assert "wrong line count with exit 0" in src
+        mob = WIRED_SKILL_MDS[1].read_text(encoding="utf-8")
+        assert "Handle `GEMINI_MODEL: MISSING` as `/pr-cycle-deep` does" in mob
 
     def test_dv_dt_041_step_0a_uses_auth_only(self) -> None:
         """DV-DT-041: pr-cycle-deep Step 0a warm path 實際呼叫 `detect_voices.py --auth-only`。

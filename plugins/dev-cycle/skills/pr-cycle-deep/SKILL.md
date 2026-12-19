@@ -125,8 +125,8 @@ A `[WARN]` on stderr means `~/.codex/auth.json`, agy `onboarding.json` or `setti
 read or parsed, or has the wrong shape (treated as absent), or the pinned model is missing or unconfirmed — relay the `[WARN]` text to the user. It never prints a key's value.
 **Script failure (Step 0a and 0b)**: any non-zero exit (2 = bad argument, or python could not find the script),
 or a line count other than 6 (3 with `--auth-only`), is `[FAIL]` — stop and show stderr verbatim.
-stderr containing `can't open file` means the installed skill copy is missing or stale (update the plugin /
-re-run `make install` from the main repo). Never fall back to re-typing the checks as inline bash,
+stderr containing `can't open file`, or a wrong line count with exit 0, means the installed copy is missing or
+older than this file (a plugin update does not refresh it): `git pull` and `make install` in the main repo. Never fall back to re-typing the checks as inline bash,
 and never count a failed run as 0 voices.
 Allow-list it once with two exact entries (no wildcard needed):
 `Bash(python3 /Users/<you>/.agents/skills/pr-cycle-deep/scripts/detect_voices.py)` and
@@ -141,11 +141,11 @@ An external reviewer is "available" = binary OK + auth OK (Codex or Gemini); Gem
 **`BINARY_OK + NOT_AUTHED` handling**: a binary found but with failed auth (`NOT_AUTHED` /
 `KEY_WHITESPACE_PREFIX`) is **not** "available". Do not enter the count table below and do not
 silently count it as one fewer voice (the user would then assume it is uninstalled, not broken):
-**stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (count it as 0 below); never switch models.
+**stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (it adds 0 below); never switch models.
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (all NOT_FOUND, no auth failures; or Gemini skipped after `GEMINI_MODEL: MISSING`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
 | **1** (Codex or Gemini) | **2-voice mob** (Claude + 1 external; cross-model debate is already meaningful) |
 | **2** (Codex + Gemini) | **3-voice full mob** (broadest coverage) |
 
