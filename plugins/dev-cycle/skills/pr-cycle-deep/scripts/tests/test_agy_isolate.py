@@ -39,7 +39,7 @@ def flag(name):
 
 workspace = pathlib.Path(flag('--add-dir'))
 assert workspace.is_absolute() and workspace == pathlib.Path.cwd()
-assert flag('--model') == 'Gemini 4 Neon (High)'
+assert flag('--model') == 'gemini-4-neon-high'
 assert '--dangerously-skip-permissions' in args and '--sandbox' not in args
 assert flag('--input-format') == flag('--output-format') == 'stream-json'
 assert '-p' not in args and '--prompt' not in args
@@ -293,7 +293,7 @@ def test_real_os_contains_review_and_keeps_artifacts(
 
 
 def test_helper_default_model_pins_gemini_4_neon_high(isolated_repo: dict) -> None:
-    """直接呼叫 agy_isolate.py 且省略 --model 時，預設值必須傳入 Gemini 4 Neon (High)。"""
+    """直接呼叫 agy_isolate.py 且省略 --model 時，預設值必須傳入 gemini-4-neon-high。"""
     require_isolation()
     log_path = isolated_repo["review"] / "default-model.agy.log"
     result = subprocess.run(  # nosec B603
