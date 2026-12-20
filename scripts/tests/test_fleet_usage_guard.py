@@ -449,7 +449,7 @@ def _single_row_cost(tmp_path: Path, model: str, usage: dict[str, Any]) -> Decim
 
 
 class TestCurrentListPrices:
-    """官方定價頁（2026-09-30 查核）的價格與 cache read 倍率。"""
+    """官方定價頁（2026-12-19 查核）的價格與 cache read 倍率。"""
 
     def test_fug_dt_010_opus_5_5_prices_at_4_20_not_opus_5(self, tmp_path: Path) -> None:
         """FUG-DT-010: opus-5-5 以 $4/$20 計價，不得落到 claude-opus-5 前綴。"""

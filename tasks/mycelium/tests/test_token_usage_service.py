@@ -390,6 +390,7 @@ class TestModelCost:
             "claude-mythos-5-2": 0.20,  # 8 * 0.025
             "claude-opus-5-5": 0.20,  # 4 * 0.05
             "claude-sonnet-5-5": 0.10,  # 2 * 0.05
+            "claude-sonnet-5-5[1m]": 0.10,
             "claude-sonnet-5": 0.20,  # 2 * 0.1
             "claude-fable-5": 1.00,  # 10 * 0.1
             "claude-opus-5": 0.50,  # 5 * 0.1
