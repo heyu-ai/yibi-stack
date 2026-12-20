@@ -123,13 +123,15 @@ class TestNormalizeModelId:
                     assert order[longer] < order[shorter], (longer, shorter)
 
     def test_toksvc_dt_014_new_models_are_priced(self) -> None:
-        """TOKSVC-DT-014：opus-5 / opus-5-5 / fable-5-1 / fable-5-2 / mythos-5-1 都在定價表內。"""
+        """TOKSVC-DT-014：opus-5 與各個 5-x 點版本都在定價表內（不靠前綴 fallback）。"""
         for model in (
             "claude-opus-5",
             "claude-opus-5-5",
             "claude-fable-5-1",
             "claude-fable-5-2",
             "claude-mythos-5-1",
+            "claude-mythos-5-2",
+            "claude-sonnet-5-5",
         ):
             assert model in _PRICING_USD_PER_1M, model
             assert _model_cost(model, UsageAccumulator(input_tokens=1)).priced is True, model
@@ -378,14 +380,18 @@ class TestModelCost:
     def test_toksvc_st_014_cache_read_multiplier_is_per_model(self) -> None:
         """TOKSVC-ST-014：cache read 倍率依 model 而異。
 
-        fable-5-1 / fable-5-2 / mythos-5-1 為 0.025x、opus-5-5 為 0.05x、其他 0.1x。
+        fable / mythos 的 5-1 與 5-2 為 0.025x、opus-5-5 / sonnet-5-5 為 0.05x、其他 0.1x。
         """
         acc = UsageAccumulator(cache_read_tokens=1_000_000)
         expected = {
             "claude-fable-5-1": 0.25,  # 10 * 0.025
             "claude-fable-5-2": 0.20,  # 8 * 0.025（官方定價頁：cache hit $0.20 / MTok）
             "claude-mythos-5-1": 0.25,  # 10 * 0.025
+            "claude-mythos-5-2": 0.20,  # 8 * 0.025
             "claude-opus-5-5": 0.20,  # 4 * 0.05
+            "claude-sonnet-5-5": 0.10,  # 2 * 0.05
+            "claude-sonnet-5-5[1m]": 0.10,
+            "claude-sonnet-5": 0.20,  # 2 * 0.1
             "claude-fable-5": 1.00,  # 10 * 0.1
             "claude-opus-5": 0.50,  # 5 * 0.1
         }
@@ -404,10 +410,10 @@ class TestModelCost:
         assert fable.cost_usd is not None
         assert abs(fable.cost_usd - (10.00 + 0.25)) < 1e-9
 
-    def test_toksvc_st_016_fable_5_2_prices_every_token_class(self) -> None:
-        """TOKSVC-ST-016：fable-5-2（含 `[1m]`）各類 token 都用自己的官方牌價（issue #653）。
+    def test_toksvc_st_016_5_2_models_price_every_token_class(self) -> None:
+        """TOKSVC-ST-016：fable-5-2 / mythos-5-2（含 `[1m]`）各類 token 都用官方牌價（#653、#711）。
 
-        逐項斷言定價頁的金額；缺這一列時會落到 claude-fable-5 的 $10/$50/$1/$12.50/$20。
+        逐項斷言定價頁的金額；缺列時會落到前一代的 $10/$50/$1/$12.50/$20。
         """
         expected = {
             "input_tokens": 8.00,
@@ -416,7 +422,12 @@ class TestModelCost:
             "cache_creation_5m_tokens": 10.00,
             "cache_creation_1h_tokens": 16.00,
         }
-        for model in ("claude-fable-5-2", "claude-fable-5-2[1m]"):
+        for model in (
+            "claude-fable-5-2",
+            "claude-fable-5-2[1m]",
+            "claude-mythos-5-2",
+            "claude-mythos-5-2[1m]",
+        ):
             for field, cost in expected.items():
                 breakdown = _model_cost(model, UsageAccumulator(**{field: 1_000_000}))
                 assert breakdown.cost_usd is not None, (model, field)
