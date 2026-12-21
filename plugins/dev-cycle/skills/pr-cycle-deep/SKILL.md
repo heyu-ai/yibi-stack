@@ -168,7 +168,7 @@ Mode: {{2-voice-mob | 3-voice-full-mob | REDIRECT}}
 Proceed to Step 1?
 ```
 
-After detection completes (not REDIRECT, no auth failures, `GEMINI_MODEL` not `MISSING`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` with the Write tool (for Step 0a):
+After detection completes (not REDIRECT, no auth failures, `GEMINI_MODEL` not `MISSING`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` via the Write tool (for Step 0a):
 
 ```text
 DATE={{today YYYY-MM-DD}}
