@@ -8,7 +8,7 @@ description: >
   並（經確認後）貼回 PR 作為建議留言。與 `/pr-cycle-deep` 共用同一套 mob review 引擎，差別在於：
   目標是**別人的 PR**、只給修改建議、**不**動手改 code、**不** re-review loop、**不** merge / archive。
   適用：review 同事 / 外部貢獻者的 PR、code review approval gate、跨家 LLM 壓力測試他人改動。
-  偵測不到任何外部模型時提示退回 `/pr-review-cycle`（Claude-only review，亦不修改）。
+  偵測不到任何外部模型時提示改用 `/code-review <PR number>`（Claude-only，只出報告、不修改）。
   觸發情境：「review 別人的 PR」「幫我 review 這個 PR 給建議」「mob review only」「不要幫他改只給意見」
   「multi-model review someone else's PR」「code review approval」「review-only」「給 PR 留言建議」
 ---
@@ -38,9 +38,10 @@ this skill is a thin wrapper that changes only three things:
 ## When NOT to use
 
 - **Reviewing AND fixing your own PR** → use `/pr-cycle-deep` (full lifecycle with fix loop).
-- **Small PR, Claude-only review is enough** → use `/pr-review-cycle` (also review-only, no external models).
+- **Small PR, Claude-only review is enough** → use `/code-review <PR number>` (report-only unless `--fix` is passed, no external models).
+  Not `/pr-review-cycle`: that one commits fixes to the branch and ends in a merge.
 - **One quick external second opinion** → use `/agy-review` or `/codex-review` (single reviewer, no mob).
-- **No external model installed** → this skill terminates and points you to `/pr-review-cycle`.
+- **No external model installed** → this skill terminates and points you to `/code-review <PR number>`.
 
 ## Usage
 
@@ -108,7 +109,7 @@ Outcome mapping for this skill:
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Terminate** — tell the user to run `/pr-review-cycle` (Claude-only review, also review-only) |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Terminate** — tell the user to run `/code-review {{pr_number}}` (Claude-only, report-only). Never route to `/pr-review-cycle`: it pushes fixes to the author's branch and ends in a merge |
 | **1** (Codex or agy) | **2-voice mob** (Claude + 1 external) |
 | **2** (Codex + agy) | **3-voice full mob** |
 
@@ -335,7 +336,7 @@ switch to `/pr-cycle-deep` — that skill owns the fix → re-review → merge l
 | `git status --short` shows uncommitted changes | Do not `gh pr checkout` over a dirty tree; commit/stash, or re-run inside a fresh worktree |
 | `gh pr checkout` fails with local branch name collision | The PR's head branch name already exists locally; `gh pr checkout {{pr_number}} -b mob-review-{{pr_number}}` to use an alternate local name |
 | `setup-review-dir.sh` fails with `[FAIL] git fetch <remote> ... 失敗` | `{{base_branch}}` doesn't exist on the selected base remote (`upstream` if that remote exists, else `origin`); a typo, or a local-only/unpushed branch (the script fetches from the remote and no longer falls back to a local ref). Confirm the branch name and that it's pushed to that remote, then re-run |
-| 0 external reviewers detected | This skill terminates; run `/pr-review-cycle` (Claude-only review, also review-only) |
+| 0 external reviewers detected | This skill terminates; run `/code-review {{pr_number}}` (Claude-only, report-only) |
 | A voice flags a single Critical the others missed | Empirically verify with a minimal repro **before** writing it into the report — a wrong Critical on someone else's PR is a public false accusation (Step 3) |
 | `gh pr comment` fails (auth / network) | `[WARN]`; show the manual command and report the `review-comment.md` path so the user can post it themselves; do not block |
 | User wants me to also fix the issues | Out of scope by design — this skill is review-only. Switch to `/pr-cycle-deep` if the PR becomes yours to fix |
@@ -354,5 +355,5 @@ switch to `/pr-cycle-deep` — that skill owns the fix → re-review → merge l
 | `/agy-review`, `/codex-review` | Any PR / diff | No | Single external model |
 
 This skill requires ≥1 external reviewer (Codex or agy) to start; with 0, it points you to
-`/pr-review-cycle`. agy is optional — Codex-only runs a 2-voice mob; both available runs a 3-voice
+`/code-review <PR number>`. agy is optional — Codex-only runs a 2-voice mob; both available runs a 3-voice
 full mob.

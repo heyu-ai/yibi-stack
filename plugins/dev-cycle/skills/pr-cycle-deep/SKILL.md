@@ -8,8 +8,8 @@ description: >
   R1 獨立 + conditional R2 交叉 debate + aggregate；Review Contract 與 Evidence gate
   決定 blocking set，fix → bounded re-review → 人類快速複查 → CI → merge → archive。
   適用中大型 PR / 高風險改動 / 跨家視角壓力測試 / SDD 專案。小型 PR 或快速 lifecycle
-  請改用 `/pr-cycle-fast`（Claude-only state machine）。純 PR review 不需完整 lifecycle
-  請改用 `/pr-review-cycle`（4 個 pr-review-toolkit subagent 平行）。只想 review 別人的 PR、給建議但不改 code / 不 merge 請改用 `/mob-code-review-only`。
+  請改用 `/pr-cycle-fast`（Claude-only state machine）。只要 review 報告、不改 code
+  請改用 `/code-review`。只想 review 別人的 PR、給建議但不改 code / 不 merge 請改用 `/mob-code-review-only`。
   偵測不到任何外部模型時提示使用者退回 `/pr-review-cycle`。
   觸發情境：「mob review」「group review」「multi-model PR review」「跨家 LLM review」
   「pr-cycle-deep」「frontier model 群審」「找 codex + agy 一起 review」「deep review」
@@ -28,7 +28,8 @@ Complete workflow for multi-frontier-model mob review of a PR, applicable to any
 
 **When to use `/pr-cycle-fast` or `/pr-review-cycle`**:
 
-- Small feature / bug fix / refactor: use `/pr-cycle-fast` (full lifecycle) or `/pr-review-cycle` (review only)
+- Small feature / bug fix / refactor: use `/pr-cycle-fast` (automated full lifecycle) or `/pr-review-cycle` (step-by-step full lifecycle; it also fixes and merges)
+- Review report only, no fixes and no merge: use `/code-review`, or `/mob-code-review-only` for someone else's PR
 - Codex not installed and agy (Antigravity CLI) not installed: use `/pr-review-cycle`
 
 **Core philosophy**: when codex / agy are detected, they review alongside Claude as **synchronous
