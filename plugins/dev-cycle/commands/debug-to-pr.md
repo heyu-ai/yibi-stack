@@ -30,11 +30,19 @@ echo "Current branch: $CURRENT"
 
 ## Step 3: Code Quality Check
 
+依專案擇一執行。有 `check` target 的專案：
+
 ```bash
-# 依專案選用（Python 用 uv run pytest，有 Makefile 用 make check）
-make check 2>/dev/null || uv run pytest
+make check
 ```
 
+沒有的 Python 專案：
+
+```bash
+uv run pytest
+```
+
+- 不要用 `||` 把兩者串起來：`make check` 因 lint 或 type check 失敗時會改跑 pytest，pytest 一過整條就回 0
 - 如果失敗：修好後再繼續
 - 特別注意 frontend checks（CI 不跑 eslint/tsc，本地必須通過）
 

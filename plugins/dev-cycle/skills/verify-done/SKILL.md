@@ -57,26 +57,37 @@ Exit code semantics:
 
 ### Step 3 — Spectra Amplifier（若有 Spectra 變更）
 
-First, detect whether openspec changes are present in this branch:
+First, detect whether this branch touches any Spectra change. Compare against a freshly fetched base,
+not local `main`, which may be stale:
 
 ```bash
-git diff main...HEAD --name-only
+git fetch origin main
 ```
-
-If the output contains any path starting with `openspec/`, proceed. Otherwise **SKIP** this step.
-
-For each relevant change visible in `spectra list`:
 
 ```bash
-spectra status
+git diff origin/main...HEAD --name-only
 ```
+
+Spec roots are the `spec_dir` in the repo root's `.spectra.yaml` (e.g. `docs/specs`, when set) plus the two
+standard layouts, `openspec` and `docs/openspec`. If the diff contains any path under
+`<spec-root>/changes/<name>/` (excluding `changes/archive/`), proceed with each such `<name>`.
+Otherwise **SKIP** this step.
+
+```bash
+spectra status --change <name>
+```
+
+> 在 linked worktree 內（`git rev-parse --git-dir` 與 `--git-common-dir` 不同），`spectra` 讀的是主 checkout，
+> 會回 `not found` 或主 checkout 的舊狀態。把 `.spectra.yaml` 與該 spec root 依原本的相對路徑複製到不在任何
+> git repo 內的暫存目錄，在那裡執行。
 
 Confirm the change shows `✓ All artifacts complete` in the output (all artifact rows marked ✓).
 If any artifact shows ✗ or is missing, `/spectra-amplifier` has not been run to completion.
 
 **PASS**: `spectra status` shows all artifacts complete (✓) for each relevant change.
 **FAIL**: Any artifact ✗ or missing — list the change name and missing artifacts. Require running `/spectra-amplifier` before proceeding.
-**SKIP**: No `openspec/` paths in the branch diff.
+Also FAIL (never SKIP) when `git fetch` fails or `.spectra.yaml` exists but cannot be parsed: the change set is unknown.
+**SKIP**: No active change under any spec root in the branch diff.
 
 ### Step 4 — Worktree 安全性（若要執行 merge / branch 清理）
 
@@ -108,7 +119,7 @@ Verify Done Report
 ==================
 Step 1 — make ci:           PASS
 Step 2 — gh pr checks:      PASS  (PR #42)
-Step 3 — spectra amplifier: SKIP  (no openspec changes)
+Step 3 — spectra amplifier: SKIP  (no Spectra changes)
 Step 4 — worktree safety:   PASS  (/Users/.../project)
 
 Overall: PASS — 可以宣告完成 / 執行 merge。
