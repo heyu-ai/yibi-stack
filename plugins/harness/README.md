@@ -1,6 +1,6 @@
 # harness
 
-Claude Code plugin for harness readiness evaluation, bash anti-pattern enforcement, hook audit
+Claude Code plugin for harness readiness evaluation, bash safety checks, hook audit
 logging, worktree push protection, and fleet usage guarding.
 
 ## Prerequisites
@@ -26,10 +26,9 @@ claude plugin install harness@yibi-stack
 > **Upgrade note:** `bash-hygiene@yibi-stack` has been merged into `harness@yibi-stack`
 > (including all hooks). Run
 > `claude plugin uninstall bash-hygiene@yibi-stack && claude plugin install harness@yibi-stack`.
-> **After installing, verify the hooks are actually firing**: run a command that deliberately
-> violates AP2 (a bash string containing an em dash), and confirm it gets blocked by
-> `bash-ap2-check.py`. **Not blocked means the hooks did not take effect** — do not treat
-> install as successful until you have run this check.
+> **After installing, verify the hooks are actually firing**: run `rg 'a\|b' README.md` and
+> confirm `bash-ap1-inline-check.sh` blocks it. **Not blocked means the hooks did not take
+> effect**: do not treat the install as successful until you have run this check.
 
 ## What you get
 
@@ -44,16 +43,15 @@ claude plugin install harness@yibi-stack
 | `plugin-migration-check` skill | Detects installed yibi-stack packs that were renamed/merged/split/removed and prints the exact `claude plugin uninstall`/`install` commands to fix them; also notes skills removed from a still-installed pack (with the replacement) and dangling skill symlinks |
 | `plugin-cache-prune` skill | Scans `~/.claude/plugins/cache/` across all marketplaces for stale plugin version directories no longer referenced by `installed_plugins.json`, and removes them on request |
 | `fleet-usage-guard` skill | Estimates recent fleet-wide transcript cost in USD/hour, deduplicates repeated request rows, and broadcasts a reason-specific stop when the user-owned threshold is exceeded |
-| AP1 PreToolUse hook | Blocks `python -c` multi-line, `osascript` heredoc, `grep "\|"` BRE, nested `$(outer "$(inner)")`, `$(jq '...')` subshell |
-| AP2 PreToolUse hook | Blocks em dash, en dash, emoji, zero-width chars in bash strings |
-| Smart-fix PreToolUse hook | Detects Rule 2 `"$(cmd)"` standalone token and shows corrected command inline |
-| SessionStart hook | Injects anti-pattern rules into every session context |
+| rg PreToolUse hook | Blocks `rg 'a\|b'`, which searches for a literal pipe and silently returns nothing |
+| Zero-width PreToolUse hook | Blocks invisible zero-width chars (U+200B to U+200D) in bash commands |
+| SessionStart hook | Injects five short bash facts into every session context |
 
 ## Use cases
 
 - Run `harness-eval` for an 11-dimension readiness assessment, then use
   `harness-eval-focus` to investigate a weak dimension.
-- Use the AP1/AP2 and smart-fix hooks to block fragile shell commands before execution.
+- Let the two PreToolUse hooks stop commands that fail without any visible sign.
 - Inspect hook behavior and recurring violations with `bash-hygiene-audit`.
 - Install `protect-push` to prevent worktree branches from pushing directly to main/master.
 - Consult `bash-anti-patterns` for shell-safe command construction and remediation guidance.
@@ -66,11 +64,6 @@ claude plugin install harness@yibi-stack
   transcript-derived USD/hour rate or account quota reaches the configured boundary.
 
 ## Known Limitations
-
-### Smart-fix hook: inner parentheses not supported
-
-`_RULE2_STANDALONE` uses `[^()]+` — patterns with inner `()` like
-`"$(python3 -c 'print(1)')"` are not detected. Requires shell AST parsing to handle.
 
 ### Output filter detection intentionally removed
 

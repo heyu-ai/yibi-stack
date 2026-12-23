@@ -1,15 +1,13 @@
 #!/usr/bin/env python3
-"""PreToolUse hook: AP2 bash Unicode anti-pattern detection.
+"""PreToolUse hook: block invisible zero-width characters in bash commands.
 
 Exit code:
   0 -> allow
   2 -> block; guidance printed to stderr (Claude Code reads the block reason there)
 
-Prohibited characters in bash command strings:
-  - em dash (U+2014), en dash (U+2013), zero-width chars U+200B/U+200C/U+200D
-  - Misc Technical U+2300-U+23FF, Misc Symbols + Dingbats U+2600-U+27BF
-    (U+2400-U+25FF Box Drawing excluded to avoid tree output false positives)
-  - Common emoji U+1F000-U+1FAFF
+Prohibited: zero-width chars U+200B / U+200C / U+200D. They are invisible, so a
+command that contains one looks correct and then fails to match a path or pattern.
+Visible Unicode (dashes, symbols, emoji) runs correctly in bash and is allowed.
 
 Exemptions:
   - git commit -m / --message / heredoc commit message content
@@ -49,15 +47,7 @@ def _log_block(pattern: str, cmd: str) -> None:
     )
 
 
-_AP2 = re.compile(
-    r"["
-    r"–—"  # en/em dash
-    r"​-‍"  # zero-width chars (ZWSP/ZWNJ/ZWJ)
-    r"⌀-⏿"  # Misc Technical (warning sign etc.)
-    r"☀-➿"  # Misc Symbols + Dingbats (check mark etc.)
-    r"\U0001F000-\U0001FAFF"  # Emoji (incl. Extended-A)
-    r"]"
-)
+_AP2 = re.compile("[\u200b-\u200d]")  # ZWSP / ZWNJ / ZWJ
 
 _COMMIT_MSG_RE = re.compile(
     r"""\s+(?:-[a-zA-Z]*m|--message)\s+(?:\"[^\"]*\"|'[^']*'|\S+)"""
@@ -69,17 +59,10 @@ _COMMIT_HEREDOC_RE = re.compile(
 )
 
 _VIOLATION_MESSAGE = """\
-[AP2 VIOLATION] Bash command contains prohibited Unicode characters
-(em dash / en dash / emoji / zero-width).
+[AP2 VIOLATION] Bash command contains an invisible zero-width character
+(U+200B / U+200C / U+200D).
 
-Replace per Anti-Pattern 2 rules:
-
-  em dash  ->  --
-  en dash  ->  -
-  emoji    ->  [WARN] / [OK] / [SKIP] / [FAIL]
-  zero-width chars  ->  remove
-
-Note: hook scans raw command strings; emoji inside echo strings also triggers."""
+Retype the command without it. It usually comes from text copied out of a web page."""
 
 
 def _scannable(command: str) -> str:
