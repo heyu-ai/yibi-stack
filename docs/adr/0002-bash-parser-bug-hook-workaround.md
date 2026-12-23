@@ -109,3 +109,12 @@ prompting manual verification and removal.
 | 2026-06-02 | accepted | Initial implementation |
 
 **Last verified (CC parser still buggy):** 2026-06-02 (CC 2.1.118, issue #56018 open)
+
+## Update 2026-12-23: shipped copy no longer carries D3/D4/D5
+
+`plugins/harness/hooks/bash-ap1-inline-check.sh` dropped D1 to D5 and keeps only the `rg`
+check (D6). The parser bug only causes an extra permission prompt, and 99.7% of the
+maintainer's sessions run in auto mode, where blocking a working command costs more than the
+prompt it avoids. The `.claude/hooks/` copy is unchanged: `scripts/lint_skill_bash.py` uses it
+to lint shipped skills, whose users may run in other permission modes. The removal condition
+above now applies to that copy only.

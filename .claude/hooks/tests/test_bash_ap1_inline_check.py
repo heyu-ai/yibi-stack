@@ -650,8 +650,7 @@ class TestBlockOutputChannel:
         ids=lambda p: "shipped" if p.relative_to(_REPO_ROOT).parts[0] == "plugins" else "dogfood",
     )
     def test_ap1_block_guidance_on_stderr_not_stdout(self, hook_path: Path) -> None:
-        cmd = 'python3 -c "\nimport sys\nprint(sys.version)\n"'
-        result = run_hook_full(hook_path, cmd)
+        result = run_hook_full(hook_path, r"rg 'foo\|bar' .")
         assert result.returncode == 2
         assert result.stderr.strip() != "", "block 指引必須輸出到 stderr"
         assert result.stdout.strip() == "", "block 路徑不得輸出到 stdout"

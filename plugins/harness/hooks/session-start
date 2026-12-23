@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SessionStart hook: inject bash anti-pattern rules as additionalContext.
+# SessionStart hook: inject a short list of bash facts as additionalContext.
 # This ensures every Claude Code session loads the rules without needing
 # .claude/rules/ files in each project.
 
@@ -24,7 +24,7 @@ sys.stdout.write(json.dumps(content)[1:-1])
 
 [ -z "$ESCAPED" ] && exit 0
 
-CONTEXT="[bash-hygiene plugin] The following bash anti-pattern rules are active in this session:\\n\\n$ESCAPED"
+CONTEXT="[bash-hygiene plugin] Bash facts for this session:\\n\\n$ESCAPED"
 
 if [ -n "${CURSOR_PLUGIN_ROOT:-}" ]; then
     printf '{\n  "additional_context": "%s"\n}\n' "$CONTEXT"

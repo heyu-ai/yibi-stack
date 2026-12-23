@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- harness plugin 的 Bash hook 只保留兩項檢查：`rg 'a\|b'`（靜默回傳空結果）與零寬字元（肉眼看不到）。移除其餘格式檢查與 `bash-smart-fix.py`，因為被擋的指令都能正常執行；SessionStart 注入的規則縮成五條事實。repo 內 `.claude/hooks/` 的副本不變，`lint_skill_bash.py` 仍以它檢查出貨的 skill。
+
 ### Fixed
 
 - `pr-cycle-fast` 只允許合併同一 GitHub 主機上實際通過審查與 CI 的 HEAD；推送新 commit 後須重審，即使下一輪 CI 尚未建立也會阻擋。重跑會刷新審查基準，手動合併後可核對收據再續接。Fast／deep 合併皆要求 GitHub 比對已核准的 HEAD（#612）。
