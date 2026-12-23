@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc 與 script 檔裡的 `set -e` 有效，不會觸發提醒。
+
 ### Changed
 
 - harness plugin 的 Bash hook 只保留兩項檢查：`rg 'a\|b'`（靜默回傳空結果）與零寬字元（肉眼看不到）。移除其餘格式檢查與 `bash-smart-fix.py`，因為被擋的指令都能正常執行；SessionStart 注入的規則縮成五條事實。repo 內 `.claude/hooks/` 的副本不變，`lint_skill_bash.py` 仍以它檢查出貨的 skill。

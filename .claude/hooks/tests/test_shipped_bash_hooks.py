@@ -1,10 +1,12 @@
-"""plugins/harness 出貨的 Bash hook：只擋「失敗時看不出來」的寫法。
+"""plugins/harness 出貨的 Bash hook：只處理「失敗時看不出來」的寫法。
 
 直接讀 hooks.json 決定要跑哪些 hook，所以有人把格式檢查重新掛回去時，
 放行案例會變紅；拿掉 rg 或零寬字元檢查時，攔截案例會變紅。
 
 Probed. 突變驗證（2026-12-23，隔離副本）：對舊版 hook 跑，10 項變紅；把 rg 與零寬字元
 檢查關掉，6 項變紅；未突變時 19 項全綠。
+set -e 提醒（同日，隔離副本）：14 個突變（不剝 heredoc／引號／註解、放寬或縮小 set 的比對、
+改成擋下、帶 permissionDecision、不註冊等）各至少 1 項變紅；未突變時 44 項全綠。
 """
 
 import json
@@ -75,7 +77,63 @@ def test_silent_failures_are_blocked(command: str) -> None:
 def test_working_commands_are_allowed(command: str) -> None:
     results = _run_all(command)
     assert results, "hooks.json 沒有任何 PreToolUse hook"
+    assert [(r.returncode, r.stdout, r.stderr) for r in results] == [(0, "", "")] * len(results)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "set -e; make lint; make test",
+        "set -euo pipefail\nmake lint\nmake test",
+        "set -o errexit; make lint; make test",
+        "set -u -o pipefail -e; make lint; make test",
+        "cd src && set -ex && ls; pwd",
+        "( set -e; make lint; make test )",
+        "if true; then set -e; make lint; fi; make test",
+        "# don't stop\nset -e\nmake lint\n# it's fine\nmake test",
+        "cat > a.txt <<'EOF'\nit's\nEOF\nset -e\nmake lint\nmake test",
+    ],
+)
+def test_ineffective_set_e_gets_a_reminder(command: str) -> None:
+    """只提醒、不擋：exit 0，且不帶 permissionDecision（帶 allow 會跳過權限提示）。"""
+    results = _run_all(command)
     assert [(r.returncode, r.stderr) for r in results] == [(0, "")] * len(results)
+    outputs = [json.loads(r.stdout) for r in results if r.stdout]
+    assert len(outputs) == 1
+    hook_output = outputs[0]["hookSpecificOutput"]
+    assert set(hook_output) == {"hookEventName", "additionalContext"}
+    assert hook_output["hookEventName"] == "PreToolUse"
+    assert "`set -e` has no effect" in hook_output["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        # 另起 shell 或寫進 script 檔：set -e 在那裡有效
+        "bash -c '\nset -e\nmake lint\nmake test\n'",
+        'docker exec app bash -c "set -e; make lint; make test"',
+        "bash <<'EOF'\nset -e\nmake lint\nEOF",
+        "cat > run.sh <<'EOF'\n#!/bin/bash\nset -euo pipefail\necho \"it's\"\nEOF\nbash run.sh",
+        "cat > run.sh <<-EOF\n\tset -e\n\tEOF\nbash run.sh",
+        # 只是提到 set -e
+        "grep -rn 'set -e' scripts",
+        "make ci # not here; set -e",
+        'git commit -m "fix: drop\nset -e\nfrom hook"',
+        'git commit -m "$(cat <<\'EOF\'\nfix: "quoted\n\nset -e\nEOF\n)"',
+        "echo set -e",
+        "git config set -e",
+        # 有沒有效依 bash 版本而異
+        "OUT=$(set -e; make lint; make test)",
+        # 沒有開 errexit 的 set
+        "set -o pipefail; make ci | tail -5",
+        "set -uo pipefail; make ci",
+        "set +e; make ci",
+        "set -- -e; echo done",
+    ],
+)
+def test_other_set_usage_gets_no_reminder(command: str) -> None:
+    results = _run_all(command)
+    assert [(r.returncode, r.stdout, r.stderr) for r in results] == [(0, "", "")] * len(results)
 
 
 def test_session_start_injects_short_context() -> None:
