@@ -1,6 +1,6 @@
 {
   "name": "3rd-tools",
-  "version": "1.25.16",
+  "version": "1.25.17",
   "description": "Third-party AI tool integrations plugin for Claude Code",
   "omp": {}
 }

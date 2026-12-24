@@ -45,13 +45,15 @@ claude plugin install harness@yibi-stack
 | `fleet-usage-guard` skill | Estimates recent fleet-wide transcript cost in USD/hour, deduplicates repeated request rows, and broadcasts a reason-specific stop when the user-owned threshold is exceeded |
 | rg PreToolUse hook | Blocks `rg 'a\|b'`, which searches for a literal pipe and silently returns nothing |
 | Zero-width PreToolUse hook | Blocks invisible zero-width chars (U+200B to U+200D) in bash commands |
+| `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
 | SessionStart hook | Injects five short bash facts into every session context |
 
 ## Use cases
 
 - Run `harness-eval` for an 11-dimension readiness assessment, then use
   `harness-eval-focus` to investigate a weak dimension.
-- Let the two PreToolUse hooks stop commands that fail without any visible sign.
+- Let the PreToolUse hooks catch commands that fail without any visible sign: two block, and
+  the `set -e` one only adds a reminder.
 - Inspect hook behavior and recurring violations with `bash-hygiene-audit`.
 - Install `protect-push` to prevent worktree branches from pushing directly to main/master.
 - Consult `bash-anti-patterns` for shell-safe command construction and remediation guidance.
