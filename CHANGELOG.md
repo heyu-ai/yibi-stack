@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc 與 script 檔裡的 `set -e` 有效，不會觸發提醒。
+- harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc，以及用 `bash` 執行（不是 `source`）的 script 檔裡，`set -e` 有效，不會觸發提醒。
 
 ### Changed
 
