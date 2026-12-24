@@ -35,8 +35,9 @@ except (json.JSONDecodeError, ValueError, KeyError, TypeError, AttributeError):
 # 只攔截包含 git push 的指令
 [[ "$CMD" != *"git push"* && "$CMD" != *"git -C"*"push"* ]] && exit 0
 
+# exit 2 時 Claude Code 只把 stderr 交給 agent，理由印到 stdout 會變成「No stderr output」
 block_push() {
-    printf '%b\n' "$1"
+    printf '%b\n' "$1" >&2
     exit 2
 }
 
