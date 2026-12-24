@@ -8,11 +8,12 @@ Probed. 突變驗證（2026-12-23，隔離副本）：對舊版 hook 跑，10 �
 set -e 提醒（2026-12-24，隔離副本）：對修正前的 hook 跑，10 項變紅；54 個突變（heredoc 標記、
 引號、註解、`$(`、反斜線換行與 set 的比對、提醒文字的各項事實、錯誤輸入的處理、matcher、
 改成擋下等）各至少 1 項變紅；未突變時 91 項全綠。
+後來補一個命中案例、整段文字與 matcher 的斷言，抓到另外 6 個突變；未突變時 92 項全綠。
 """
 
+import hashlib
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -23,8 +24,9 @@ _PLUGIN = Path(__file__).resolve().parents[3] / "plugins" / "harness"
 
 
 def _run_all(command: str) -> list[subprocess.CompletedProcess[str]]:
-    """依 hooks.json 執行 matcher 能匹配 Bash 的 PreToolUse hook。"""
+    """依 hooks.json 執行全部 PreToolUse hook，matcher 必須都是 Bash。"""
     config = json.loads((_PLUGIN / "hooks" / "hooks.json").read_text("utf-8"))
+    assert {e.get("matcher") for e in config["hooks"]["PreToolUse"]} == {"Bash"}
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
     env = {**os.environ, "CLAUDE_PLUGIN_ROOT": str(_PLUGIN)}
     return [
@@ -37,7 +39,6 @@ def _run_all(command: str) -> list[subprocess.CompletedProcess[str]]:
             env=env,
         )
         for entry in config["hooks"]["PreToolUse"]
-        if re.fullmatch(entry["matcher"], "Bash")
         for hook in entry["hooks"]
     ]
 
@@ -110,6 +111,8 @@ def test_working_commands_are_allowed(command: str) -> None:
         "cat > a.txt <<'EOF' && set -e\nhi\nEOF\nmake lint\nmake test",
         "echo $((1<<n))\nset -e\nmake lint\nmake test",
         "cat <<<word\nset -e\nmake lint\nmake test",
+        # 兩個同名 heredoc 之間；最後一個 <<EOF 後面沒有結束標記
+        "cat > a <<'EOF'\na\nEOF\nset -e\ncat > b <<'EOF'\nb\nEOF\ngrep '<<EOF' a b\nmake",
         # $(...) 裡前面還有其他指令
         "OUT=$(cd src; set -e; make lint; make test)",
     ],
@@ -141,7 +144,10 @@ def test_ineffective_set_e_gets_a_reminder(command: str) -> None:
 )
 def test_reminder_states_each_fact(fact: str) -> None:
     (output,) = [r.stdout for r in _run_all("set -e; make lint; make test") if r.stdout]
-    assert fact in json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    text = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert fact in text
+    # 片段都在，整段意思仍可能相反；改寫提醒後要重讀全文，再更新這個值
+    assert hashlib.sha256(text.encode()).hexdigest()[:16] == "1a9fd19a99023300"
 
 
 @pytest.mark.parametrize(
