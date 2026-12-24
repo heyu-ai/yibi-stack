@@ -328,6 +328,60 @@ def run_hook_in(command: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
+class TestShippedCopyReasonGoesToStderr:
+    """harness plugin 出貨的 protect-push.sh 是獨立的一份，攔截理由同樣只能走 stderr。
+
+    heyu-ai/yibi-story-engine 安裝的就是這一份：push 被擋時 agent 只看到
+    `No stderr output`，得另外調查才知道是 branch 追蹤 origin/main（該 repo PR #428）。
+    """
+
+    SHIPPED = Path(__file__).resolve().parents[3] / "plugins/harness/skills/protect-push"
+
+    def _run(
+        self, command: str, cwd: Path, hook: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+        return subprocess.run(  # nosec B603 B607
+            ["bash", str(hook or self.SHIPPED / "protect-push.sh")],
+            input=payload,
+            capture_output=True,
+            text=True,
+            cwd=str(cwd),
+            timeout=30,
+        )
+
+    @staticmethod
+    def _assert_blocked(res: subprocess.CompletedProcess[str], reason: str) -> None:
+        assert res.returncode == 2
+        assert reason in res.stderr
+        assert res.stdout == "", "訊息只能走 stderr：exit 2 時 stdout 不會送達 model"
+
+    def test_pp_msg_004_tracking_origin_main(self, tmp_path: Path) -> None:
+        repo = _throwaway_repo(tmp_path)
+        _set_upstream_main(repo, "feat-a")
+        self._assert_blocked(self._run("git push", repo), "追蹤 origin/main")
+
+    def test_pp_msg_005_on_main_branch(self, tmp_path: Path) -> None:
+        repo = _throwaway_repo(tmp_path)
+        subprocess.run(["git", "branch", "-m", "main"], cwd=repo, check=True)  # nosec B603 B607
+        self._assert_blocked(self._run("git push", repo), "目前在 'main' branch")
+
+    def test_pp_msg_006_unresolvable_dash_c_target(self, tmp_path: Path) -> None:
+        res = self._run('git -C "$UNSET_WT" push', _throwaway_repo(tmp_path))
+        self._assert_blocked(res, "git -C target 無法解析")
+
+    def test_pp_msg_007_helper_not_installed(self, tmp_path: Path) -> None:
+        hook = tmp_path / "protect-push.sh"
+        hook.write_bytes((self.SHIPPED / "protect-push.sh").read_bytes())
+        res = self._run("git -C /tmp push", _throwaway_repo(tmp_path), hook)
+        self._assert_blocked(res, "parse_git_dir.py 未安裝")
+
+    def test_pp_allow_015_branch_without_upstream(self, tmp_path: Path) -> None:
+        """負向對照：沒有 upstream 的 branch 照常放行，且沒有任何輸出。"""
+        res = self._run("git push -u origin feat-a", _throwaway_repo(tmp_path))
+        assert (res.returncode, res.stdout, res.stderr) == (0, "", "")
+
+
 class TestRefspecWithoutDestination:
     """保護 3：refspec 沒有 `:<dst>` 時，git 依該 branch 的 tracking 決定目的地。
 
