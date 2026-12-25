@@ -124,8 +124,8 @@ REQUIRED_ANCHORS: list[str] = [
     "R2 skipped: no contract-blocking candidate or dispute",  # clean R1 exit
     "material amendment",  # semantic contract change restarts full-diff R1
     "editorial amendment",  # non-semantic correction keeps the current pass
-    *CONFIRMATION_ANCHORS,  # also position-checked in Step 1, see check_plain_language_sections
-    *AUTHOR_CONTEXT_ANCHORS,  # also position-checked in the R1 prompt
+    *CONFIRMATION_ANCHORS,  # also position-checked in Step 1, see check_confirmation_section
+    *AUTHOR_CONTEXT_ANCHORS,  # also position-checked, see check_author_context_section
     *PREFLIGHT_ANCHORS,  # issue #510 Spec-drift preflight; also position-checked, see below
     "Tautological or implementation-coupled test",  # the evidence form for such findings
     "starting with any `[WEAK-RED]` tests from Step 1.7",  # pr-test-analyzer focus (AC-3)
@@ -347,41 +347,42 @@ FROZEN_CONTRACT_HEADING = "## Frozen Review Contract"
 OUTPUT_FORMAT_MARKER = "Output format (strictly follow, for downstream aggregation):"
 
 
-def check_plain_language_sections(text: str) -> list[str]:
-    """Return failures unless each rule sits where the lead executes it.
+def check_confirmation_section(text: str) -> list[str]:
+    """Return failures unless every confirmation rule sits in Step 1, where the lead asks.
 
-    The four questions must be in Step 1 (before the PR exists). The author's description must be in
-    the R1 prompt, after the frozen contract and before the output format: inside the contract
-    section it would read as confirmed text. Pure function, so the negative paths are testable.
+    Pure function, so the negative paths are testable on synthetic text.
     """
-    failures: list[str] = []
     step1, errs = _slice_section(text, STEP1_START, STEP1_END, "Step 1")
-    failures.extend(errs)
-    if step1 is not None:
-        failures.extend(
-            f"confirmation clause not inside Step 1: {a!r}"
-            for a in CONFIRMATION_ANCHORS
-            if a not in step1
-        )
+    if step1 is None:
+        return errs
+    return [
+        f"confirmation clause not inside Step 1: {a!r}"
+        for a in CONFIRMATION_ANCHORS
+        if a not in step1
+    ]
+
+
+def check_author_context_section(text: str) -> list[str]:
+    """Return failures unless the author's description is its own section of the R1 prompt.
+
+    It must come after the frozen contract and before the output format: inside the contract section
+    it would read as confirmed text. Pure function, so the negative paths are testable.
+    """
     prompt, errs = _slice_section(text, R1_PROMPT_START, R1_PROMPT_END, "R1 prompt")
-    failures.extend(errs)
-    if prompt is not None:
-        order = [
-            prompt.find(m)
-            for m in (FROZEN_CONTRACT_HEADING, AUTHOR_CONTEXT_HEADING, OUTPUT_FORMAT_MARKER)
-        ]
-        if -1 in order or order != sorted(order):
-            failures.append(
-                "R1 prompt order is not: frozen contract, author's description, output format"
-            )
-            return failures
-        window = prompt[order[1] : order[2]]
-        failures.extend(
-            f"author-context clause not inside its R1 prompt section: {a!r}"
-            for a in AUTHOR_CONTEXT_ANCHORS
-            if a not in window
-        )
-    return failures
+    if prompt is None:
+        return errs
+    order = [
+        prompt.find(m)
+        for m in (FROZEN_CONTRACT_HEADING, AUTHOR_CONTEXT_HEADING, OUTPUT_FORMAT_MARKER)
+    ]
+    if -1 in order or order != sorted(order):
+        return ["R1 prompt order is not: frozen contract, author's description, output format"]
+    window = prompt[order[1] : order[2]]
+    return [
+        f"author-context clause not inside its R1 prompt section: {a!r}"
+        for a in AUTHOR_CONTEXT_ANCHORS
+        if a not in window
+    ]
 
 
 def read_skill_md(path: Path = SKILL_MD) -> str:
@@ -518,18 +519,30 @@ def test_prc_dt_008_preflight_sits_between_template_and_drafting():
     assert check_preflight_snapshot(text) == []
 
 
-def test_prc_dt_009_plain_language_rules_sit_where_the_lead_executes_them():
+def test_prc_dt_009_confirmation_rules_sit_in_step_1():
     """
     spec: pr-review-contract#confirmation-shows-the-contract-sentences
-    spec: pr-review-contract#author-description-is-unverified-context
     tc: PRC-DT-009
     """
-    assert check_plain_language_sections(read_skill_md()) == []
+    assert check_confirmation_section(read_skill_md()) == []
+
+
+def test_prc_dt_012_author_description_is_its_own_r1_prompt_section():
+    """
+    spec: pr-review-contract#author-description-is-unverified-context
+    tc: PRC-DT-012
+    """
+    assert check_author_context_section(read_skill_md()) == []
 
 
 def test_prc_dt_010_pr_body_template_matches_what_the_runbook_reads():
-    """PRC-DT-010: the R1 prompt names two template sections, and the contract comes last.
-    Renaming a heading in only one of the two files would silently give reviewers no context."""
+    """
+    spec: pr-review-contract#author-description-is-unverified-context
+    tc: PRC-DT-010
+
+    The R1 prompt names two template sections, and the contract comes last. Renaming a heading in
+    only one of the two files would silently give reviewers no context.
+    """
     skill = read_skill_md()
     template = read_skill_md(PR_BODY_TEMPLATE)
     assert "prompts/pr-body-template.md" in skill
@@ -745,16 +758,23 @@ def test_prc_eg_013_preflight_snapshot_missing_paragraph_fails_loud():
 
 
 def test_prc_eg_014_misplaced_plain_language_rules_fail():
-    """PRC-EG-014: negative controls on the real file. Each mutant keeps every anchor somewhere in
-    the document, so only the position check can see it."""
+    """
+    spec: pr-review-contract#confirmation-shows-the-contract-sentences
+    spec: pr-review-contract#author-description-is-unverified-context
+    tc: PRC-EG-014
+
+    Negative controls on the real file. Each mutant keeps every anchor somewhere in the document, so
+    only the position checks can see it.
+    """
     text = read_skill_md()
-    assert check_plain_language_sections(text) == []
+    assert check_confirmation_section(text) == []
+    assert check_author_context_section(text) == []
 
     for anchor in CONFIRMATION_ANCHORS:
         assert text.count(anchor) == 1, f"expected exactly one {anchor!r}"
         mutant = text.replace(anchor, "") + f"\n{anchor}\n"
         assert check_convergence_contract(mutant) == [], "anchors alone cannot see this mutant"
-        assert check_plain_language_sections(mutant) == [
+        assert check_confirmation_section(mutant) == [
             f"confirmation clause not inside Step 1: {anchor!r}"
         ]
 
@@ -762,7 +782,7 @@ def test_prc_eg_014_misplaced_plain_language_rules_fail():
         assert text.count(anchor) == 1, f"expected exactly one {anchor!r}"
         mutant = text.replace(anchor, "") + f"\n{anchor}\n"
         assert check_convergence_contract(mutant) == [], "anchors alone cannot see this mutant"
-        assert check_plain_language_sections(mutant) == [
+        assert check_author_context_section(mutant) == [
             f"author-context clause not inside its R1 prompt section: {anchor!r}"
         ]
 
@@ -771,16 +791,23 @@ def test_prc_eg_014_misplaced_plain_language_rules_fail():
     swapped = text.replace(AUTHOR_CONTEXT_HEADING, "").replace(
         FROZEN_CONTRACT_HEADING, f"{AUTHOR_CONTEXT_HEADING}\n{FROZEN_CONTRACT_HEADING}"
     )
-    assert check_plain_language_sections(swapped) == [
+    assert check_author_context_section(swapped) == [
         "R1 prompt order is not: frozen contract, author's description, output format"
     ]
 
 
 def test_prc_eg_015_missing_section_markers_fail_loud():
-    """PRC-EG-015: an empty document reports the absent markers, never a vacuous pass."""
-    failures = check_plain_language_sections("")
-    assert any("Step 1 section marker absent" in f for f in failures), failures
-    assert any("R1 prompt section marker absent" in f for f in failures), failures
+    """
+    spec: pr-review-contract#confirmation-shows-the-contract-sentences
+    spec: pr-review-contract#author-description-is-unverified-context
+    tc: PRC-EG-015
+
+    An empty document reports the absent markers, never a vacuous pass.
+    """
+    step1 = check_confirmation_section("")
+    prompt = check_author_context_section("")
+    assert any("Step 1 section marker absent" in f for f in step1), step1
+    assert any("R1 prompt section marker absent" in f for f in prompt), prompt
 
 
 # --------------------------------------------------------------------------- smoke (SMK)
@@ -792,7 +819,8 @@ def test_smk_001_suite_passes_against_real_skill_md():
     assert check_convergence_contract(text) == []
     assert check_preflight_position(text) == []
     assert check_preflight_snapshot(text) == []
-    assert check_plain_language_sections(text) == []
+    assert check_confirmation_section(text) == []
+    assert check_author_context_section(text) == []
 
 
 def test_gdri_eg_001_real_skill_deferral_anchors_kill_mutants():
@@ -860,7 +888,8 @@ if __name__ == "__main__":
         check_convergence_contract(skill_text)
         + check_preflight_position(skill_text)
         + check_preflight_snapshot(skill_text)
-        + check_plain_language_sections(skill_text)
+        + check_confirmation_section(skill_text)
+        + check_author_context_section(skill_text)
     )
     if problems:
         for p in problems:
