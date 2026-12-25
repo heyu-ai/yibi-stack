@@ -11,6 +11,8 @@
 - 加入 R2 activation gate：R1 只有在存在 evidenced blocking finding、blocking severity 爭議或 reviewer 對 blocking consequence 有衝突時才進入 cross-debate；否則直接結束 mob debate。
 - 擴充 convergence contract checker 與測試，防止「全員 LGTM／NIT 也要 LGTM」等義規則重新出現，並驗證 Review Contract 與 conditional R2 的必要錨點。
 
+- （後續補充）合約內容改用白話，確認時只問四件事並引用合約原句；R1 prompt 附上作者寫的問題與修法，標明未經查證。
+
 ## Capabilities
 
 ### New Capabilities
@@ -27,6 +29,8 @@
 - Affected code:
   - Modified: `plugins/dev-cycle/skills/pr-cycle-deep/SKILL.md`
   - Modified: `plugins/dev-cycle/skills/pr-cycle-deep/scripts/tests/test_convergence_contract.py`
+  - Modified: `plugins/dev-cycle/skills/mob-code-review-only/SKILL.md`（只加一條：不附作者說明）
+  - New: `plugins/dev-cycle/skills/pr-cycle-deep/prompts/pr-body-template.md`
   - New: `openspec/changes/add-pr-review-contract/specs/pr-review-contract/spec.md`
   - New: `openspec/changes/add-pr-review-contract/design.md`
   - New: `openspec/changes/add-pr-review-contract/tasks.md`

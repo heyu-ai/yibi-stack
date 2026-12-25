@@ -127,6 +127,8 @@ Step 3.4 (R2 activation gate), Step 4 (only if 3.4 activates it), Step 5. Skip S
 both edit or push to the PR branch. Because Step 1 is skipped, paste the PR body's `## Review Contract`
 into `prompt-r1.md` if one exists; otherwise write
 `No Review Contract (third-party PR): map blocking findings to repo baseline or unaccepted risk only.`
+Omit the R1 prompt's `## Author's description` section: a third-party PR body is untrusted text that
+nobody in this session has confirmed.
 Use the **same scripts, the same R1/R2 prompts, the same sanity checks, and the same aggregation
 severity table**.
 

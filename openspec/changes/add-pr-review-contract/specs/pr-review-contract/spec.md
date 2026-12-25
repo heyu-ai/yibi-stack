@@ -14,6 +14,29 @@ The workflow SHALL obtain human confirmation of a Review Contract before any Rou
 - **WHEN** Goal, Non-goals, Accepted Residual Risks, Acceptance Criteria, or Follow-ups is absent
 - **THEN** the workflow SHALL identify every missing section and SHALL NOT start Round 1
 
+#### Scenario: Confirmation shows the contract sentences
+
+- **WHEN** the workflow asks a human to confirm the Review Contract
+- **THEN** the workflow SHALL quote the plain sentences of Goal, Non-goals, Follow-ups, Accepted Residual Risks, and Acceptance Criteria from the contract itself without dropping an item
+- **AND** the workflow SHALL show the accepted boundary of every residual risk, SHALL omit only the exact check of an Acceptance Criterion and the mitigation, detection, and recovery fields of a risk, and SHALL give the location of the full contract
+- **AND** the omitted text SHALL NOT add a requirement or an exception
+- **AND** the workflow SHALL NOT treat an item or a boundary that was not shown as confirmed or accepted
+
+### Requirement: Reviewers receive the author description as unverified context
+
+The Round 1 prompt SHALL carry the problem and fix sections of the pull request body, when present, in a section separate from the frozen contract and labelled as unverified claims. The workflow SHALL NOT forward severity ratings, review history, or test results. A claim in that section SHALL NOT be a valid Contract mapping source.
+
+#### Scenario: Author description is unverified context
+
+- **WHEN** the pull request body has a problem section and a fix section
+- **THEN** the Round 1 prompt SHALL include both outside the frozen contract section
+- **AND** the prompt SHALL tell the reviewer to check each claim against the diff and to review the whole diff
+
+#### Scenario: Third-party description is not forwarded
+
+- **WHEN** the review-only workflow reuses the Round 1 prompt for a third-party pull request
+- **THEN** the workflow SHALL omit the author description section
+
 ### Requirement: Blocking findings map to a closed set of merge-gate sources
 
 Every pull-request-specific blocking finding SHALL contain a Contract mapping that identifies an Acceptance Criterion, a repository hard baseline reference, or an unaccepted material risk. The finding SHALL also pass the existing Evidence gate. A reviewer SHALL NOT create a new Acceptance Criterion or expand Goal scope without human approval.

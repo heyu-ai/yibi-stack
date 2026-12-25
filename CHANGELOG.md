@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `pr-cycle-deep` 改用白話跟使用者確認 PR 範圍：只問做完會怎樣、這次不做、要接受的風險、怎樣算做完，內容直接引用 Review Contract 原句。新增給人看的 PR 說明範本；R1 reviewer 另外收到作者寫的問題與修法，並註明是未經查證的說法。
 - harness plugin 的 Bash hook 只保留兩項檢查：`rg 'a\|b'`（靜默回傳空結果）與零寬字元（肉眼看不到）。移除其餘格式檢查與 `bash-smart-fix.py`，因為被擋的指令都能正常執行；SessionStart 注入的規則縮成五條事實。repo 內 `.claude/hooks/` 的副本不變，`lint_skill_bash.py` 仍以它檢查出貨的 skill。
 
 ### Fixed

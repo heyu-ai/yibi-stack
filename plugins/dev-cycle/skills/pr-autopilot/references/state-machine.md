@@ -121,7 +121,7 @@ PREFLIGHT 查到 PR 已 merge -> MERGED（merged_mid_review=false）
 | D2 | follow-up issue 在 Step 10b，merge 確認後立刻建立，早於 `/pr-retro` | `RETRO_WRITTEN` → `FOLLOWUPS_FILED` | 照指定順序。兩者互不依賴（issue 只需 merge commit SHA），順序可互換 |
 | D3 | `gh pr merge` 被 `protect-push` 擋，人類以 `! gh pr merge` 執行 | MERGE_APPROVAL → MERGED | runner 的 subprocess **不會經過 PreToolUse hook**，若由它執行 merge 會繞過 `protect-push`。預設 `ManualMerger`：只印指令並觀察 |
 | D4 | 人類 `ship` 在 Step 8，**早於** CI（Step 9）與 version bump 確認 | 單一 `MERGE_APPROVAL` | 合併成一筆核准，payload 必含 version bump 決定；`ship` 的 head 綁定語意保留 |
-| D5 | Review Contract 建 PR 前需人類確認（SKILL.md:277-290） | 核准清單未列 | 保留為第五種核准 `review_contract`（綁 PR body 的 sha256） |
+| D5 | Review Contract 建 PR 前需人類確認（pr-cycle-deep SKILL.md Step 1） | 核准清單未列 | 保留為第五種核准 `review_contract`（綁 PR body 的 sha256） |
 | D6 | pass 2 之後的修正 head 需 `human-review` 人類看過 diff（SKILL.md:1603-1624） | 未列 | 保留為核准 `human_review`（綁 `reviewed_head..head`） |
 | D7 | Step 11 Spectra archive／Jira sync（SKILL.md:1871-1953）為選用 | 不在 13 phase | **不納入**；FOLLOWUPS_FILED 之後由 pr-cycle-deep lead 自行處理 |
 | D8 | Step 1.5（pre-review check）、1.6（事實掃描）、1.7（red-first）是 lead 在派出 reviewer 前的步驟 | `REVIEW_ROUND_N` 內沒有對應 | **不重新實作**：它們依賴 repo 提供的 checker 與 LLM 判斷。由 lead 在派出 reviewer 之前完成；`--reviewer-cmd` 注入的指令只負責產出結果檔 |

@@ -13,3 +13,8 @@
 - [x] 3.1 交付「LGTM depends on contract compliance and the blocking set」與設計決策「Aggregator 的 blocking set 是唯一 LGTM gate」：移除 frontmatter／convergence 的 unanimous voice veto，只有 non-blocking finding 的 `NEEDS_CHANGES` 不阻止前進；以 forbidden mutation tests 與真實 SKILL.md checker 驗證。
 - [x] 3.2 交付設計決策「Cross-debate R2 使用 activation gate」：所有 voice 仍跑 R1，只有 candidate blocker 或 blocking disagreement 才跑 R2，clean R1 明確輸出 skip 訊息；以 conditional-R2 mutation test 與人工檢查 R1→gate→R2/aggregate 兩條路徑驗證。
 - [x] 3.3 依 Implementation Contract「Acceptance and verification」執行指定 pytest、`spectra analyze add-pr-review-contract`、`spectra validate add-pr-review-contract` 與 1220 行預算檢查，並確認「Scope boundaries」只修改 deep skill、checker/tests 與本 change artifacts；所有命令成功且 `git diff --name-only` 無 scope 外檔案才完成。
+
+## 4. 白話確認與作者說明（後續補充）
+
+- [x] 4.1 交付「Deep review requires a confirmed Review Contract」的 `confirmation-shows-the-contract-sentences`：合約內容改用白話，確認時以四項格式引用合約原句；以 PRC-DT-009、PRC-EG-014 驗證。
+- [x] 4.2 交付「Reviewers receive the author description as unverified context」：R1 prompt 新增作者說明段落、新增 PR 說明範本，`/mob-code-review-only` 明文略過；以 PRC-DT-009～011、PRC-EG-014 驗證。
