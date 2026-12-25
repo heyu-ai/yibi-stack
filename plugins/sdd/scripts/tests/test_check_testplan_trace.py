@@ -204,6 +204,8 @@ class TestParseTestplan:
             ("Scenario slug / AC", "Misspelled-Slug"),
             ("Scenario slug / AC", "AC-001-1typo"),
             ("Scenario slug / AC", "OQ-4-extra"),
+            ("Scenario slug / AC", "AC-００１-１"),
+            ("Scenario slug / AC", "OQ-４"),
             ("Scenario slug / AC", "AC-001-1 Misspelled-Slug"),
             ("Scenario slug / AC", "AC-001-1 / other-slug"),
             ("Scenario slug / AC", "AC-001-1 (note) extra"),

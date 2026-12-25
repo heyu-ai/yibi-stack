@@ -172,7 +172,7 @@ uv run python plugins/sdd/scripts/check_testplan_trace.py --report
 | `unparsable` | A legacy testplan has no parsable TC table (WARN only) |
 
 `Scenario slug / AC` 混合欄以逗號／分號（半形或全形）及 `/` 分隔，括號內不切分。
-完整的 AC／OQ 編號可以附半形或全形括號註記；括號內一律是說明，不當成 scenario。
+AC／OQ 編號使用 ASCII 數字，可以附半形或全形括號註記；括號內一律是說明，不當成 scenario。
 只映射到 AC／OQ 的 TC 不評估 scenario mismatch，但 `auto` TC 沒有測試仍報 `missing`。
 參照後的非括號文字、錯誤 slug 與不平衡括號保留為可見的 mismatch，不靠丟掉儲存格放行。
 同一個 TC 分列對應多個 scenario 時，映射會累積，不由後列覆蓋。

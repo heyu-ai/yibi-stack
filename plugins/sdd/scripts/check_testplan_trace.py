@@ -44,7 +44,7 @@ _MANUAL_ITEM_RE = re.compile(r"^\s*-\s+\[(?P<mark>[ xX])\]\s+(?P<id>MV-\d+)\b(?P
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 _CHECKBOX_RE = re.compile(r"^\s*-\s+\[(?P<mark>[ xX])\]", re.MULTILINE)
 _SLUG_CELL_RE = re.compile(r"scenario\s*slug", re.IGNORECASE)
-_AC_REFERENCE_RE = re.compile(r"(?:AC|OQ)-\d+(?:-\d+)*")
+_AC_REFERENCE_RE = re.compile(r"(?:AC|OQ)-[0-9]+(?:-[0-9]+)*")
 _TC_CELL_RE = re.compile(r"^TC-ID", re.IGNORECASE)
 
 KIND_AUTO = "auto"
