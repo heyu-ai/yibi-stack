@@ -35,7 +35,8 @@ from pathlib import Path
 _TC_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b")
 _TC_LINE_RE = re.compile(r"^\s*tc:\s*(?P<ids>.+?)\s*$")
 _SPEC_LINE_RE = re.compile(
-    r"(?<![A-Za-z])spec:\s+[A-Za-z0-9][A-Za-z0-9-]*#(?P<slug>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)"
+    r"(?<![A-Za-z])spec:\s+[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9][A-Za-z0-9-]*)*"
+    r"#(?P<slug>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)"
 )
 _ENFORCED_RE = re.compile(r"^(?:>\s*)?trace:\s*enforced\s*$", re.MULTILINE)
 _MANUAL_HEADING_RE = re.compile(r"^##\s+Manual Verification\s*$")
@@ -43,6 +44,7 @@ _MANUAL_ITEM_RE = re.compile(r"^\s*-\s+\[(?P<mark>[ xX])\]\s+(?P<id>MV-\d+)\b(?P
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 _CHECKBOX_RE = re.compile(r"^\s*-\s+\[(?P<mark>[ xX])\]", re.MULTILINE)
 _SLUG_CELL_RE = re.compile(r"scenario\s*slug", re.IGNORECASE)
+_AC_REFERENCE_RE = re.compile(r"(?:AC|OQ)-\d")
 _TC_CELL_RE = re.compile(r"^TC-ID", re.IGNORECASE)
 
 KIND_AUTO = "auto"
@@ -298,14 +300,22 @@ def parse_testplan(text: str) -> Testplan:
         slug_idx = _col(header, _SLUG_CELL_RE)
         tc_idx = _col(header, _TC_CELL_RE)
         if slug_idx is not None and tc_idx is not None:
+            mixed_ac = re.search(r"/\s*AC\b", header[slug_idx], re.IGNORECASE) is not None
             for row in rows:
                 if max(slug_idx, tc_idx) >= len(row):
                     continue
-                slug = row[slug_idx].strip().strip("`")
-                if not slug or slug in {"-", "—"}:
+                # 只排除混合欄明確的 AC／OQ 參照；其他值仍保留，避免錯寫 slug 被靜默放行。
+                slugs = {
+                    slug
+                    for part in re.split(r"[,，;；]", row[slug_idx])
+                    if (slug := part.strip().strip("`").strip())
+                    and slug not in {"-", "—"}
+                    and not (mixed_ac and _AC_REFERENCE_RE.match(slug))
+                }
+                if not slugs:
                     continue
                 for tc_id in _TC_ID_RE.findall(row[tc_idx]):
-                    plan.tc_slugs.setdefault(tc_id, set()).add(slug)
+                    plan.tc_slugs.setdefault(tc_id, set()).update(slugs)
 
     in_manual = False
     for line in lines:
