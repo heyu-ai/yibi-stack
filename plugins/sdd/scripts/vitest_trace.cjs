@@ -181,7 +181,7 @@ function bindingsFor(file, root) {
         const line = raw.replace(/^\s*\* ?/, '').trim();
         const tc = /^tc:\s*(.+)$/.exec(line);
         if (tc) tcIds.push(...(tc[1].match(/\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b/g) || []));
-        for (const spec of line.matchAll(/(?<![A-Za-z])spec:\s+[A-Za-z0-9][A-Za-z0-9-]*#([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)/g)) specSlugs.push(spec[1]);
+        for (const spec of line.matchAll(/(?<![A-Za-z])spec:\s+[A-Za-z0-9][A-Za-z0-9-]*(?:\/[A-Za-z0-9][A-Za-z0-9-]*)*#([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)/g)) specSlugs.push(spec[1]);
       }
     }
     return { tc_ids: tcIds, spec_slugs: specSlugs };

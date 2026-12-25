@@ -35,7 +35,8 @@ from pathlib import Path
 _TC_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+\b")
 _TC_LINE_RE = re.compile(r"^\s*tc:\s*(?P<ids>.+?)\s*$")
 _SPEC_LINE_RE = re.compile(
-    r"(?<![A-Za-z])spec:\s+[A-Za-z0-9][A-Za-z0-9-]*#(?P<slug>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)"
+    r"(?<![A-Za-z])spec:\s+[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9][A-Za-z0-9-]*)*"
+    r"#(?P<slug>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)"
 )
 _ENFORCED_RE = re.compile(r"^(?:>\s*)?trace:\s*enforced\s*$", re.MULTILINE)
 _MANUAL_HEADING_RE = re.compile(r"^##\s+Manual Verification\s*$")
@@ -43,6 +44,7 @@ _MANUAL_ITEM_RE = re.compile(r"^\s*-\s+\[(?P<mark>[ xX])\]\s+(?P<id>MV-\d+)\b(?P
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 _CHECKBOX_RE = re.compile(r"^\s*-\s+\[(?P<mark>[ xX])\]", re.MULTILINE)
 _SLUG_CELL_RE = re.compile(r"scenario\s*slug", re.IGNORECASE)
+_AC_REFERENCE_RE = re.compile(r"(?:AC|OQ)-[0-9]+(?:-[0-9]+)*")
 _TC_CELL_RE = re.compile(r"^TC-ID", re.IGNORECASE)
 
 KIND_AUTO = "auto"
@@ -237,6 +239,47 @@ def _is_separator(cells: list[str]) -> bool:
     return bool(cells) and all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c)
 
 
+def _split_scenario_cell(cell: str, *, mixed_ac: bool) -> list[tuple[str, str]] | None:
+    """回傳各段原文與括號外文字；不平衡時不推定任何內容是合法參照。"""
+    separators = ",，;；/" if mixed_ac else ",，;；"
+    parts: list[tuple[str, str]] = []
+    closing: list[str] = []
+    start = outside_start = 0
+    outside: list[str] | None = None
+    for index, character in enumerate(cell):
+        if character in "(（":
+            if not closing:
+                if outside is None:
+                    outside = []
+                outside.append(cell[outside_start:index])
+            closing.append(")" if character == "(" else "）")
+        elif character in ")）":
+            if not closing or closing.pop() != character:
+                return None
+            if not closing:
+                outside_start = index + 1
+        elif not closing and character in separators:
+            raw = cell[start:index]
+            if outside is None:
+                bare = raw
+            else:
+                outside.append(cell[outside_start:index])
+                bare = " ".join(outside)
+            parts.append((raw, bare))
+            start = outside_start = index + 1
+            outside = None
+    if closing:
+        return None
+    raw = cell[start:]
+    if outside is None:
+        bare = raw
+    else:
+        outside.append(cell[outside_start:])
+        bare = " ".join(outside)
+    parts.append((raw, bare))
+    return parts
+
+
 def _iter_tables(lines: list[str]) -> list[tuple[list[str], list[list[str]]]]:
     """回傳所有 markdown 表格的 (header, rows)。"""
     tables: list[tuple[list[str], list[list[str]]]] = []
@@ -298,14 +341,30 @@ def parse_testplan(text: str) -> Testplan:
         slug_idx = _col(header, _SLUG_CELL_RE)
         tc_idx = _col(header, _TC_CELL_RE)
         if slug_idx is not None and tc_idx is not None:
+            mixed_ac = re.search(r"/\s*AC\b", header[slug_idx], re.IGNORECASE) is not None
             for row in rows:
                 if max(slug_idx, tc_idx) >= len(row):
                     continue
-                slug = row[slug_idx].strip().strip("`")
-                if not slug or slug in {"-", "—"}:
+                # 必須整段是參照才排除；不能把 AC 後面的有效 slug 或錯字一起吞掉。
+                parts = _split_scenario_cell(row[slug_idx], mixed_ac=mixed_ac)
+                if parts is None:
+                    slugs = {row[slug_idx].strip().strip("`").strip()}
+                else:
+                    slugs = {
+                        slug
+                        for part, bare in parts
+                        if (slug := part.strip().strip("`").strip())
+                        and slug not in {"-", "—"}
+                        and not (
+                            mixed_ac
+                            and _AC_REFERENCE_RE.match(slug)
+                            and _AC_REFERENCE_RE.fullmatch(bare.strip().strip("`").strip())
+                        )
+                    }
+                if not slugs:
                     continue
                 for tc_id in _TC_ID_RE.findall(row[tc_idx]):
-                    plan.tc_slugs.setdefault(tc_id, set()).add(slug)
+                    plan.tc_slugs.setdefault(tc_id, set()).update(slugs)
 
     in_manual = False
     for line in lines:

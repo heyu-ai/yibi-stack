@@ -57,6 +57,41 @@ TESTPLAN_LEGACY = """\
 
 
 class TestParseBindings:
+    @pytest.mark.parametrize(
+        "capability",
+        ["login", "E16-story-engine/F056-story-lab-workbench", "group/subgroup/login"],
+    )
+    def test_nested_capability_retains_spec_binding(self, tmp_path: Path, capability: str) -> None:
+        """合法完整 capability 路徑不能被誤報為沒有 spec。"""
+        path = _write(
+            tmp_path,
+            "tests/test_login.py",
+            f'def test_login():\n    """spec: {capability}#require-password\n'
+            '    tc: LOGIN-VL-001\n    """\n',
+        )
+        plan = _plan({"LOGIN-VL-001": "auto"}, {"LOGIN-VL-001": {"require-password"}})
+        assert (
+            check_trace([_change("login", plan)], {}, parse_bindings(path, tmp_path), strict=True)
+            == []
+        )
+
+    @pytest.mark.parametrize("capability", ["/login", "group//login", "group/"])
+    def test_malformed_capability_does_not_hide_missing_spec(
+        self, tmp_path: Path, capability: str
+    ) -> None:
+        """空路徑段仍不合法，不能把真正缺少 spec 的錯誤放行。"""
+        path = _write(
+            tmp_path,
+            "tests/test_login.py",
+            f'def test_login():\n    """spec: {capability}#require-password\n'
+            '    tc: LOGIN-VL-001\n    """\n',
+        )
+        plan = _plan({"LOGIN-VL-001": "auto"}, {"LOGIN-VL-001": {"require-password"}})
+        findings = check_trace(
+            [_change("login", plan)], {}, parse_bindings(path, tmp_path), strict=True
+        )
+        assert _kinds(findings) == [("mismatch", "LOGIN-VL-001", "FAIL")]
+
     def test_tpt_vl_001_docstring_line_binds_every_listed_id(self, tmp_path: Path) -> None:
         """TPT-VL-001: `tc: A, B` in a test docstring binds both IDs."""
         path = _write(
@@ -112,6 +147,133 @@ class TestParseBindings:
 
 
 class TestParseTestplan:
+    @pytest.mark.parametrize(
+        "references",
+        [
+            "AC-001-1；AC-001-2",
+            "AC-001-1 / AC-001-2",
+            "OQ-4（舊版本）",
+            "OQ-4（舊版本, 保留相容）",
+            "OQ-4（舊版本，保留相容）",
+            "OQ-4（舊版本; 保留相容）",
+            "OQ-4（舊版本；保留相容）",
+            "OQ-4(legacy, compatibility; retained)",
+            "OQ-4（舊版本 (compatibility, retained)；仍有效）",
+            "OQ-4(legacy (compatible, retained); note)",
+            "AC-001-1（第一段） (second note)",
+            "AC-001-1（require-password, reject-empty）",
+        ],
+    )
+    def test_ac_only_mapping_does_not_require_an_invented_scenario(self, references: str) -> None:
+        """AC-only 的 TC 保留 auto 綁定要求，但不憑 AC 編號杜撰 scenario。"""
+        text = (
+            TESTPLAN_WITH_KIND
+            + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
+            + f"| {references} | LOGIN-VL-001 |\n"
+        )
+        plan = parse_testplan(text)
+        change = _change("login", plan)
+        binding = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), ())
+        assert check_trace([change], {}, [binding], strict=True) == []
+        assert _kinds(check_trace([change], {}, [], strict=True)) == [
+            ("missing", "LOGIN-VL-001", "FAIL")
+        ]
+
+    @pytest.mark.parametrize("separator", [",", "，", ";", "；", "/"])
+    def test_mixed_mapping_keeps_every_real_slug(self, separator: str) -> None:
+        """混合欄中的兩個 scenario 都有效，AC 編號不能成為通過 mismatch 的替代值。"""
+        text = (
+            TESTPLAN_WITH_KIND
+            + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
+            + f"| `require-password`{separator} `reject-empty`{separator} AC-001-1 "
+            "| LOGIN-VL-001 |\n"
+        )
+        plan = parse_testplan(text)
+        for slug in ("require-password", "reject-empty"):
+            binding = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), (slug,))
+            assert check_trace([_change("login", plan)], {}, [binding], strict=True) == []
+        unrelated = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), ("other",))
+        assert _kinds(check_trace([_change("login", plan)], {}, [unrelated], strict=True)) == [
+            ("mismatch", "LOGIN-VL-001", "FAIL")
+        ]
+
+    @pytest.mark.parametrize(
+        ("heading", "cell"),
+        [
+            ("Scenario slug", "AC-001-1"),
+            ("Scenario slug / AC", "Misspelled-Slug"),
+            ("Scenario slug / AC", "AC-001-1typo"),
+            ("Scenario slug / AC", "OQ-4-extra"),
+            ("Scenario slug / AC", "AC-００１-１"),
+            ("Scenario slug / AC", "OQ-４"),
+            ("Scenario slug / AC", "AC-001-1 Misspelled-Slug"),
+            ("Scenario slug / AC", "AC-001-1 / other-slug"),
+            ("Scenario slug / AC", "AC-001-1 (note) extra"),
+            ("Scenario slug / AC", "AC-001-1 (note) require-password (note)"),
+            ("Scenario slug / AC", "AC-00(note)1"),
+            ("Scenario slug / AC", "(note) AC-001-1"),
+            ("Scenario slug / AC", "AC-001-1（note, require-password"),
+            ("Scenario slug / AC", "AC-001-1(note） / require-password"),
+            ("Scenario slug / AC", "AC-001-1) / require-password"),
+        ],
+    )
+    def test_non_metadata_slug_values_are_not_silently_discarded(
+        self, heading: str, cell: str
+    ) -> None:
+        """純 slug 欄的 AC 值或未知拼字仍產生 mismatch，不可因解析修復而消失。"""
+        text = (
+            TESTPLAN_WITH_KIND
+            + f"\n| {heading} | TC-ID |\n|---|---|\n"
+            + f"| {cell} | LOGIN-VL-001 |\n"
+        )
+        plan = parse_testplan(text)
+        binding = Binding(
+            "tests/test_login.py::test_login", ("LOGIN-VL-001",), ("require-password",)
+        )
+        assert _kinds(check_trace([_change("login", plan)], {}, [binding], strict=True)) == [
+            ("mismatch", "LOGIN-VL-001", "FAIL")
+        ]
+
+    @pytest.mark.parametrize(
+        "cell",
+        [
+            "AC-001-1 / `require-password`",
+            "`require-password` / AC-001-1",
+            "OQ-4（舊版本，保留相容） / require-password",
+            "AC-001-1 (note, retained); require-password",
+        ],
+    )
+    def test_reference_never_consumes_following_scenario(self, cell: str) -> None:
+        """合法的 slug 能通過；錯誤或缺少 spec 都仍回報 mismatch。"""
+        plan = parse_testplan(
+            TESTPLAN_WITH_KIND
+            + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
+            + f"| {cell} | LOGIN-VL-001 |\n"
+        )
+        for slugs, expected in [
+            (("require-password",), []),
+            (("other",), [("mismatch", "LOGIN-VL-001", "FAIL")]),
+            ((), [("mismatch", "LOGIN-VL-001", "FAIL")]),
+        ]:
+            binding = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), slugs)
+            assert (
+                _kinds(check_trace([_change("login", plan)], {}, [binding], strict=True))
+                == expected
+            )
+
+    def test_repeated_tc_rows_accumulate_scenarios(self) -> None:
+        """後列與 AC-only 列不能抹掉同一 TC 在前列的 scenario。"""
+        plan = parse_testplan(
+            TESTPLAN_WITH_KIND
+            + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
+            + "| require-password | LOGIN-VL-001 |\n"
+            + "| reject-empty | LOGIN-VL-001 |\n"
+            + "| AC-001-1 | LOGIN-VL-001 |\n"
+        )
+        for slug in ("require-password", "reject-empty"):
+            binding = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), (slug,))
+            assert check_trace([_change("login", plan)], {}, [binding], strict=True) == []
+
     def test_tpt_dt_001_kind_column_classifies(self) -> None:
         """TPT-DT-001: the Kind column yields auto / manual per TC."""
         plan = parse_testplan(TESTPLAN_WITH_KIND)

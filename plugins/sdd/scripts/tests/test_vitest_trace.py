@@ -44,6 +44,40 @@ def _bindings(root: Path, files: list[Path]) -> list[dict[str, object]]:
     return json.loads(result.stdout)
 
 
+@pytest.mark.parametrize(
+    ("capability", "slugs"),
+    [
+        ("login", ["require-password"]),
+        ("E16-story-engine/F056-story-lab-workbench", ["require-password"]),
+        ("group/subgroup/login", ["require-password"]),
+        ("/login", []),
+        ("group//login", []),
+        ("group/", []),
+    ],
+)
+def test_capability_path_has_same_grammar_as_python(
+    tmp_path: Path, capability: str, slugs: list[str]
+) -> None:
+    """完整 capability 路徑可綁定，空段不可被截短成合法路徑。"""
+    source = _source(
+        tmp_path,
+        "tests/login.test.ts",
+        "import { test } from 'vitest';\n"
+        "test('login', () => {\n"
+        "  // tc: LOGIN-VL-001\n"
+        f"  // spec: {capability}#require-password\n"
+        "  throw new Error('must not execute');\n"
+        "});\n",
+    )
+    assert _bindings(tmp_path, [source]) == [
+        {
+            "nodeid": "tests/login.test.ts::login@2",
+            "tc_ids": ["LOGIN-VL-001"],
+            "spec_slugs": slugs,
+        }
+    ]
+
+
 def test_alias_each_nested_describe_and_all_markers(tmp_path: Path) -> None:
     source = _source(
         tmp_path,
