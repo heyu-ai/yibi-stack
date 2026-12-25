@@ -24,7 +24,8 @@ Test Purpose 都帶前綴，讀者不得把 doc-contract 的 PASS 誤讀為行�
 
 ### 本 change 相對前身（`bound-review-loop-with-evidence-gate`）新增了什麼
 
-本 change 只**新增 3 個 parametrized 測試**（`PRC-DT-005/006/007`）與一批新的
+本 change **新增 3 個 parametrized 測試**（`PRC-DT-005/006/007`）、後續補充的 11 個測試
+（`PRC-DT-009～013`、`PRC-EG-014～019`）與一批新的
 `REQUIRED_ANCHORS`（Review Contract 六個標題：`## Review Contract` wrapper + 5 段 + 契約決策錨點）、`FORBIDDEN_STRINGS`
 （舊的「全員 LGTM／強制 R2」措辭）。`PRC-VL-*` / `PRC-EG-*` / `PRC-DT-001~004` / `SMK-*`
 沿用前身，但因錨點清單擴充，`PRC-DT-001`（齊備通過）與 `PRC-EG-006`（逐一錨點 mutation）
@@ -46,6 +47,11 @@ Test Purpose 都帶前綴，讀者不得把 doc-contract 的 PASS 誤讀為行�
 |--------------|---------|-----------|---------|-------|
 | `complete-contract-starts-review` | △ partial | DT | PRC-DT-005 | 錨點在場（六個標題）為機械層；「凍結後啟動 R1」為執行期行為，不可測 |
 | `missing-contract-section-blocks-reviewer-launch` | ✓ | DT / RB | PRC-DT-005, PRC-EG-006 | 移除任一標題錨點使檢查器變紅。**真實檔案** coverage 來自 EG-006（對真實 SKILL.md mutation）與 SMK-001；DT-005 為 `[mech]`，只對合成 fixture 斷言 |
+| `confirmation-shows-the-contract-sentences` | △ partial | DT / RB | PRC-DT-009, PRC-EG-006, PRC-EG-014, PRC-EG-018 | 機械層只證明規則寫在 Step 1，而且整段文字沒有被改過；lead 實際問出來的句子好不好懂，pytest 不可證 |
+| `author-description-is-unverified-context` | △ partial | DT / RB | PRC-DT-012, PRC-DT-010, PRC-EG-016, PRC-EG-017, PRC-EG-018 | 機械層證明段落的位置與文字正確，且範本標題與 prompt 一致；reviewer 是否查證屬執行期 |
+| `third-party-description-is-not-forwarded` | △ partial | DT / RB | PRC-DT-011, PRC-DT-012, PRC-EG-018 | 機械層證明 `/mob-code-review-only` 與 `/pr-cycle-deep` 都寫明何時不附；lead 是否真的查了作者屬執行期 |
+| `existing-contract-is-not-published-before-confirmation` | △ partial | DT / RB | PRC-DT-009, PRC-EG-014 | 機械層證明「先確認才更新 PR」寫在 Step 1；實際順序屬執行期 |
+| `amendment-confirmation-lists-every-changed-field` | △ partial | DT / RB | PRC-DT-009, PRC-EG-014 | 同上，機械層只證明規則在場 |
 | `acceptance-criterion-violation-can-block` | △ partial | DT | PRC-DT-006 | `Contract mapping:` 錨點在場為機械層；映射到 AC 後 blocking 為執行期行為 |
 | `missing-mapping-is-non-blocking` | △ partial | DT | PRC-DT-006 | `blocking set is the sole LGTM gate` 錨點在場為機械層；實際降級為執行期行為 |
 | `repository-baseline-remains-enforceable` | △ partial | DT | PRC-DT-006 | doc 層；baseline 不可被 contract 豁免屬 lead 判斷 |
@@ -81,6 +87,17 @@ pytest **不可消除**——要收斂需 golden-transcript eval harness（見 M
 | PRC-DT-005 | [mech] Review Contract 六個標題（`## Review Contract` wrapper + 5 段）缺任一 → 檢查器變紅（對合成 fixture，非真實檔案；真實檔案由 EG-006/SMK-001 兜底） | DT | High | 純函式（`_fixture(900)` 合成字串，不讀真實 SKILL.md） | parametrize 6 個標題，各自從 fixture 移除後呼叫檢查器 | `## Review Contract`、`### Goal`、`### Non-goals`、`### Accepted Residual Risks`、`### Acceptance Criteria`、`### Follow-ups` | 每個標題移除後，失敗訊息含該標題與 `absent`；絕不 `[]` |
 | PRC-DT-006 | [mech] 契約決策錨點缺任一 → 檢查器變紅（**跨 6 個 requirement**：見 Traceability Matrix 逐錨點對照） | DT | High | 純函式（合成 fixture，不讀真實檔案） | parametrize 7 個錨點，各自移除後呼叫 | `frozen Review Contract`、`Contract mapping:`、`Accepted by:`、`blocking set is the sole LGTM gate`、`R2 skipped: no contract-blocking candidate or dispute`、`material amendment`、`editorial amendment` | 每個錨點移除後失敗並指名 + `absent` |
 | PRC-DT-007 | [mech] 舊「全員 LGTM／強制 R2」措辭出現 → 變紅 | DT | High | 純函式 | parametrize 5 個已知語意變體，各自附加到 fixture 後呼叫 | `全員 LGTM（含 actionable NIT）`、`all voices LGTM`、`All voices LGTM`、`Every active voice's latest round outputs …`、`Want to skip R2 and run only R1 \| Not allowed` | 每個變體都觸發 `forbidden string present` |
+| PRC-DT-009 | [doc] 白話確認的規則在 Step 1 | DT | High | 真實 SKILL.md | 呼叫 `check_confirmation_section` | 真實檔案 | 回傳 `[]` |
+| PRC-DT-012 | [doc] 作者說明在 R1 prompt 的合約之後、輸出格式之前，自成一段 | DT | High | 真實 SKILL.md | 呼叫 `check_author_context_section` | 真實檔案 | 回傳 `[]` |
+| PRC-DT-010 | [doc] PR 說明範本的標題與 R1 prompt 引用的名稱一致，且合約放最後 | DT | Med | 真實 SKILL.md 與 `prompts/pr-body-template.md` | 比對 `##` 標題 | `問題是什麼`、`怎麼修`、`Review Contract` | 名稱兩邊都在，最後一個標題是 `## Review Contract` |
+| PRC-DT-011 | [doc] `/mob-code-review-only` Step 3 略過作者說明 | DT | High | 真實 `mob-code-review-only/SKILL.md` | 呼叫 `check_review_only_section` | 真實檔案 | 回傳 `[]` |
+| PRC-DT-013 | [doc] Step 6 的修復 prompt 只從合約取得範圍，忽略作者說明 | DT | High | 真實 SKILL.md | 呼叫 `check_fix_prompt_section` | 真實檔案 | 回傳 `[]` |
+| PRC-EG-014 | [mech] 確認規則移到 Step 1 之前或之後 → 指名該規則 | RB | High | 真實 SKILL.md + 純函式 | 逐一搬移每個字串 | `CONFIRMATION_ANCHORS` × 前後兩側 | 失敗訊息含該字串 |
+| PRC-EG-015 | [mech] 空文件或段落標記改名 → 指名缺少什麼，不是空洞通過 | RB | Med | 純函式 | 傳入空字串、改掉起始標記 | `""`、改名後的真實檔案 | 失敗訊息含缺少的標記 |
+| PRC-EG-016 | [mech] 作者說明的規則移到合約之前、合約段內或輸出格式之後 → 指名該規則 | RB | High | 真實 SKILL.md + 純函式 | 逐一搬移每個字串 | `AUTHOR_CONTEXT_ANCHORS` × 三個位置 | 失敗訊息含該字串 |
+| PRC-EG-017 | [mech] 作者說明排在合約之前，或合約標題不見 → 變紅 | RB | High | 真實 SKILL.md + 純函式 | 對調標題、刪除標題 | 兩個突變體 | 回報順序錯誤 |
+| PRC-EG-018 | [mech] 錨點都在、意思被改掉 → 變紅 | RB | High | 真實檔案 + 純函式 | 逐一套用語意突變 | `_MEANING_MUTANTS` | 只有對應的 snapshot 不符 |
+| PRC-EG-019 | [mech] 略過作者說明的句子被刪掉 → 指名該句（避免一併更新 hash 就全綠） | RB | High | 真實檔案 + 純函式 | 逐一刪除 | `REVIEW_ONLY_ANCHORS`、`FIX_PROMPT_ANCHOR` | 失敗訊息含該句 |
 | PRC-DT-001 | [mech] 必要錨點齊備（含新增契約錨點）→ 通過 | DT | High | 純函式 | 構造含全部必要錨點、無禁字、在預算內的 fixture | 全部 `REQUIRED_ANCHORS` | 回傳 `[]` |
 | PRC-DT-002 | [mech] 必要錨點缺失 → 大聲失敗，絕不「沒東西可查」 | DT | High | 純函式 | 從 fixture 移除 `baseline..HEAD`；呼叫 | 移除該錨點 | 失敗訊息含缺失錨點與 `absent`；不得為 `[]`、不得 skip |
 | PRC-EG-006 | [mech] 對每個必要錨點做 mutation（含新增契約錨點，guard 須有能力變紅） | RB | High | 真實 SKILL.md + 純函式 | 每個必要錨點：複製真實文字、只刪該錨點、斷言檢查器現在指名它；先斷言錨點確實在場（stale 則大聲失敗） | N 個必要錨點 | N/N 突變體被殺；存活 = 該錨點實際未被檢查 |
@@ -93,7 +110,7 @@ pytest **不可消除**——要收斂需 golden-transcript eval harness（見 M
 
 ## Missing Coverage
 
-19 個 scenario slug **無一完全未覆蓋**——每個至少有一個 doc-contract 或機械 TC。但下列
+24 個 scenario slug **無一完全未覆蓋**——每個至少有一個 doc-contract 或機械 TC。但下列
 **執行期義務**目前僅由 doc 層釘住，pytest 不可證：
 
 - **contract 凍結後才啟動 R1、material amendment 重啟 full-diff R1**——`PRC-DT-005/006`（`[mech]`，
@@ -128,11 +145,16 @@ agent 遵守。
 
 ## Traceability Matrix
 
-三個帶 `spec:` docstring trace 的 TC（amplifier 傳性鉤子）：
+帶 `spec:` docstring trace 的主要 TC（amplifier 傳性鉤子；負向對照見上方 TC Table，其餘 scenario 的覆蓋見 Coverage Analysis）：
 
 | Requirement | Scenario slug | TC-ID | pytest docstring `spec:` trace |
 |----|--------------|-------|-----------------|
 | Deep review requires a confirmed Review Contract | `missing-contract-section-blocks-reviewer-launch` | PRC-DT-005 | `spec: pr-review-contract#missing-contract-section-blocks-reviewer-launch` |
+| Deep review requires a confirmed Review Contract | `confirmation-shows-the-contract-sentences` | PRC-DT-009 | `spec: pr-review-contract#confirmation-shows-the-contract-sentences` |
+| Deep review requires a confirmed Review Contract | `existing-contract-is-not-published-before-confirmation` | PRC-DT-009 | `spec: pr-review-contract#existing-contract-is-not-published-before-confirmation` |
+| Contract amendments preserve review integrity | `amendment-confirmation-lists-every-changed-field` | PRC-DT-009 | `spec: pr-review-contract#amendment-confirmation-lists-every-changed-field` |
+| Reviewers receive the author description as unverified context | `author-description-is-unverified-context` | PRC-DT-012 | `spec: pr-review-contract#author-description-is-unverified-context` |
+| Reviewers receive the author description as unverified context | `third-party-description-is-not-forwarded` | PRC-DT-011 | `spec: pr-review-contract#third-party-description-is-not-forwarded` |
 | Cross-debate Round 2 is conditional | `conditional-r2-mutation-fails` | PRC-DT-006 | `spec: pr-review-contract#conditional-r2-mutation-fails` |
 | Mechanical conformance checks protect the Review Contract | `unanimous-wording-mutation-fails` | PRC-DT-007 | `spec: pr-review-contract#unanimous-wording-mutation-fails` |
 

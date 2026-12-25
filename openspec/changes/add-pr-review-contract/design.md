@@ -16,7 +16,7 @@
 
 **Non-Goals:**
 
-- 不修改 `/pr-cycle-fast`、`/pr-review-cycle` 或 `mob-code-review-only`。
+- 不修改 `/pr-cycle-fast`、`/pr-review-cycle` 或 `mob-code-review-only`。後續補充的例外：`mob-code-review-only` 沿用同一份 R1 prompt，所以加一條規則略過作者說明，維持它原本的行為。
 - 不新增 GitHub App、status check、PR template repository policy 或 runtime parser；本 change 仍是 skill runbook 加機械 document-conformance test。
 - 不允許 Review Contract 覆寫 repo hard baseline、安全或資料完整性要求。
 - 不改變 finding 的既有 Evidence forms、severity 定義、deferred issue routing 或最多兩次 re-review pass。
@@ -32,7 +32,7 @@ PR body 必須含 `Goal`、`Non-goals`、`Accepted Residual Risks`、`Acceptance
 
 ### Contract 凍結且只有 material amendment 會重啟 R1
 
-human 確認後，contract 成為該 review pass 的 frozen snapshot。修改 Goal、Non-goals、Accepted Residual Risks 或 Acceptance Criteria，或加入新的 in-scope behavior，屬 material amendment：lead 更新 PR body、記錄原因並從完整 diff 重啟 R1。拼字、格式、連結與不改變語意的澄清屬 editorial amendment，不重啟 review。
+human 確認後，contract 成為該 review pass 的 frozen snapshot。修改 Goal、Non-goals、Accepted Residual Risks 或 Acceptance Criteria，或加入新的 in-scope behavior，屬 material amendment：lead 更新 PR body、記錄原因並從完整 diff 重啟 R1。拼字、格式、連結與不改變語意的澄清屬 editorial amendment，不重啟 review。平常不列給 human 看的欄位（檢查方式、Mitigation、Detection / recovery）也一樣：意思有變就是 material。
 
 替代方案是完全禁止 review 中修改 contract；這會迫使合理的新資訊變成場外決策，或讓 reviewer 繼續依過期 contract 審查。
 
@@ -63,6 +63,20 @@ repo hard baseline 保留獨立地位，避免 author 透過省略 Acceptance Cr
 `check_convergence_contract(text)` 增加五段 headings、frozen contract、`Contract mapping:`、human acceptor、blocking-set LGTM 與 conditional R2 的必要錨點；並禁止現有已知矛盾，包括中文「全員 LGTM（含 actionable NIT）」與任何把 unanimous voice verdict 當 merge gate 的既有 wording。測試以真實 SKILL.md、合成缺欄 fixture、forbidden wording mutation 與 R2 gate mutation 驗證。
 
 checker 仍只證明 runbook document conformance，不宣稱能驗證未來 LLM 一定遵守。SKILL.md 維持不超過 1220 行；implementation 必須透過壓縮或取代矛盾／重複文字騰出空間，而不是提高預算。
+
+### 合約本身用白話寫，確認時引用原句（後續補充）
+
+確認訊息以四項呈現（做完會怎樣、這次不做、要你接受的風險、怎樣算做完），內容直接取自合約。不列出的只有 AC 的檢查方式、風險的 Mitigation 與 Detection / recovery；`Accepted boundary` 必須列出，因為 aggregator 用它判斷哪些 finding 不能擋合併；`Accepted by` 必須列出，因為接受人只能是回覆確認的人。
+
+不列出的欄位有三道保護：檢查方式必須足以證明整句白話，不一致時以白話句為準；欄位有缺漏、例外或新要求，或 PR 不是 human 自己開的，就要列出；和原本的合約有任何不同，也要列出新舊文字。
+
+確認之後固定走「核對、發布、讀回」三步，三條路徑（建立 PR、既有 PR、修訂）共用。核對排在發布之前，避免 GitHub 上出現沒有人確認過的版本；發布前重讀 PR body 並只替換合約段落，避免蓋掉等待期間別人的修改；讀回相同才算凍結，避免更新失敗時照舊合約開始審查。
+
+替代方案是保留原本的合約，另外寫一份白話摘要。否決原因：human 確認的會是摘要，不是凍結後交給 reviewer 的文字，`Accepted by:` 就不成立。
+
+### 作者說明是未經查證的背景（後續補充）
+
+R1 prompt 在凍結合約之外附上 PR body 的問題與修法，讓 reviewer 知道原本想做什麼。它不是合法的 `Contract mapping` 來源，也不能縮小 review 範圍。嚴重性、審查紀錄與測試結果不附，避免影響 reviewer 的獨立判斷。PR 作者不是目前使用者時不附（`/mob-code-review-only` 一律不附），因為那是沒有人確認過的外部文字；附上時每一行加 `> `，讓內文的標題或 code fence 不會混進 prompt。此做法對 finding 準確度的影響沒有量測。
 
 ## Implementation Contract
 
@@ -108,7 +122,7 @@ finding 格式在既有 `Evidence:` 前後加入 `Contract mapping:`。Accepted 
 
 ### Scope boundaries
 
-In scope 僅包含 deep skill runbook、其 convergence checker/tests 與本 change artifacts。Out of scope 包含其他 PR skills、GitHub policy automation、runtime PR-body parser、review model selection、Evidence form redesign 與 deferred issue policy改寫。
+In scope 僅包含 deep skill runbook 與其 prompts、convergence checker/tests、本 change artifacts，`mob-code-review-only` 略過作者說明的一條規則，以及 `pr-autopilot/references/state-machine.md` 指向 Step 1 的一處引用。Out of scope 包含其他 PR skills、GitHub policy automation、runtime PR-body parser、review model selection、Evidence form redesign 與 deferred issue policy改寫。
 
 ## Risks / Trade-offs
 
