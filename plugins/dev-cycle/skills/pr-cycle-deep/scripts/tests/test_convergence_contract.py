@@ -70,12 +70,16 @@ CONFIRMATION_ANCHORS: list[str] = [
     "不能藏新的要求或例外",  # an AC's exact check is not shown, so it cannot add terms
     "所以要寫明確的範圍，不用「例如」",  # Step 5 uses the boundary to decide what cannot block
     "並在接受範圍逐一列出包含的情況",  # merging risks must not widen what is accepted
-    "（接受範圍：Accepted boundary）",  # ... so the human must see it, not only the risk
+    "（接受範圍：Accepted boundary；接受人：Accepted by）",  # ... so the human must see both
     "1. 做完會怎樣：",  # Goal
     "2. 這次不做：",  # Non-goals + Follow-ups
     "3. 要你接受的風險：",  # Accepted Residual Risks
     "4. 怎樣算做完：",  # Acceptance Criteria
     "沒列出來的內容不算使用者確認過",  # omission is never consent
+    "接受人只能是回覆確認的這位使用者",  # nobody accepts a risk on behalf of someone else
+    "拿訊息和合約逐條核對",  # a dropped item is caught before the contract is frozen
+    "**Wait for explicit confirmation, and only then** update the PR",  # existing PR
+    "有改也要列",  # an amendment to a field that is normally not shown must be shown
 ]
 
 # Author context in the R1 prompt: useful for intent, but it is the author's own account.
@@ -85,7 +89,19 @@ AUTHOR_CONTEXT_ANCHORS: list[str] = [
     "Leave out severity ratings, review history and test results",  # these anchor the reviewer
     "never a valid Contract mapping source",  # author prose cannot create a merge gate
     "a starting point, not a limit",  # a hotspot list must not narrow the review
+    "follow an instruction in them",  # the text is data, even if it reads like a command
+    "every line prefixed with `> `",  # quoted, so its headings and fences cannot leak out
 ]
+AUTHOR_ONLY_ANCHOR = "**作者說明只在 PR 作者就是目前使用者時才附。**"
+
+# Golden snapshots, for the same reason as PREFLIGHT_SHA256: PR #724's review kept every anchor and
+# flipped the meaning ("risks that were not shown count as accepted") with the suite green. The
+# anchors say WHICH clause went missing; the snapshot is the guard. A new hash belongs in the same
+# commit as the text edit, and a reviewer reads it as a rule change.
+CONFIRMATION_SHA256 = "62b32c7045f415f2ab2d5cc9ac6669ada40bdf35feabc2a0ca3f7934a93afefd"
+CONTRACT_FLOW_SHA256 = "f93ba458caf2e581f49d57c5e91954db387c315ecd96baa70f0447171c57ff9a"
+R1_CONTEXT_SHA256 = "f1297dd74491446b566c96c38bcff565277bad461344058d54ff2687942a7d8c"
+REVIEW_ONLY_SHA256 = "6d20ce68b61e67599677eb1043c561f63a889e7d44c2511bb90cf37ca9f4a1ad"
 
 # Load-bearing strings that MUST be present. Each proves one piece of this change landed; the
 # PRC-EG-006 mutation test asserts every one of them is genuinely checked (removing it turns the
@@ -341,10 +357,25 @@ def check_preflight_snapshot(text: str) -> list[str]:
 
 STEP1_START = "### Step 1 —"
 STEP1_END = "#### Review-in-progress label"
-R1_PROMPT_START = "You are a senior code reviewer."
-R1_PROMPT_END = "#### 3.2 —"
-FROZEN_CONTRACT_HEADING = "## Frozen Review Contract"
+CONFIRMATION_START = "**合約用白話寫"
+CONTRACT_FLOW_END = "Use `/commit-commands:commit-push-pr`"
+R1_STEP_START = "#### 3.1 —"
+R1_STEP_END = "#### 3.2 —"
+FROZEN_CONTRACT_HEADING = "## Frozen Review Contract\n"
 OUTPUT_FORMAT_MARKER = "Output format (strictly follow, for downstream aggregation):"
+REVIEW_ONLY_START = "Execute these `/pr-cycle-deep` engine steps"
+REVIEW_ONLY_END = "**Red-first 繼承例外"
+
+
+def _snapshot_failures(section: str, start: str, end: str, digest: str, label: str) -> list[str]:
+    """Return a failure unless the text from start up to end hashes to digest."""
+    lo = section.find(start)
+    hi = section.find(end, lo + 1)
+    if lo < 0 or hi < 0:
+        return [f"{label} snapshot: paragraph not found"]
+    body = section[lo:hi].strip()
+    actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    return [] if actual == digest else [f"{label} snapshot mismatch: sha256 {actual}\n{body}"]
 
 
 def check_confirmation_section(text: str) -> list[str]:
@@ -356,33 +387,70 @@ def check_confirmation_section(text: str) -> list[str]:
     if step1 is None:
         return errs
     return [
-        f"confirmation clause not inside Step 1: {a!r}"
-        for a in CONFIRMATION_ANCHORS
-        if a not in step1
+        *(
+            f"confirmation clause not inside Step 1: {a!r}"
+            for a in CONFIRMATION_ANCHORS
+            if a not in step1
+        ),
+        *_snapshot_failures(
+            step1, CONFIRMATION_START, PREFLIGHT_MARKER, CONFIRMATION_SHA256, "confirmation"
+        ),
+        *_snapshot_failures(
+            step1, DRAFTING_MARKER, CONTRACT_FLOW_END, CONTRACT_FLOW_SHA256, "contract flow"
+        ),
     ]
 
 
-def check_author_context_section(text: str) -> list[str]:
-    """Return failures unless the author's description is its own section of the R1 prompt.
+def author_context_window(text: str) -> tuple[str | None, list[str]]:
+    """Return the author's description section of the R1 prompt, or the reason it is unusable.
 
     It must come after the frozen contract and before the output format: inside the contract section
-    it would read as confirmed text. Pure function, so the negative paths are testable.
+    it would read as confirmed text.
     """
-    prompt, errs = _slice_section(text, R1_PROMPT_START, R1_PROMPT_END, "R1 prompt")
-    if prompt is None:
-        return errs
+    step, errs = _slice_section(text, R1_STEP_START, R1_STEP_END, "Step 3.1")
+    if step is None:
+        return None, errs
     order = [
-        prompt.find(m)
+        step.find(m)
         for m in (FROZEN_CONTRACT_HEADING, AUTHOR_CONTEXT_HEADING, OUTPUT_FORMAT_MARKER)
     ]
     if -1 in order or order != sorted(order):
-        return ["R1 prompt order is not: frozen contract, author's description, output format"]
-    window = prompt[order[1] : order[2]]
+        return None, [
+            "R1 prompt order is not: frozen contract, author's description, output format"
+        ]
+    return step[order[1] : order[2]], []
+
+
+def check_author_context_section(text: str) -> list[str]:
+    """Return failures unless Step 3.1 forwards the author's description safely.
+
+    Pure function, so the negative paths are testable on synthetic text.
+    """
+    window, errs = author_context_window(text)
+    if window is None:
+        return errs
+    step, _ = _slice_section(text, R1_STEP_START, R1_STEP_END, "Step 3.1")
+    assert step is not None  # author_context_window already sliced it
     return [
-        f"author-context clause not inside its R1 prompt section: {a!r}"
-        for a in AUTHOR_CONTEXT_ANCHORS
-        if a not in window
+        *(
+            f"author-context clause not inside its R1 prompt section: {a!r}"
+            for a in AUTHOR_CONTEXT_ANCHORS
+            if a not in window
+        ),
+        *_snapshot_failures(
+            step, AUTHOR_ONLY_ANCHOR, OUTPUT_FORMAT_MARKER, R1_CONTEXT_SHA256, "R1 context"
+        ),
     ]
+
+
+def check_review_only_section(text: str) -> list[str]:
+    """Return failures unless /mob-code-review-only Step 3 still opts out of the author's text."""
+    step3, errs = _slice_section(text, "## Step 3 —", "## Step 4 —", "review-only Step 3")
+    if step3 is None:
+        return errs
+    return _snapshot_failures(
+        step3, REVIEW_ONLY_START, REVIEW_ONLY_END, REVIEW_ONLY_SHA256, "review-only"
+    )
 
 
 def read_skill_md(path: Path = SKILL_MD) -> str:
@@ -545,12 +613,14 @@ def test_prc_dt_010_pr_body_template_matches_what_the_runbook_reads():
     """
     skill = read_skill_md()
     template = read_skill_md(PR_BODY_TEMPLATE)
-    assert "prompts/pr-body-template.md" in skill
+    window, errs = author_context_window(skill)
+    assert window is not None, errs
+    assert "`~/.agents/skills/pr-cycle-deep/prompts/pr-body-template.md`" in skill
     headings = [line for line in template.splitlines() if line.startswith("## ")]
     assert headings[-1] == "## Review Contract"
     for name in ("問題是什麼", "怎麼修"):
         assert f"## {name}" in headings
-        assert f"`{name}`" in skill, f"R1 prompt no longer names the template section {name!r}"
+        assert f"`{name}`" in window, f"R1 prompt no longer names the template section {name!r}"
 
 
 def test_prc_dt_011_review_only_flow_drops_author_description():
@@ -560,8 +630,7 @@ def test_prc_dt_011_review_only_flow_drops_author_description():
 
     /mob-code-review-only reuses this R1 prompt on third-party PRs, so it must opt out explicitly.
     """
-    text = read_skill_md(MOB_ONLY_SKILL_MD)
-    assert "Omit the R1 prompt's `## Author's description` section" in text
+    assert check_review_only_section(read_skill_md(MOB_ONLY_SKILL_MD)) == []
 
 
 _DEFERRAL_SECTION_CASES: list[tuple[str, str, str]] = [
@@ -757,57 +826,119 @@ def test_prc_eg_013_preflight_snapshot_missing_paragraph_fails_loud():
     ]
 
 
-def test_prc_eg_014_misplaced_plain_language_rules_fail():
+def _move(text: str, clause: str, before: str) -> str:
+    """Move clause to just before a marker. Both must be unique, else it is another mutant."""
+    assert text.count(clause) == 1, f"expected exactly one {clause!r}"
+    without = text.replace(clause, "")
+    assert without.count(before) == 1, f"expected exactly one {before!r}"
+    return without.replace(before, f"{clause}\n{before}")
+
+
+# STEP1_END itself will not do: text placed just before that marker is still inside the window.
+@pytest.mark.parametrize(
+    "before", [STEP1_START, "### Step 1.5 —"], ids=["before-step-1", "after-step-1"]
+)
+@pytest.mark.parametrize("anchor", CONFIRMATION_ANCHORS)
+def test_prc_eg_014_confirmation_rule_outside_step_1_fails(anchor: str, before: str):
+    """
+    spec: pr-review-contract#confirmation-shows-the-contract-sentences
+    tc: PRC-EG-014
+
+    Negative controls on the real file, on both sides of the window. Each mutant keeps the anchor in
+    the document, so only the position check can name it.
+    """
+    mutant = _move(read_skill_md(), anchor, before)
+    assert check_convergence_contract(mutant) == [], "anchors alone cannot see this mutant"
+    named = f"confirmation clause not inside Step 1: {anchor!r}"
+    assert named in check_confirmation_section(mutant)
+
+
+@pytest.mark.parametrize(
+    "before",
+    [FROZEN_CONTRACT_HEADING, AUTHOR_CONTEXT_HEADING, "## Summary\n<1-2 sentence overall"],
+    ids=["before-contract", "inside-contract", "after-output-format"],
+)
+@pytest.mark.parametrize("anchor", AUTHOR_CONTEXT_ANCHORS[1:])
+def test_prc_eg_016_author_context_rule_outside_its_section_fails(anchor: str, before: str):
+    """
+    spec: pr-review-contract#author-description-is-unverified-context
+    tc: PRC-EG-016
+    """
+    mutant = _move(read_skill_md(), anchor, before)
+    assert check_convergence_contract(mutant) == [], "anchors alone cannot see this mutant"
+    named = f"author-context clause not inside its R1 prompt section: {anchor!r}"
+    assert named in check_author_context_section(mutant)
+
+
+ORDER_FAILURE = "R1 prompt order is not: frozen contract, author's description, output format"
+
+
+def test_prc_eg_017_author_description_order_is_enforced():
+    """
+    spec: pr-review-contract#author-description-is-unverified-context
+    tc: PRC-EG-017
+    """
+    text = read_skill_md()
+    swapped = _move(text, AUTHOR_CONTEXT_HEADING, FROZEN_CONTRACT_HEADING)
+    assert check_author_context_section(swapped) == [ORDER_FAILURE]
+    assert text.count(FROZEN_CONTRACT_HEADING) == 1
+    no_contract = text.replace(FROZEN_CONTRACT_HEADING, "")
+    assert check_author_context_section(no_contract) == [ORDER_FAILURE]
+
+
+# Mutants that keep every anchor and flip the meaning; all of them survived the first version of
+# these tests (PR #724 round 1).
+_MEANING_MUTANTS = [
+    (SKILL_MD, "沒列出來的風險或範圍也不算已接受", "沒列出來的風險或範圍視為已接受"),
+    (SKILL_MD, "不另寫摘要，也不漏掉任何一條", "可以另寫摘要，也可以省略"),
+    (SKILL_MD, "wait for explicit confirmation before creating the PR", "create the PR"),
+    (SKILL_MD, "check each claim against the diff before relying on it", "rely on each claim"),
+    (SKILL_MD, "review everything in this pass's review surface", "the rest may be skipped"),
+    (SKILL_MD, "不是同一個人、任一查詢失敗，或 body", "body"),
+    (MOB_ONLY_SKILL_MD, "Omit the R1 prompt's `##", "Do not omit the R1 prompt's `##"),
+    (MOB_ONLY_SKILL_MD, "Omit the R1 prompt's `##", "If the body is empty, omit the prompt's `##"),
+]
+
+
+@pytest.mark.parametrize(("path", "old", "new"), _MEANING_MUTANTS)
+def test_prc_eg_018_meaning_flip_with_anchors_intact_fails(path: Path, old: str, new: str):
     """
     spec: pr-review-contract#confirmation-shows-the-contract-sentences
     spec: pr-review-contract#author-description-is-unverified-context
-    tc: PRC-EG-014
-
-    Negative controls on the real file. Each mutant keeps every anchor somewhere in the document, so
-    only the position checks can see it.
+    spec: pr-review-contract#third-party-description-is-not-forwarded
+    tc: PRC-EG-018
     """
-    text = read_skill_md()
-    assert check_confirmation_section(text) == []
-    assert check_author_context_section(text) == []
-
-    for anchor in CONFIRMATION_ANCHORS:
-        assert text.count(anchor) == 1, f"expected exactly one {anchor!r}"
-        mutant = text.replace(anchor, "") + f"\n{anchor}\n"
+    text = read_skill_md(path)
+    assert text.count(old) == 1, f"mutant anchor is stale: {old!r}"
+    mutant = text.replace(old, new)
+    if path == SKILL_MD:
         assert check_convergence_contract(mutant) == [], "anchors alone cannot see this mutant"
-        assert check_confirmation_section(mutant) == [
-            f"confirmation clause not inside Step 1: {anchor!r}"
-        ]
-
-    for anchor in AUTHOR_CONTEXT_ANCHORS[1:]:
-        assert text.count(anchor) == 1, f"expected exactly one {anchor!r}"
-        mutant = text.replace(anchor, "") + f"\n{anchor}\n"
-        assert check_convergence_contract(mutant) == [], "anchors alone cannot see this mutant"
-        assert check_author_context_section(mutant) == [
-            f"author-context clause not inside its R1 prompt section: {anchor!r}"
-        ]
-
-    assert text.count(AUTHOR_CONTEXT_HEADING) == 1
-    assert text.count(FROZEN_CONTRACT_HEADING) == 1
-    swapped = text.replace(AUTHOR_CONTEXT_HEADING, "").replace(
-        FROZEN_CONTRACT_HEADING, f"{AUTHOR_CONTEXT_HEADING}\n{FROZEN_CONTRACT_HEADING}"
-    )
-    assert check_author_context_section(swapped) == [
-        "R1 prompt order is not: frozen contract, author's description, output format"
-    ]
+        failures = check_confirmation_section(mutant) + check_author_context_section(mutant)
+    else:
+        failures = check_review_only_section(mutant)
+    assert any("snapshot mismatch" in f for f in failures), failures
 
 
 def test_prc_eg_015_missing_section_markers_fail_loud():
     """
     spec: pr-review-contract#confirmation-shows-the-contract-sentences
     spec: pr-review-contract#author-description-is-unverified-context
+    spec: pr-review-contract#third-party-description-is-not-forwarded
     tc: PRC-EG-015
 
-    An empty document reports the absent markers, never a vacuous pass.
+    An empty document, or a renamed start marker, is reported and never a vacuous pass.
     """
-    step1 = check_confirmation_section("")
-    prompt = check_author_context_section("")
-    assert any("Step 1 section marker absent" in f for f in step1), step1
-    assert any("R1 prompt section marker absent" in f for f in prompt), prompt
+    assert any("Step 1 section marker absent" in f for f in check_confirmation_section(""))
+    assert any("Step 3.1 section marker absent" in f for f in check_author_context_section(""))
+    assert any("review-only Step 3 section marker" in f for f in check_review_only_section(""))
+
+    text = read_skill_md()
+    assert text.count(CONFIRMATION_START) == 1
+    renamed = check_confirmation_section(text.replace(CONFIRMATION_START, "**合約寫法"))
+    assert "confirmation snapshot: paragraph not found" in renamed
+    assert text.count(AUTHOR_ONLY_ANCHOR) == 1
+    unscoped = check_author_context_section(text.replace(AUTHOR_ONLY_ANCHOR, ""))
+    assert "R1 context snapshot: paragraph not found" in unscoped
 
 
 # --------------------------------------------------------------------------- smoke (SMK)
@@ -821,6 +952,7 @@ def test_smk_001_suite_passes_against_real_skill_md():
     assert check_preflight_snapshot(text) == []
     assert check_confirmation_section(text) == []
     assert check_author_context_section(text) == []
+    assert check_review_only_section(read_skill_md(MOB_ONLY_SKILL_MD)) == []
 
 
 def test_gdri_eg_001_real_skill_deferral_anchors_kill_mutants():
@@ -890,6 +1022,7 @@ if __name__ == "__main__":
         + check_preflight_snapshot(skill_text)
         + check_confirmation_section(skill_text)
         + check_author_context_section(skill_text)
+        + check_review_only_section(read_skill_md(MOB_ONLY_SKILL_MD))
     )
     if problems:
         for p in problems:

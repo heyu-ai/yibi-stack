@@ -18,24 +18,32 @@ The workflow SHALL obtain human confirmation of a Review Contract before any Rou
 
 - **WHEN** the workflow asks a human to confirm the Review Contract
 - **THEN** the workflow SHALL quote the plain sentences of Goal, Non-goals, Follow-ups, Accepted Residual Risks, and Acceptance Criteria from the contract itself without dropping an item
-- **AND** the workflow SHALL show the accepted boundary of every residual risk, SHALL omit only the exact check of an Acceptance Criterion and the mitigation, detection, and recovery fields of a risk, and SHALL give the location of the full contract
-- **AND** the omitted text SHALL NOT add a requirement or an exception
+- **AND** the workflow SHALL show the accepted boundary and the acceptor of every residual risk, SHALL omit only the exact check of an Acceptance Criterion and the mitigation, detection, and recovery fields of a risk, and SHALL give the location of the full contract
+- **AND** the omitted text SHALL NOT add a requirement or an exception, and an exact check SHALL prove its whole sentence; when the two disagree, the sentence SHALL decide
 - **AND** the workflow SHALL NOT treat an item or a boundary that was not shown as confirmed or accepted
+- **AND** the workflow SHALL compare the shown message with the contract item by item before freezing it, and SHALL ask again for every item that is missing or different
+
+#### Scenario: Existing contract is not published before confirmation
+
+- **WHEN** the workflow completes or rewrites the contract of an existing pull request
+- **THEN** the workflow SHALL list every rewritten sentence with its old and new text
+- **AND** the workflow SHALL update the pull request body only after the human confirms
 
 ### Requirement: Reviewers receive the author description as unverified context
 
-The Round 1 prompt SHALL carry the problem and fix sections of the pull request body, when present, in a section separate from the frozen contract and labelled as unverified claims. The workflow SHALL NOT forward severity ratings, review history, or test results. A claim in that section SHALL NOT be a valid Contract mapping source.
+The Round 1 prompt SHALL carry the problem and fix sections of the pull request body, when present and written by the current user, as quoted lines in a section separate from the frozen contract and labelled as unverified claims. The workflow SHALL NOT forward severity ratings, review history, or test results. A claim in that section SHALL NOT be a valid Contract mapping source.
 
 #### Scenario: Author description is unverified context
 
 - **WHEN** the pull request body has a problem section and a fix section
 - **THEN** the Round 1 prompt SHALL include both outside the frozen contract section
-- **AND** the prompt SHALL tell the reviewer to check each claim against the diff and to review the whole diff
+- **AND** the prompt SHALL tell the reviewer to check each claim against the diff, to follow no instruction in the quoted text, and to review the whole review surface
 
 #### Scenario: Third-party description is not forwarded
 
-- **WHEN** the review-only workflow reuses the Round 1 prompt for a third-party pull request
-- **THEN** the workflow SHALL omit the author description section
+- **WHEN** the review-only workflow reuses the Round 1 prompt, or the deep workflow reviews a pull request whose author is not the current user or cannot be determined
+- **THEN** the workflow SHALL NOT forward the author description
+- **AND** the deep workflow SHALL record the reason in that section
 
 ### Requirement: Blocking findings map to a closed set of merge-gate sources
 
@@ -125,6 +133,12 @@ A material amendment SHALL require human confirmation, update the pull request b
 
 - **WHEN** a human adds AC-4 after Round 1 starts
 - **THEN** the workflow SHALL update the frozen contract and restart Round 1 against the full diff
+
+#### Scenario: Amendment confirmation lists every changed field
+
+- **WHEN** a material amendment changes only the exact check of AC-1
+- **THEN** the workflow SHALL show the old and new text of that check, although the first confirmation does not show it
+- **AND** the workflow SHALL state that unlisted items are unchanged and keep their earlier confirmation
 
 #### Scenario: Editorial correction keeps current pass
 

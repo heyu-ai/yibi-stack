@@ -66,13 +66,15 @@ checker 仍只證明 runbook document conformance，不宣稱能驗證未來 LLM
 
 ### 合約本身用白話寫，確認時引用原句（後續補充）
 
-確認訊息以四項呈現（做完會怎樣、這次不做、要你接受的風險、怎樣算做完），內容直接取自合約。不列出的只有 AC 的檢查方式、風險的 Mitigation 與 Detection / recovery；`Accepted boundary` 必須列出，因為 aggregator 用它判斷哪些 finding 不能擋合併。
+確認訊息以四項呈現（做完會怎樣、這次不做、要你接受的風險、怎樣算做完），內容直接取自合約。不列出的只有 AC 的檢查方式、風險的 Mitigation 與 Detection / recovery；`Accepted boundary` 必須列出，因為 aggregator 用它判斷哪些 finding 不能擋合併；`Accepted by` 必須列出，因為接受人只能是回覆確認的人。
+
+不列出的欄位有三道保護：檢查方式必須足以證明整句白話，不一致時以白話句為準；凍結前逐條核對訊息與合約；修訂時改到這些欄位也要列出新舊文字。既有 PR 的合約先取得確認才更新 PR body，避免 GitHub 上出現沒有人確認過的版本。
 
 替代方案是保留原本的合約，另外寫一份白話摘要。否決原因：human 確認的會是摘要，不是凍結後交給 reviewer 的文字，`Accepted by:` 就不成立。
 
 ### 作者說明是未經查證的背景（後續補充）
 
-R1 prompt 在凍結合約之外附上 PR body 的問題與修法，讓 reviewer 知道原本想做什麼。它不是合法的 `Contract mapping` 來源，也不能縮小 review 範圍。嚴重性、審查紀錄與測試結果不附，避免影響 reviewer 的獨立判斷。第三方 PR 不附，因為那是沒有人確認過的外部文字。此做法對 finding 準確度的影響沒有量測。
+R1 prompt 在凍結合約之外附上 PR body 的問題與修法，讓 reviewer 知道原本想做什麼。它不是合法的 `Contract mapping` 來源，也不能縮小 review 範圍。嚴重性、審查紀錄與測試結果不附，避免影響 reviewer 的獨立判斷。PR 作者不是目前使用者時不附（`/mob-code-review-only` 一律不附），因為那是沒有人確認過的外部文字；附上時每一行加 `> `，讓內文的標題或 code fence 不會混進 prompt。此做法對 finding 準確度的影響沒有量測。
 
 ## Implementation Contract
 
@@ -118,7 +120,7 @@ finding 格式在既有 `Evidence:` 前後加入 `Contract mapping:`。Accepted 
 
 ### Scope boundaries
 
-In scope 僅包含 deep skill runbook 與其 prompts、convergence checker/tests、本 change artifacts，以及 `mob-code-review-only` 略過作者說明的一條規則。Out of scope 包含其他 PR skills、GitHub policy automation、runtime PR-body parser、review model selection、Evidence form redesign 與 deferred issue policy改寫。
+In scope 僅包含 deep skill runbook 與其 prompts、convergence checker/tests、本 change artifacts，`mob-code-review-only` 略過作者說明的一條規則，以及 `pr-autopilot/references/state-machine.md` 指向 Step 1 的一處引用。Out of scope 包含其他 PR skills、GitHub policy automation、runtime PR-body parser、review model selection、Evidence form redesign 與 deferred issue policy改寫。
 
 ## Risks / Trade-offs
 

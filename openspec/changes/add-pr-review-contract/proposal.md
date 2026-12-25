@@ -30,6 +30,7 @@
   - Modified: `plugins/dev-cycle/skills/pr-cycle-deep/SKILL.md`
   - Modified: `plugins/dev-cycle/skills/pr-cycle-deep/scripts/tests/test_convergence_contract.py`
   - Modified: `plugins/dev-cycle/skills/mob-code-review-only/SKILL.md`（只加一條：不附作者說明）
+  - Modified: `plugins/dev-cycle/skills/pr-autopilot/references/state-machine.md`（引用改成段落名稱）
   - New: `plugins/dev-cycle/skills/pr-cycle-deep/prompts/pr-body-template.md`
   - New: `openspec/changes/add-pr-review-contract/specs/pr-review-contract/spec.md`
   - New: `openspec/changes/add-pr-review-contract/design.md`
