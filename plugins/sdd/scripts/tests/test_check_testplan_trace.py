@@ -147,12 +147,13 @@ class TestParseBindings:
 
 
 class TestParseTestplan:
-    def test_ac_only_mapping_does_not_require_an_invented_scenario(self) -> None:
+    @pytest.mark.parametrize("references", ["AC-001-1；AC-001-2", "OQ-4（舊版本）"])
+    def test_ac_only_mapping_does_not_require_an_invented_scenario(self, references: str) -> None:
         """AC-only 的 TC 保留 auto 綁定要求，但不憑 AC 編號杜撰 scenario。"""
         text = (
             TESTPLAN_WITH_KIND
             + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
-            + "| AC-001-1；AC-001-2 | LOGIN-VL-001 |\n"
+            + f"| {references} | LOGIN-VL-001 |\n"
         )
         plan = parse_testplan(text)
         change = _change("login", plan)
@@ -185,6 +186,8 @@ class TestParseTestplan:
         [
             ("Scenario slug", "AC-001-1"),
             ("Scenario slug / AC", "Misspelled-Slug"),
+            ("Scenario slug / AC", "AC-001-1typo"),
+            ("Scenario slug / AC", "OQ-4-extra"),
         ],
     )
     def test_non_metadata_slug_values_are_not_silently_discarded(
