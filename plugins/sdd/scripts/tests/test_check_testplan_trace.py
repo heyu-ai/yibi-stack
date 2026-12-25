@@ -232,6 +232,46 @@ class TestParseTestplan:
             ("mismatch", "LOGIN-VL-001", "FAIL")
         ]
 
+    @pytest.mark.parametrize(
+        "cell",
+        [
+            "AC-001-1 / `require-password`",
+            "`require-password` / AC-001-1",
+            "OQ-4（舊版本，保留相容） / require-password",
+            "AC-001-1 (note, retained); require-password",
+        ],
+    )
+    def test_reference_never_consumes_following_scenario(self, cell: str) -> None:
+        """合法的 slug 能通過；錯誤或缺少 spec 都仍回報 mismatch。"""
+        plan = parse_testplan(
+            TESTPLAN_WITH_KIND
+            + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
+            + f"| {cell} | LOGIN-VL-001 |\n"
+        )
+        for slugs, expected in [
+            (("require-password",), []),
+            (("other",), [("mismatch", "LOGIN-VL-001", "FAIL")]),
+            ((), [("mismatch", "LOGIN-VL-001", "FAIL")]),
+        ]:
+            binding = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), slugs)
+            assert (
+                _kinds(check_trace([_change("login", plan)], {}, [binding], strict=True))
+                == expected
+            )
+
+    def test_repeated_tc_rows_accumulate_scenarios(self) -> None:
+        """後列與 AC-only 列不能抹掉同一 TC 在前列的 scenario。"""
+        plan = parse_testplan(
+            TESTPLAN_WITH_KIND
+            + "\n| Scenario slug / AC | TC-ID |\n|---|---|\n"
+            + "| require-password | LOGIN-VL-001 |\n"
+            + "| reject-empty | LOGIN-VL-001 |\n"
+            + "| AC-001-1 | LOGIN-VL-001 |\n"
+        )
+        for slug in ("require-password", "reject-empty"):
+            binding = Binding("tests/test_login.py::test_login", ("LOGIN-VL-001",), (slug,))
+            assert check_trace([_change("login", plan)], {}, [binding], strict=True) == []
+
     def test_tpt_dt_001_kind_column_classifies(self) -> None:
         """TPT-DT-001: the Kind column yields auto / manual per TC."""
         plan = parse_testplan(TESTPLAN_WITH_KIND)
