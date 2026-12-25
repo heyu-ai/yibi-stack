@@ -21,13 +21,16 @@ The workflow SHALL obtain human confirmation of a Review Contract before any Rou
 - **AND** the workflow SHALL show the accepted boundary and the acceptor of every residual risk, SHALL omit only the exact check of an Acceptance Criterion and the mitigation, detection, and recovery fields of a risk, and SHALL give the location of the full contract
 - **AND** the omitted text SHALL NOT add a requirement or an exception, and an exact check SHALL prove its whole sentence; when the two disagree, the sentence SHALL decide
 - **AND** the workflow SHALL NOT treat an item or a boundary that was not shown as confirmed or accepted
-- **AND** the workflow SHALL compare the shown message with the contract item by item before freezing it, and SHALL ask again for every item that is missing or different
+- **AND** the workflow SHALL also show an omitted field that is incomplete, that carries an exception or a new requirement, or that belongs to a pull request the human did not open
+- **AND** the human who confirms SHALL be the acceptor of every risk; a contract that names someone else SHALL be changed and shown with the original name
+- **AND** the workflow SHALL compare the shown message with the draft, including the drift list, before it publishes the contract, and SHALL ask again for every item that is missing or different
 
 #### Scenario: Existing contract is not published before confirmation
 
 - **WHEN** the workflow completes or rewrites the contract of an existing pull request
 - **THEN** the workflow SHALL list every rewritten sentence with its old and new text
 - **AND** the workflow SHALL update the pull request body only after the human confirms
+- **AND** the workflow SHALL re-read the body, replace only the contract section, and treat the contract as frozen only when the body it reads back matches the confirmed text
 
 ### Requirement: Reviewers receive the author description as unverified context
 
@@ -138,7 +141,7 @@ A material amendment SHALL require human confirmation, update the pull request b
 
 - **WHEN** a material amendment changes only the exact check of AC-1
 - **THEN** the workflow SHALL show the old and new text of that check, although the first confirmation does not show it
-- **AND** the workflow SHALL state that unlisted items are unchanged and keep their earlier confirmation
+- **AND** the workflow SHALL compare the draft with the frozen contract, show every difference, and state that unlisted items are unchanged and keep their earlier confirmation
 
 #### Scenario: Editorial correction keeps current pass
 

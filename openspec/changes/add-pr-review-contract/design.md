@@ -32,7 +32,7 @@ PR body 必須含 `Goal`、`Non-goals`、`Accepted Residual Risks`、`Acceptance
 
 ### Contract 凍結且只有 material amendment 會重啟 R1
 
-human 確認後，contract 成為該 review pass 的 frozen snapshot。修改 Goal、Non-goals、Accepted Residual Risks 或 Acceptance Criteria，或加入新的 in-scope behavior，屬 material amendment：lead 更新 PR body、記錄原因並從完整 diff 重啟 R1。拼字、格式、連結與不改變語意的澄清屬 editorial amendment，不重啟 review。
+human 確認後，contract 成為該 review pass 的 frozen snapshot。修改 Goal、Non-goals、Accepted Residual Risks 或 Acceptance Criteria，或加入新的 in-scope behavior，屬 material amendment：lead 更新 PR body、記錄原因並從完整 diff 重啟 R1。拼字、格式、連結與不改變語意的澄清屬 editorial amendment，不重啟 review。平常不列給 human 看的欄位（檢查方式、Mitigation、Detection / recovery）也一樣：意思有變就是 material。
 
 替代方案是完全禁止 review 中修改 contract；這會迫使合理的新資訊變成場外決策，或讓 reviewer 繼續依過期 contract 審查。
 
@@ -68,7 +68,9 @@ checker 仍只證明 runbook document conformance，不宣稱能驗證未來 LLM
 
 確認訊息以四項呈現（做完會怎樣、這次不做、要你接受的風險、怎樣算做完），內容直接取自合約。不列出的只有 AC 的檢查方式、風險的 Mitigation 與 Detection / recovery；`Accepted boundary` 必須列出，因為 aggregator 用它判斷哪些 finding 不能擋合併；`Accepted by` 必須列出，因為接受人只能是回覆確認的人。
 
-不列出的欄位有三道保護：檢查方式必須足以證明整句白話，不一致時以白話句為準；凍結前逐條核對訊息與合約；修訂時改到這些欄位也要列出新舊文字。既有 PR 的合約先取得確認才更新 PR body，避免 GitHub 上出現沒有人確認過的版本。
+不列出的欄位有三道保護：檢查方式必須足以證明整句白話，不一致時以白話句為準；欄位有缺漏、例外或新要求，或 PR 不是 human 自己開的，就要列出；和原本的合約有任何不同，也要列出新舊文字。
+
+確認之後固定走「核對、發布、讀回」三步，三條路徑（建立 PR、既有 PR、修訂）共用。核對排在發布之前，避免 GitHub 上出現沒有人確認過的版本；發布前重讀 PR body 並只替換合約段落，避免蓋掉等待期間別人的修改；讀回相同才算凍結，避免更新失敗時照舊合約開始審查。
 
 替代方案是保留原本的合約，另外寫一份白話摘要。否決原因：human 確認的會是摘要，不是凍結後交給 reviewer 的文字，`Accepted by:` 就不成立。
 

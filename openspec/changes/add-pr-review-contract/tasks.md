@@ -17,5 +17,6 @@
 ## 4. 白話確認與作者說明（後續補充）
 
 - [x] 4.1 交付「Deep review requires a confirmed Review Contract」的 `confirmation-shows-the-contract-sentences`：合約內容改用白話，確認時以四項格式引用合約原句；以 PRC-DT-009、PRC-EG-014 驗證。
-- [x] 4.2 交付「Reviewers receive the author description as unverified context」：R1 prompt 新增作者說明段落、新增 PR 說明範本，`/mob-code-review-only` 明文略過；以 PRC-DT-010～012、PRC-EG-014 驗證。
+- [x] 4.2 交付「Reviewers receive the author description as unverified context」：R1 prompt 新增作者說明段落、新增 PR 說明範本，`/mob-code-review-only` 明文略過；以 PRC-DT-010～012、PRC-EG-016～018 驗證。
 - [x] 4.3 PR #724 第一輪審查的修正：確認時列出接受人、既有 PR 先確認才更新、修訂時列出平常不列的欄位、凍結前逐條核對、作者不是目前使用者時不附說明、作者文字逐行加 `> `；關鍵段落改用 golden snapshot。以 PRC-DT-009～012、PRC-EG-014～018 驗證。
+- [x] 4.4 PR #724 第二輪審查的修正：確認後固定走「核對、發布、讀回」，和原本合約的每一處不同都要列出，接受人改成確認的人；Step 6 修復 prompt 與 `/mob-code-review-only` 的略過規則補上錨點。以 PRC-DT-009、PRC-DT-013、PRC-EG-014～019 驗證。
