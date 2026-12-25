@@ -52,7 +52,7 @@ The checker SHALL report an `orphan` finding for every TC-ID declared in a test'
 
 ### Requirement: Bindings must agree with the test case's scenario
 
-For a test bound to a TC-ID, the checker SHALL report a `mismatch` finding when the test's `spec: <cap>#<slug>` slug is not among the scenario slugs mapped to that TC-ID in the testplan's Coverage Analysis table. A test that declares a tc line but no spec line SHALL also be reported as `mismatch`.
+當 testplan 對 TC-ID 有 scenario 映射時，測試的 `spec: <cap>#<slug>` 不在該映射中，或測試有 tc 行卻沒有 spec 行，checker SHALL 回報 `mismatch`。只映射到 AC／OQ 參照、沒有 scenario 映射的 TC 不評估 scenario mismatch；其中 Kind 為 `auto` 且沒有測試綁定者仍 SHALL 回報 `missing`。
 
 #### Scenario: binding-scenario-agreement
 

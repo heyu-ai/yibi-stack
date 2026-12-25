@@ -91,6 +91,11 @@ def test_empty_password_rejected() -> None:
     """
 ```
 
+此 trace checker 的 Python／Vitest parser 也接受階層 capability，例如
+`spec: E16-story-engine/F056-story-lab-workbench#example`。新增標記仍建議依
+`bdd-trace-convention.md` 使用 `spec.md` 直接父層的短 cap，因為
+`check_spec_coverage.py` 目前只接受短 cap；兩支工具不能互相取代。
+
 For Python, only a docstring line that **starts with** `tc:` binds. TC-IDs in test
 data, ordinary comments, or docstring prose never count.
 
@@ -161,10 +166,16 @@ uv run python plugins/sdd/scripts/check_testplan_trace.py --report
 |------|-----------|
 | `missing` | An `auto` TC has no test bound to it with `tc:` |
 | `orphan` | A `tc:` line cites an ID no testplan defines (e.g. the prefix was renamed during implementation) |
-| `mismatch` | A bound test's `spec:` slug is not one the Coverage table maps to that TC, or the test has no `spec:` line |
+| `mismatch` | testplan 有 scenario 映射時，測試的 `spec:` slug 不在映射內，或測試沒有 `spec:` 行 |
 | `collision` | The same TC-ID is also defined in another active or archived testplan |
 | `manual-open` | Under `--strict`, a Manual Verification item is still unchecked |
 | `unparsable` | A legacy testplan has no parsable TC table (WARN only) |
+
+`Scenario slug / AC` 混合欄以逗號／分號（半形或全形）及 `/` 分隔，括號內不切分。
+完整的 AC／OQ 編號可以附半形或全形括號註記；括號內一律是說明，不當成 scenario。
+只映射到 AC／OQ 的 TC 不評估 scenario mismatch，但 `auto` TC 沒有測試仍報 `missing`。
+參照後的非括號文字、錯誤 slug 與不平衡括號保留為可見的 mismatch，不靠丟掉儲存格放行。
+同一個 TC 分列對應多個 scenario 時，映射會累積，不由後列覆蓋。
 
 Severity: only a testplan that declares `trace: enforced` **and** has a `Kind`
 column escalates to FAIL, and only under `--strict` or when its tasks.md has at

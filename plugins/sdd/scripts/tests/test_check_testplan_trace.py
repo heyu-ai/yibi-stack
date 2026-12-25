@@ -147,7 +147,23 @@ class TestParseBindings:
 
 
 class TestParseTestplan:
-    @pytest.mark.parametrize("references", ["AC-001-1；AC-001-2", "OQ-4（舊版本）"])
+    @pytest.mark.parametrize(
+        "references",
+        [
+            "AC-001-1；AC-001-2",
+            "AC-001-1 / AC-001-2",
+            "OQ-4（舊版本）",
+            "OQ-4（舊版本, 保留相容）",
+            "OQ-4（舊版本，保留相容）",
+            "OQ-4（舊版本; 保留相容）",
+            "OQ-4（舊版本；保留相容）",
+            "OQ-4(legacy, compatibility; retained)",
+            "OQ-4（舊版本 (compatibility, retained)；仍有效）",
+            "OQ-4(legacy (compatible, retained); note)",
+            "AC-001-1（第一段） (second note)",
+            "AC-001-1（require-password, reject-empty）",
+        ],
+    )
     def test_ac_only_mapping_does_not_require_an_invented_scenario(self, references: str) -> None:
         """AC-only 的 TC 保留 auto 綁定要求，但不憑 AC 編號杜撰 scenario。"""
         text = (
@@ -163,7 +179,7 @@ class TestParseTestplan:
             ("missing", "LOGIN-VL-001", "FAIL")
         ]
 
-    @pytest.mark.parametrize("separator", [",", "，", ";", "；"])
+    @pytest.mark.parametrize("separator", [",", "，", ";", "；", "/"])
     def test_mixed_mapping_keeps_every_real_slug(self, separator: str) -> None:
         """混合欄中的兩個 scenario 都有效，AC 編號不能成為通過 mismatch 的替代值。"""
         text = (
@@ -188,6 +204,15 @@ class TestParseTestplan:
             ("Scenario slug / AC", "Misspelled-Slug"),
             ("Scenario slug / AC", "AC-001-1typo"),
             ("Scenario slug / AC", "OQ-4-extra"),
+            ("Scenario slug / AC", "AC-001-1 Misspelled-Slug"),
+            ("Scenario slug / AC", "AC-001-1 / other-slug"),
+            ("Scenario slug / AC", "AC-001-1 (note) extra"),
+            ("Scenario slug / AC", "AC-001-1 (note) require-password (note)"),
+            ("Scenario slug / AC", "AC-00(note)1"),
+            ("Scenario slug / AC", "(note) AC-001-1"),
+            ("Scenario slug / AC", "AC-001-1（note, require-password"),
+            ("Scenario slug / AC", "AC-001-1(note） / require-password"),
+            ("Scenario slug / AC", "AC-001-1) / require-password"),
         ],
     )
     def test_non_metadata_slug_values_are_not_silently_discarded(
