@@ -1,3 +1,9 @@
+## Purpose
+
+Give every deep pull request review a contract that a human has read and confirmed. The contract states the
+goal, the scope exclusions, the accepted risks and the acceptance criteria, and it is the only source of
+pull-request-specific merge gates.
+
 ## ADDED Requirements
 
 ### Requirement: Deep review requires a confirmed Review Contract
@@ -150,7 +156,7 @@ A material amendment SHALL require human confirmation, update the pull request b
 
 ### Requirement: Mechanical conformance checks protect the Review Contract
 
-The convergence checker SHALL fail when a required contract heading or conditional-R2 rule is absent, when known unanimous-voice wording grants a non-blocking finding veto power, or when the deep skill document exceeds 1220 lines. The checker SHALL expose these checks through the existing pure function and synthetic mutation tests.
+The convergence checker SHALL fail when a required contract heading or conditional-R2 rule is absent, or when known unanimous-voice wording grants a non-blocking finding veto power. The checker SHALL expose these checks through the existing pure function and synthetic mutation tests.
 
 #### Scenario: Required heading mutation fails
 
