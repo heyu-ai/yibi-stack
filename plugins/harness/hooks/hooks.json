@@ -50,6 +50,34 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-nomatch-hint.py\"",
+            "statusMessage": "zsh glob check...",
+            "async": false,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-nomatch-hint.py\"",
+            "statusMessage": "zsh glob check...",
+            "async": false,
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }

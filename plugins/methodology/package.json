@@ -1,6 +1,6 @@
 {
   "name": "methodology",
-  "version": "1.25.18",
+  "version": "1.25.19",
   "description": "Portable methodology plugin for Claude Code: event storming, problem frames, and QA test design.",
   "omp": {},
   "keywords": [

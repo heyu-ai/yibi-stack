@@ -46,6 +46,7 @@ claude plugin install harness@yibi-stack
 | rg PreToolUse hook | Blocks `rg 'a\|b'`, which searches for a literal pipe and silently returns nothing |
 | Zero-width PreToolUse hook | Blocks invisible zero-width chars (U+200B to U+200D) in bash commands |
 | `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
+| zsh glob PostToolUse hook | Reminds, after a Bash call whose output has `(eval):N: no matches found:`, that zsh did not run that command, so empty output does not mean zero results |
 | SessionStart hook | Injects five short bash facts into every session context |
 
 ## Use cases
@@ -54,6 +55,8 @@ claude plugin install harness@yibi-stack
   `harness-eval-focus` to investigate a weak dimension.
 - Let the PreToolUse hooks catch commands that fail without any visible sign: two block, and
   the `set -e` one only adds a reminder.
+- Let the PostToolUse hook point out commands that zsh skipped because an unquoted glob matched
+  no file.
 - Inspect hook behavior and recurring violations with `bash-hygiene-audit`.
 - Install `protect-push` to prevent worktree branches from pushing directly to main/master.
 - Consult `bash-anti-patterns` for shell-safe command construction and remediation guidance.

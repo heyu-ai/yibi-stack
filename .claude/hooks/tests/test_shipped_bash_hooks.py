@@ -9,6 +9,8 @@ set -e 提醒（2026-12-24，隔離副本）：對修正前的 hook 跑，10 項
 引號、註解、`$(`、反斜線換行與 set 的比對、提醒文字的各項事實、錯誤輸入的處理、matcher、
 改成擋下等）各至少 1 項變紅；未突變時 91 項全綠。
 後來補一個命中案例、整段文字與 matcher 的斷言，抓到另外 6 個突變；未突變時 92 項全綠。
+no matches found 提醒（2026-12-26，隔離副本）：22 個突變（訊息前綴、欄位、去重與上限、提醒文字、
+錯誤輸入的處理、兩個事件的註冊等）各至少 1 項變紅；未突變時 130 項全綠。
 """
 
 import hashlib
@@ -237,3 +239,150 @@ def test_session_start_injects_short_context() -> None:
     text = context.get("additional_context") or context["hookSpecificOutput"]["additionalContext"]
     assert r"rg 'a\|b'" in text
     assert len(text.encode("utf-8")) < 1024
+
+
+def _run_post(event: str, body: dict[str, object]) -> list[subprocess.CompletedProcess[str]]:
+    """依 hooks.json 執行指令跑完之後的 hook；兩個事件的欄位不同，由呼叫端給。"""
+    config = json.loads((_PLUGIN / "hooks" / "hooks.json").read_text("utf-8"))
+    assert {e.get("matcher") for e in config["hooks"][event]} == {"Bash"}
+    payload = json.dumps({"hook_event_name": event, "tool_name": "Bash", **body})
+    return [
+        subprocess.run(
+            ["bash", "-c", hook["command"]],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(_PLUGIN)},
+        )
+        for entry in config["hooks"][event]
+        for hook in entry["hooks"]
+    ]
+
+
+def _nomatch_reminder(event: str, body: dict[str, object]) -> str:
+    """回傳剛好一則提醒的文字。不帶 decision：block 會讓模型以為指令被擋。"""
+    results = _run_post(event, body)
+    assert [(r.returncode, r.stderr) for r in results] == [(0, "")] * len(results)
+    (output,) = [json.loads(r.stdout) for r in results if r.stdout]
+    assert set(output) == {"hookSpecificOutput"}
+    hook_output = output["hookSpecificOutput"]
+    assert set(hook_output) == {"hookEventName", "additionalContext"}
+    assert hook_output["hookEventName"] == event
+    text = hook_output["additionalContext"]
+    assert isinstance(text, str)
+    return text
+
+
+def _stdout(text: str) -> dict[str, object]:
+    return {"tool_response": {"stdout": text, "stderr": "", "interrupted": False}}
+
+
+@pytest.mark.parametrize(
+    ("event", "body"),
+    [
+        # 欄位形狀取自 Claude Code 2.1.358 的實際 payload
+        ("PostToolUse", _stdout("(eval):1: no matches found: --include=*.py\nafter 1")),
+        ("PostToolUse", _stdout("first\n(eval):41: no matches found: --include=*.py\n       0")),
+        (
+            "PostToolUse",
+            {
+                "tool_response": {
+                    "stdout": "no newline",
+                    "stderr": "(eval):1: no matches found: --include=*.py",
+                }
+            },
+        ),
+        (
+            "PostToolUseFailure",
+            {
+                "error": "Exit code 1\n(eval):1: no matches found: --include=*.py",
+                "is_interrupt": False,
+            },
+        ),
+    ],
+)
+def test_skipped_zsh_command_gets_a_reminder(event: str, body: dict[str, object]) -> None:
+    text = _nomatch_reminder(event, body)
+    assert text.startswith("zsh did not run the command that contains `--include=*.py`: ")
+
+
+def test_nomatch_reminder_text() -> None:
+    text = _nomatch_reminder("PostToolUse", _stdout("(eval):1: no matches found: a*"))
+    for fact in (
+        "Empty output from it does not mean zero results",
+        "Later commands in the same call may not have run either",
+        "a builtin, a `for` loop, or a shell function such as Claude Code's `grep`",
+        "quote it, for example --include='*.py', and rerun",
+        "If it is a path, no such file exists",
+    ):
+        assert fact in text
+    # 片段都在，整段意思仍可能相反；改寫提醒後要重讀全文，再更新這個值
+    assert hashlib.sha256(text.encode()).hexdigest()[:16] == "409a0103779ea3e4"
+
+
+def test_nomatch_reminder_lists_each_pattern_once_and_caps_the_list() -> None:
+    lines = [f"(eval):{i}: no matches found: {p}" for i, p in enumerate(["a*", "b*", "a*", "c*"])]
+    text = _nomatch_reminder("PostToolUse", _stdout("\n".join(lines)))
+    assert "contains `a*`, `b*`, `c*`: no file" in text
+    lines += ["(eval):9: no matches found: d*", "(eval):9: no matches found: e*"]
+    text = _nomatch_reminder("PostToolUse", _stdout("\n".join(lines)))
+    assert "contains `a*`, `b*`, `c*` and 2 more: no file" in text
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "",
+        "src/a.py:1: hello",
+        # 文件或 transcript 的引文，不是這次指令的錯誤
+        "docs/a.md:3:(eval):1: no matches found: --include=*.py",
+        "- `(eval):1: no matches found: --include=*.py`",
+        "  (eval):1: no matches found: --include=*.py",
+        "zsh prints no matches found: x",
+        # 另起的 shell 與 script 檔
+        "zsh:1: no matches found: --include=*.py",
+        "/tmp/scan.sh:12: no matches found: --include=*.py",
+        # zsh 的其他錯誤
+        "(eval):1: command not found: foo",
+        "(eval):1: no such file or directory: a*",
+    ],
+)
+@pytest.mark.parametrize("event", ["PostToolUse", "PostToolUseFailure"])
+def test_other_output_gets_no_nomatch_reminder(event: str, output: str) -> None:
+    body = _stdout(output) if event == "PostToolUse" else {"error": output}
+    results = _run_post(event, body)
+    assert results
+    assert [(r.returncode, r.stdout, r.stderr) for r in results] == [(0, "", "")] * len(results)
+
+
+def test_nomatch_text_in_the_command_itself_gets_no_reminder() -> None:
+    body = _stdout("ok") | {"tool_input": {"command": "(eval):1: no matches found: a*"}}
+    assert [r.stdout for r in _run_post("PostToolUse", body)] == [""]
+
+
+@pytest.mark.parametrize(
+    "stdin",
+    [
+        "",
+        "not json",
+        "null",
+        "[]",
+        '"(eval):1: no matches found: a*"',
+        "{}",
+        '{"tool_response": null}',
+        '{"tool_response": "(eval):1: no matches found: a*"}',
+        '{"tool_response": {}}',
+        '{"tool_response": {"stdout": null, "stderr": 1}}',
+        '{"error": ["(eval):1: no matches found: a*"]}',
+    ],
+)
+def test_nomatch_hint_ignores_malformed_input(stdin: str) -> None:
+    result = subprocess.run(
+        [sys.executable, str(_PLUGIN / "hooks" / "bash-nomatch-hint.py")],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")

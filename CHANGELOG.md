@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc，以及用 `bash` 執行（不是 `source`）的 script 檔裡，`set -e` 有效，不會觸發提醒。
 
+- harness plugin 新增 `bash-nomatch-hint.py`：Bash 輸出出現 `(eval):N: no matches found:` 時，提醒 zsh 沒有執行那個指令，空輸出不是「搜尋不到」。例如 `grep -r foo . --include=*.py | head`。只在真的發生後提醒，不擋指令，因為同樣的寫法在新版 Claude Code 多半能執行。
+
 ### Changed
 
 - `pr-cycle-deep` 改用白話跟使用者確認 PR 範圍：只問做完會怎樣、這次不做、要接受的風險、怎樣算做完，內容直接引用 Review Contract 原句。新增給人看的 PR 說明範本；R1 reviewer 另外收到作者寫的問題與修法，並註明是未經查證的說法。
