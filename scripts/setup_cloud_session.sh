@@ -108,8 +108,10 @@ main() {
 
     # 附加在最後，不蓋掉既有的優先順序。setup script 在 Claude Code 啟動前執行，官方文件沒有
     # 說明當時的 PATH；以下是 cloud session 內實測的 claude / uv 位置（2026-12-26）。
+    # 兩個 claude 路徑都要列：執行檔 /opt/claude-code/bin/claude 屬於 image，
+    # /opt/node22/bin/claude 是佈建 session 時才建立的 symlink，此時不一定存在。
     export HOME="${HOME:-/root}"
-    export PATH="${PATH}:/opt/node22/bin:${HOME}/.local/bin"
+    export PATH="${PATH}:/opt/node22/bin:/opt/claude-code/bin:${HOME}/.local/bin"
 
     if ! WORK=$(mktemp -d); then
         warn "無法建立暫存目錄，全部略過"

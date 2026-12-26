@@ -190,6 +190,17 @@ class TestSetupCloudSession:
         assert "[FAIL]" in result.stderr
         assert sandbox.calls.read_text(encoding="utf-8") == ""
 
+    def test_scs_dt_008_finds_uv_outside_initial_path(self, tmp_path: Path) -> None:
+        """SCS-DT-008: PATH 沒有 uv 時，從 cloud image 的 ~/.local/bin 找到它。"""
+        sandbox = Sandbox(tmp_path)
+        local_bin = sandbox.home / ".local" / "bin"
+        local_bin.mkdir(parents=True)
+        (sandbox.shim / "uv").rename(local_bin / "uv")
+        result = sandbox.run()
+
+        assert "[OK] yibi-stack CLI" in result.stdout, result.stdout + result.stderr
+        assert len(sandbox.call_lines("uv")) == 1
+
     def test_scs_vl_001_readme_points_at_this_script(self) -> None:
         """SCS-VL-001: README 中英兩段都要有使用者照貼的指令，且指向這支腳本。"""
         command = (

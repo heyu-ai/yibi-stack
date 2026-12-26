@@ -131,7 +131,8 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/s
 The default **Limited** network access is enough, and the setup applies to every repository that uses the environment.
 A failed item prints `[WARN]` in the setup log and never blocks the session.
 Claude Code caches the result for about two days, so a new yibi-stack version reaches cloud sessions when that cache is rebuilt.
-To check a session, ask Claude to run `spectra --version`, `claude plugin list`, and `mycelium --help`.
+To check a new session, ask Claude to run `spectra --version` and `mycelium --help`, and whether it has skills starting with `sdd:` and `dev-cycle:`.
+`claude plugin list` only shows what is on disk, not what the session loaded.
 
 `3rd-tools` is left out because the Codex and Antigravity CLIs are not in the cloud image.
 Overrides (plugin list, versions) are documented at the top of [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh).
@@ -308,7 +309,8 @@ curl -fsSL --retry 3 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/s
 網路權限用預設的 **Limited** 即可；設定對使用該環境的所有 repo 都有效。
 單項安裝失敗時，setup log 會出現 `[WARN]`，不會讓 session 無法啟動。
 Claude Code 會快取安裝結果約兩天，所以 yibi-stack 的新版本要等快取重建後才會出現在 cloud session。
-要確認安裝結果，請 Claude 執行 `spectra --version`、`claude plugin list` 與 `mycelium --help`。
+要確認新 session 的安裝結果，請 Claude 執行 `spectra --version` 與 `mycelium --help`，並問它有沒有 `sdd:`、`dev-cycle:` 開頭的 skill。
+`claude plugin list` 只顯示磁碟上裝了什麼，不代表 session 已載入。
 
 不含 `3rd-tools`，因為 cloud image 沒有 Codex 與 Antigravity CLI。
 要改 plugin 清單或版本，見 [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh) 開頭的說明。
