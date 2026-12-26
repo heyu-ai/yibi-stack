@@ -117,6 +117,25 @@ The old machine-wide `default_agent` setting is ignored; it cannot identify a se
 For example, Codex callers should pass `--agent codex` or set `AGENT_TYPE=codex` for that invocation.
 Existing records are not relabeled automatically; Claude-specific insight/recap hooks still record `claude`.
 
+#### Cloud sessions (Claude Code on the web)
+
+Plugins installed on your computer do not reach [cloud sessions](https://code.claude.com/docs/en/cloud-environments).
+To get both tracks plus the `spectra` CLI ([OpenSpectra](https://github.com/heyu-ai/openspectra)) there,
+open the environment settings at [claude.ai/code](https://claude.ai/code), paste this into **Setup script**, save, and start a new session:
+
+```bash
+#!/bin/bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh | bash || true
+```
+
+The default **Limited** network access is enough, and the setup applies to every repository that uses the environment.
+A failed item prints `[WARN]` in the setup log and never blocks the session.
+Claude Code caches the result for about two days, so a new yibi-stack version reaches cloud sessions when that cache is rebuilt.
+To check a session, ask Claude to run `spectra --version`, `claude plugin list`, and `mycelium --help`.
+
+`3rd-tools` is left out because the Codex and Antigravity CLIs are not in the cloud image.
+Overrides (plugin list, versions) are documented at the top of [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh).
+
 #### Developer/contributor path — local checkout
 
 Use a local checkout when developing or contributing to yibi-stack, or when installing repo-managed skills, hooks, and the scheduler.
@@ -274,6 +293,25 @@ uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"
 
 缺少必要的 CLI 時，這些 skill 會先停止。共同安裝指令如上。
 `pr-cycle-fast` 另會檢查合併所需的介面；若介面不足，請停下並依 Step 0 的指引處理，不要重裝共同版本。
+
+#### Cloud session（Claude Code on the web）
+
+裝在自己電腦上的 plugin 不會帶到 [cloud session](https://code.claude.com/docs/en/cloud-environments)。
+要在 cloud session 使用上面兩條安裝軌與 `spectra` CLI（[OpenSpectra](https://github.com/heyu-ai/openspectra)），
+請到 [claude.ai/code](https://claude.ai/code) 開啟環境設定，把以下內容貼進 **Setup script**，儲存後開新的 session：
+
+```bash
+#!/bin/bash
+curl -fsSL --retry 3 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh | bash || true
+```
+
+網路權限用預設的 **Limited** 即可；設定對使用該環境的所有 repo 都有效。
+單項安裝失敗時，setup log 會出現 `[WARN]`，不會讓 session 無法啟動。
+Claude Code 會快取安裝結果約兩天，所以 yibi-stack 的新版本要等快取重建後才會出現在 cloud session。
+要確認安裝結果，請 Claude 執行 `spectra --version`、`claude plugin list` 與 `mycelium --help`。
+
+不含 `3rd-tools`，因為 cloud image 沒有 Codex 與 Antigravity CLI。
+要改 plugin 清單或版本，見 [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh) 開頭的說明。
 
 #### 開發者／貢獻者路徑 — local checkout
 
