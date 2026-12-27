@@ -11,7 +11,8 @@ Big5、US-ASCII 等環境遇到中文會丟 UnicodeDecodeError；它是 ValueErr
 ## 判準
 
 - Python：`sys.stdin` 後面接的不是 `.buffer`、`.isatty`、`.fileno` 就報。
-- shell：內嵌 Python 的 `sys.stdin` 同上；前面有 `export PYTHONIOENCODING=utf-8` 就不報。
+- shell：內嵌 Python 的 `sys.stdin` 同上；前面有 `export PYTHONUTF8=1` 就不報。只設
+  PYTHONIOENCODING 不夠：Linux 連 `python3 -c` 的程式碼都依 locale 解讀，有中文註解就載入失敗。
 
 掃描範圍是 `.claude/hooks/`、`plugins/*/hooks/`（不含 tests）與 `_EXTRA_HOOKS`。一般 CLI 腳本
 不在範圍內：那裡解碼失敗會直接報錯，不會變成放行。
@@ -45,7 +46,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 _EXTRA_HOOKS = ("plugins/harness/skills/protect-push/protect-push.sh",)
 _NOT_TEXT = {"buffer", "isatty", "fileno"}
 _SHELL_READ = re.compile(rf"\bsys\.stdin\b(?!\.(?:{'|'.join(sorted(_NOT_TEXT))})\b)")
-_SHELL_UTF8 = re.compile(r"^\s*export\s+PYTHONIOENCODING=['\"]?utf-?8\b", re.IGNORECASE)
+_SHELL_UTF8 = re.compile(r"^\s*export\s(?:.*\s)?PYTHONUTF8=1\b")
 
 
 class CannotCheck(RuntimeError):
@@ -125,7 +126,7 @@ def main() -> int:
     if findings:
         print(
             "非 UTF-8 環境遇到中文指令時會解碼失敗，hook 通常就放行。Python 請改用 "
-            "`json.load(sys.stdin.buffer)`；shell 請在讀取之前加 `export PYTHONIOENCODING=utf-8`。",
+            "`json.load(sys.stdin.buffer)`；shell 請在讀取之前加 `export PYTHONUTF8=1`。",
             file=sys.stderr,
         )
     return 1 if findings and args.fail else 0

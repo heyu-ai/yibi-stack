@@ -5,6 +5,8 @@ US-ASCII 等環境遇到中文會丟 UnicodeDecodeError；它是 ValueError 的�
 except 吞掉，hook 就以「讀不懂」放行，沒有任何訊息（Source: PR #734）。
 
 其他測試用 `json.dumps` 的預設值產生 payload，中文會變成 `\\uXXXX`，所以測不到這個問題。
+
+macOS 的命令列參數與檔名固定用 UTF-8，Linux 則依 locale，所以 ASCII 案例在 Linux 上涵蓋得更多。
 """
 
 import json

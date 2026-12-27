@@ -18,7 +18,7 @@ sys.path.insert(0, str(_LINT.parent))
 
 from lint_hook_stdin_text import CannotCheck, check_file, default_targets  # noqa: E402
 
-_EXPORT = "export PYTHONIOENCODING=utf-8\n"
+_EXPORT = "export PYTHONUTF8=1 PYTHONIOENCODING=utf-8\n"
 _TARGETS = default_targets(_REPO)
 _READERS = [p for p in _TARGETS if "sys.stdin" in p.read_text("utf-8")]
 
@@ -39,7 +39,9 @@ def _run(*args: str | Path) -> subprocess.CompletedProcess[str]:
         ("a.sh", "X=$(python3 -c '\nimport sys\nprint(sys.stdin.read())\n')\n", [3]),
         # 設定在讀取之後，或設成別的編碼，都沒有用
         ("a.sh", f"python3 -c 'import sys; sys.stdin.read()'\n{_EXPORT}", [1]),
-        ("a.sh", "export PYTHONIOENCODING=big5\npython3 -c 'import sys; sys.stdin.read()'\n", [2]),
+        ("a.sh", "export PYTHONUTF8=0\npython3 -c 'import sys; sys.stdin.read()'\n", [2]),
+        # Linux 上 PYTHONIOENCODING 管不到 -c 的程式碼
+        ("a.sh", "export PYTHONIOENCODING=utf-8\npython3 -c 'import sys; sys.stdin.read()'\n", [2]),
         ("a.sh", f"# {_EXPORT}python3 -c 'import sys; sys.stdin.read()'\n", [2]),
         # 沒有副檔名時看 shebang
         ("hook", "#!/usr/bin/env python3\nimport sys\nsys.stdin.read()\n", [3]),
@@ -64,7 +66,7 @@ def test_text_read_is_reported(tmp_path: Path, name: str, source: str, lines: li
         ),
         ("hook", '#!/usr/bin/env python3\n"""不要用 sys.stdin.read()。"""\n'),
         ("a.sh", f"{_EXPORT}python3 -c 'import sys; sys.stdin.read()'\n"),
-        ("a.sh", "export PYTHONIOENCODING='UTF8'\npython3 -c 'import sys; sys.stdin.read()'\n"),
+        ("a.sh", "export A=b PYTHONUTF8=1\npython3 -c 'import sys; sys.stdin.read()'\n"),
         ("a.sh", "python3 -c 'import sys; sys.stdin.buffer.read()'\n"),
         ("a.sh", "# sys.stdin.read()\necho ok\n"),
     ],
@@ -109,7 +111,7 @@ def test_warns_by_default_and_fails_on_request(tmp_path: Path) -> None:
     assert f"[WARN] {bad}:2：" in warned.stderr
     assert f"[FAIL] {bad}:2：" in failed.stderr
     assert "sys.stdin.buffer" in warned.stderr
-    assert "export PYTHONIOENCODING=utf-8" in warned.stderr
+    assert "export PYTHONUTF8=1" in warned.stderr
 
 
 @pytest.mark.parametrize("content", [b"def broken(:\n", b"\xff\xfe"])

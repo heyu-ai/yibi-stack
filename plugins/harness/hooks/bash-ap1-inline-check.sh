@@ -13,8 +13,9 @@ set -euo pipefail
 trap 'exit 0' ERR
 
 # The inline Python reads and writes by locale; without this, a non-UTF-8 locale fails on
-# non-ASCII commands and the hook allows them
-export PYTHONIOENCODING=utf-8
+# non-ASCII commands and the hook allows them. Linux also decodes arguments by locale, which
+# only PYTHONUTF8 changes
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 
 # shellcheck source=_audit_log.sh
 source "$(dirname "$0")/_audit_log.sh"

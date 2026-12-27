@@ -22,8 +22,9 @@
 set -uo pipefail
 trap 'exit 0' ERR
 
-# 內嵌的 Python 依 locale 讀寫；非 UTF-8 環境遇到中文會失敗，hook 就放行
-export PYTHONIOENCODING=utf-8
+# 內嵌的 Python 依 locale 讀寫；非 UTF-8 環境遇到中文會失敗，hook 就放行。
+# Linux 連 -c 的程式碼與參數都依 locale 解讀，所以要 PYTHONUTF8，只設 PYTHONIOENCODING 不夠
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
 
 # ── fire-and-forget 全域簡易 log ────────────────────────────────────────
 _LOG_SCRIPT="${BASH_SOURCE[0]%/*}/../../scripts/log_bash_hygiene_event.py"
