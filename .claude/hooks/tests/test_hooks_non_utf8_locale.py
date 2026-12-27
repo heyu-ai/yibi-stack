@@ -55,13 +55,14 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _run(hook: str, stdin: str, locale: str, repo: Path) -> subprocess.CompletedProcess[bytes]:
-    gh = repo.parent / "bin" / "gh"
-    gh.parent.mkdir(exist_ok=True)
-    gh.write_text('#!/bin/sh\necho \'[{"number": 1, "state": "MERGED"}]\'\n')
-    gh.chmod(0o755)
+    fake_bin = repo.parent / "bin"
+    fake_bin.mkdir(exist_ok=True)
+    for name, output in (("gh", '[{"number": 1, "state": "MERGED"}]'), ("uv", "a.py:1: error: x")):
+        (fake_bin / name).write_text(f"#!/bin/sh\necho '{output}'\n")
+        (fake_bin / name).chmod(0o755)
     inherited = {k: v for k, v in os.environ.items() if k not in {"PYTHONIOENCODING", "LC_ALL"}}
     env = inherited | {
-        "PATH": f"{gh.parent}:{os.environ['PATH']}",
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
         "PRE_PUSH_RUFF_GUARD_CMD": f"{shutil.which('ruff')} format --check --output-format json",
         **_LOCALES[locale],
     }
@@ -93,6 +94,10 @@ def _payload(command: str, repo: Path) -> str:
         (".claude/hooks/pre-push-tree-drift-guard.py", "echo 檔案; git push origin feat:feat"),
         (".claude/hooks/pre-push-ruff-format-guard.py", "echo 檔案; git push origin feat:feat"),
         ("plugins/harness/hooks/bash-ap2-check.py", "ls 檔案\u200b/app"),
+        (".claude/hooks/protect-push.sh", "echo 檔案; git push origin main"),
+        (".claude/hooks/bash-ap1-inline-check.sh", r"echo 檔案; rg 'a\|b' src"),
+        ("plugins/harness/hooks/bash-ap1-inline-check.sh", r"echo 檔案; rg 'a\|b' src"),
+        ("plugins/harness/skills/protect-push/protect-push.sh", "echo 檔案; git push"),
     ],
 )
 def test_guard_blocks_command_with_chinese(
@@ -117,3 +122,11 @@ def test_set_e_hint_reminds_command_with_chinese(locale: str, repo: Path) -> Non
     result = _run(hook, _payload("echo 檔案\nset -e\nmake", repo), locale, repo)
     assert (result.returncode, result.stderr) == (0, b"")
     assert "additionalContext" in json.loads(result.stdout)["hookSpecificOutput"]
+
+
+@pytest.mark.parametrize("locale", _LOCALES)
+def test_post_edit_mypy_checks_file_with_chinese_name(locale: str, repo: Path) -> None:
+    edit = {"tool_input": {"file_path": f"{repo}/tasks/檔案.py"}, "duration_ms": 500}
+    stdin = json.dumps(edit, ensure_ascii=False)
+    result = _run(".claude/hooks/post-edit-mypy.sh", stdin, locale, repo)
+    assert (result.returncode, result.stdout) == (0, b"a.py:1: error: x\n"), result.stderr.decode()

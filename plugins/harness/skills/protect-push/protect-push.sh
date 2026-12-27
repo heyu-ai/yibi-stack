@@ -15,6 +15,9 @@
 
 set -euo pipefail
 
+# 內嵌的 Python 依 locale 讀寫；非 UTF-8 環境遇到中文會失敗，hook 就放行
+export PYTHONIOENCODING=utf-8
+
 _DIR=$(dirname "${BASH_SOURCE[0]}")
 SCRIPT_DIR=$(cd "$_DIR" && pwd)
 
