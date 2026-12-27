@@ -6,6 +6,9 @@
 set -euo pipefail
 trap 'exit 0' ERR
 
+# The inline Python reads by locale; without this, non-ASCII rules fail on a non-UTF-8 locale
+export PYTHONIOENCODING=utf-8
+
 SCRIPT_DIR="$(dirname "$0")"
 PLUGIN_ROOT="$(dirname "$SCRIPT_DIR")"
 
