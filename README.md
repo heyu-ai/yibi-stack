@@ -134,6 +134,8 @@ Claude Code caches the result for about two days, so a new yibi-stack version re
 To check a new session, ask Claude to run `spectra --version` and `mycelium --help`, and whether it has skills starting with `sdd:` and `dev-cycle:`.
 `claude plugin list` only shows what is on disk, not what the session loaded.
 
+The PR lifecycle skills (`pr-cycle-deep`, `pr-cycle-fast`, `pr-review-cycle`, `mob-code-review-only`, `pr-autopilot`) load but do not work in cloud sessions yet:
+the cloud GitHub proxy rejects GraphQL, so `gh pr` returns 403, and their scripts expect `~/.agents/skills/`, which only `make install` creates. Run them on your own computer.
 `3rd-tools` is left out because the Codex and Antigravity CLIs are not in the cloud image.
 Overrides (plugin list, versions) are documented at the top of [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh).
 
@@ -312,6 +314,8 @@ Claude Code 會快取安裝結果約兩天，所以 yibi-stack 的新版本要�
 要確認新 session 的安裝結果，請 Claude 執行 `spectra --version` 與 `mycelium --help`，並問它有沒有 `sdd:`、`dev-cycle:` 開頭的 skill。
 `claude plugin list` 只顯示磁碟上裝了什麼，不代表 session 已載入。
 
+PR 流程類的 skill（`pr-cycle-deep`、`pr-cycle-fast`、`pr-review-cycle`、`mob-code-review-only`、`pr-autopilot`）會載入，但目前在 cloud session 還不能用：
+雲端的 GitHub proxy 不開放 GraphQL，`gh pr` 會回 403；它們的腳本也要從 `~/.agents/skills/` 執行，而這個目錄只有 `make install` 會建立。請在自己的電腦上跑。
 不含 `3rd-tools`，因為 cloud image 沒有 Codex 與 Antigravity CLI。
 要改 plugin 清單或版本，見 [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh) 開頭的說明。
 
