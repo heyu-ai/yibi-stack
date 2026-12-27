@@ -24,7 +24,8 @@ CI 端 `pre-commit run --all-files` 的 ruff-format 卻必然紅（就地改檔 
 
 Exit code:
   0 -> 放行（非 push、非 git repo、ruff 不可用、無已追蹤 .py、或全部已格式化——一律 fail-open）
-  2 -> 攔截（有已追蹤 .py 尚未 ruff format）並顯示清單與出路
+  2 -> 攔截（有已追蹤 .py 尚未 ruff format）並顯示清單與出路。訊息走 stderr：exit 2 時
+       Claude Code 不會把 stdout 交給 agent
 
 規則來源：本 repo `CLAUDE.md` Known Gotchas「`make ci` before `git add` silently skips
          brand-new files」（fresh worktree commit 不觸發 pre-commit 的同類復發）。
@@ -398,7 +399,7 @@ def main() -> None:
     listed = "\n".join(
         f"    {f.encode('utf-8', 'backslashreplace').decode('utf-8')}" for f in unformatted
     )
-    # print 以 suppress 包住：block 這個結果由下方 sys.exit(2) 保證，訊息輸出失敗（stdout 損壞
+    # print 以 suppress 包住：block 這個結果由下方 sys.exit(2) 保證，訊息輸出失敗（stderr 損壞
     # / 罕見編碼問題）不得改變「必須擋」的結論，也不可讓例外反轉成別的退出碼。
     with contextlib.suppress(Exception):
         print(
@@ -416,7 +417,8 @@ def main() -> None:
             "  然後重新 push\n"
             "\n"
             "規則來源：本 repo CLAUDE.md Known Gotchas"
-            "「make ci before git add silently skips brand-new files」"
+            "「make ci before git add silently skips brand-new files」",
+            file=sys.stderr,
         )
     sys.exit(2)
 
