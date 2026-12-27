@@ -495,7 +495,7 @@ def test_descendants_signals_and_timeout_cleanup(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            # An ignored SIGINT is inherited, and bash cannot trap a signal that was ignored on entry.
+            # An ignored SIGINT is inherited, and bash cannot trap a signal ignored on entry.
             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
         try:

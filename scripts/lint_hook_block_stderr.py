@@ -22,6 +22,8 @@ exit 2 的檔案」：一般 CLI 腳本把 2 當成自己的結束碼，stdout �
 - 只看直接印出理由的敘述。shell 裡以指令替換或子程序輸出的內容不追，例如 `pre-commit.sh` 的
   markdownlint 明細仍走 stdout（issue #716）。
 - shell 靠縮排判斷區塊，不是完整的 parser；exit 2 寫成變數（`exit "$RC"`）時認不得。
+- 只認字面的 exit 2。settings.json 以 `|| exit 2` 包裝時 exit 1 也會擋下，但目前沒有 hook
+  走這條路徑。
 
 ## 用法
 
@@ -46,6 +48,7 @@ from typing import NamedTuple
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # 不在 hooks/ 目錄、也不在本 repo 註冊，但會被 install-hook.sh 裝到其他專案當 hook 的檔案。
+# 同目錄的 parse_git_dir.py 刻意不列：它的 exit 2 與 stdout 都是給 protect-push.sh 讀的。
 _EXTRA_HOOKS = ("plugins/harness/skills/protect-push/protect-push.sh",)
 
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
@@ -53,6 +56,7 @@ _SEGMENT = re.compile(r";|&&|\|\|")
 # 指令前面可以出現的東西：函式定義、保留字、左大括號
 _LEADING = re.compile(r"^\s*(?:(?:\w+\s*\(\)\s*)?\{(?=\s)|(?:do|then|else|if|elif|while|!)\b|\s)*")
 # 把 stdout 導走。`2>`、`2>&1` 不算：stdout 還是 stdout。
+_GROUP_END = re.compile(r"(?:\}|done|fi|esac)(?:\s|$)")
 _STDOUT_REDIRECT = re.compile(r"(?<![\d&])1?>(?!&1)|&>")
 
 
@@ -226,17 +230,25 @@ def _prints_to_stdout(segment: _Segment) -> bool:
     )
 
 
+def _redirects_group(segment: _Segment) -> bool:
+    return bool(_GROUP_END.match(segment.text) and _STDOUT_REDIRECT.search(segment.text))
+
+
 def _check_shell(text: str) -> list[int]:
     segments = _segments(text)
     lines: set[int] = set()
     for pos, blocker in enumerate(segments):
         if not _is_shell_exit_2(blocker):
             continue
+        group: _Segment | None = None  # 整組導走 stdout 的 `} >&2`、`done >&2`
         for seg in reversed(segments[:pos]):
             same_line = seg.line == blocker.line
             # `x || { echo ...; exit 2; }`：exit 與理由同一行時，上面的行不屬於這個區塊
             if not same_line and (blocker.index > 0 or seg.indent < blocker.indent):
                 break
+            if group and (seg.line == group.line or seg.indent > group.indent):
+                continue
+            group = seg if _redirects_group(seg) else None
             if _prints_to_stdout(seg):
                 lines.add(seg.line)
     return sorted(lines)

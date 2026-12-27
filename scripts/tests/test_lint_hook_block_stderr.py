@@ -21,7 +21,8 @@ sys.path.insert(0, str(LINT.parent))
 
 import lint_hook_block_stderr as lint  # noqa: E402
 
-# ── 修正前的原始碼節錄（逐字） ─────────────────────────────────────────
+# ── 修正前的原始碼節錄（有刪節） ───────────────────────────────────────
+# 來源：22afdade^（#539）、02356587^（#722）、fa7a91de^（#736）
 
 SH_539 = """#!/usr/bin/env bash
 if [ "$GH_MATCH" = "yes" ]; then
@@ -134,6 +135,23 @@ class TestShellShapes:
             ('if x; then\n    echo "it\'s; exit 2 > no"\n    exit 2\nfi\n', [2]),
             ("if x; then\n    echo 'a > b'\n    exit 2\nfi\n", [2]),
             ('# it\'s a comment\nif x; then\n    echo "no"\n    exit 2\nfi\n', [3]),
+            (
+                'if x; then\n    {\n        echo "a"\n        echo "b"\n    } >&2\n    exit 2\nfi\n',
+                [],
+            ),
+            (
+                'if x; then\n    for m in "$@"; do\n        echo "$m"\n    done >&2\n    exit 2\nfi\n',
+                [],
+            ),
+            ('if x; then\n    for m in "$@"; do echo "$m"; done >&2\n    exit 2\nfi\n', []),
+            (
+                'if x; then\n    echo "why"\n    {\n        echo "a"\n    } >&2\n    exit 2\nfi\n',
+                [2],
+            ),
+            (
+                'if x; then\n    {\n        echo "a"\n        echo "b"\n    }\n    exit 2\nfi\n',
+                [3, 4],
+            ),
         ],
         ids=[
             "heredoc",
@@ -145,6 +163,11 @@ class TestShellShapes:
             "metacharacters-in-quotes",
             "redirect-char-in-quotes",
             "apostrophe-in-comment",
+            "group-redirect",
+            "loop-redirect",
+            "one-line-loop-redirect",
+            "group-redirect-does-not-cover-lines-above",
+            "group-without-redirect",
         ],
     )
     def test_lhbs_dt_004_shell_shapes(self, tmp_path: Path, body: str, expected: list[int]) -> None:
