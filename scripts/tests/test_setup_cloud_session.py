@@ -7,11 +7,13 @@
 - 任何一項卡住都會在總時限內放棄。
 - sha256 不符的 spectra 不會被安裝。
 
-測法：PATH 注入假的 uname / id / mktemp / curl / uv / claude，從 stdin 餵入整支腳本（與 README 的
-`curl ... | bash` 相同）。timeout、sha256sum、tar、install 用真品，逾時與 checksum 因此是真的在跑。
+測法：PATH 注入假的 uname / id / mktemp / curl / uv / claude，從 stdin 餵入整支腳本；README
+的指令另由 SCS-VL-003 至 005 執行。timeout（macOS 沒有時用替身）、sha256sum、tar、install 用真品，
+逾時與 checksum 因此是真的在跑。
 """
 
 import hashlib
+import itertools
 import os
 import re
 import shutil
@@ -19,7 +21,11 @@ import signal
 import subprocess  # nosec B404
 import sys
 import tarfile
+import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -38,21 +44,23 @@ README_HEADINGS = (
     "#### Cloud sessions (Claude Code on the web)",
     "#### Cloud session（Claude Code on the web）",
 )
+SCRIPT_URL = (
+    f"https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/{SCRIPT.relative_to(REPO_ROOT)}"
+)
 README_COMMAND = (
     "#!/bin/bash\n"
-    "set -o pipefail\n"
-    "curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/"
-    f"{SCRIPT.relative_to(REPO_ROOT)} | bash"
-    ' || echo "[WARN] yibi-stack setup failed"\n'
+    f"curl -fsSL --retry 2 --max-time 20 --retry-max-time 40 {SCRIPT_URL}"
+    " -o /tmp/yibi-setup.sh \\\n"
+    '    && bash /tmp/yibi-setup.sh || echo "[WARN] yibi-stack setup failed" >&2\n'
 )
 
 # macOS 沒有內建 timeout。只支援腳本用到的形式：timeout -v -k <寬限秒數> <時限秒數> <指令...>
 TIMEOUT_SHIM = f"""#!{sys.executable}
 import os, signal, subprocess, sys
 grace, limit, command = float(sys.argv[3]), float(sys.argv[4]), sys.argv[5:]
-proc = subprocess.Popen(command, start_new_session=True)
+proc = subprocess.Popen(command, start_new_session=True, close_fds=False)
 try:
-    sys.exit(proc.wait(limit))
+    sys.exit(proc.wait(limit or None))
 except subprocess.TimeoutExpired:
     os.killpg(proc.pid, signal.SIGTERM)
 try:
@@ -87,6 +95,43 @@ def _readme_section(heading: str) -> str:
     start = lines.index(f"{heading}\n") + 1
     end = next(i for i in range(start, len(lines)) if re.match(r"#{1,4} ", lines[i]))
     return "".join(lines[start:end])
+
+
+@contextmanager
+def _serve(respond: Callable[[BaseHTTPRequestHandler, int], None]) -> Iterator[str]:
+    """本機 HTTP 伺服器；respond 的第二個引數是第幾次請求（從 1 起）。"""
+    requests = itertools.count(1)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            with suppress(BrokenPipeError, ConnectionResetError):
+                respond(self, next(requests))
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}/setup.sh"
+        server.shutdown()
+
+
+def _local_readme_command(sandbox: "Sandbox", tmp_path: Path, url: str, max_time: int = 20) -> str:
+    """README 的指令，只換掉網址、存檔路徑與單次時限；對本機伺服器用真的 curl。"""
+    stub = sandbox.shim / "curl"
+    fake = stub.rename(sandbox.shim / "fake-curl")
+    _write_stub(
+        stub, f'[[ "$*" != *127.0.0.1* ]] || exec "{shutil.which("curl")}" "$@"\n"{fake}" "$@"'
+    )
+    command = README_COMMAND
+    for old, new in (
+        (SCRIPT_URL, url),
+        ("/tmp/yibi-setup.sh", str(tmp_path / "yibi-setup.sh")),  # nosec B108
+        ("--max-time 20 ", f"--max-time {max_time} "),
+    ):
+        assert old in command
+        command = command.replace(old, new)
+    return command
 
 
 class Sandbox:
@@ -200,7 +245,9 @@ class TestSetupCloudSession:
         for label in (SPECTRA, CLI, PLUGINS):
             assert f"[OK] {label}\n" in result.stdout
         assert os.access(sandbox.bin_dir / "spectra", os.X_OK)
-        assert f"/download/v{VERSION}/{RELEASE_NAME}.tar.gz" in sandbox.call_lines("curl")[0]
+        curl = sandbox.call_lines("curl")[0]
+        assert curl.startswith("curl -fsSL "), "少了 -L 時 release 只會回 302"
+        assert f"/download/v{VERSION}/{RELEASE_NAME}.tar.gz" in curl
         assert sandbox.call_lines("uv") == [
             f"uv bin={sandbox.bin_dir} tool install --force "
             "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@main"
@@ -233,7 +280,7 @@ class TestSetupCloudSession:
 
         calls = "\n".join(sandbox.call_lines("timeout"))
         limits = [int(n) for n in re.findall(r"^timeout -v -k 5 (\d+) ", calls, re.MULTILINE)]
-        assert len(limits) == 8, calls  # curl、uv、marketplace add、五個 plugin
+        assert len(limits) == 9, calls  # curl、spectra、uv、marketplace add、五個 plugin
         assert all(190 <= limit <= 200 for limit in limits), calls
         curl = re.search(r"--retry (\d+) --max-time (\d+) ", sandbox.call_lines("curl")[0])
         assert curl
@@ -257,11 +304,14 @@ class TestSetupCloudSession:
     def test_scs_st_004_tools_do_not_hold_setup_stderr(self, tmp_path: Path) -> None:
         """SCS-ST-004: 安裝工具拿不到腳本原本的 stderr，殘留的子行程才不會拖住 setup log。"""
         sandbox = Sandbox(tmp_path)
-        _write_stub(sandbox.shim / "uv", "if { : >&3; } 2>/dev/null; then echo fd3-open; fi")
+        _write_stub(
+            sandbox.shim / "uv",
+            "if { : >&3; } 2>/dev/null; then echo fd3-open; else echo fd3-closed; fi",
+        )
         result = sandbox.run()
 
         assert "[OK] yibi-stack CLI" in result.stdout, result.stdout + result.stderr
-        assert "fd3-open" not in result.stdout
+        assert "fd3-closed" in result.stdout
 
     def test_scs_dt_001_checksum_mismatch_blocks_only_spectra(self, tmp_path: Path) -> None:
         """SCS-DT-001: sha256 不符時不安裝 spectra，其他項目照裝，仍 exit 0。"""
@@ -370,11 +420,13 @@ class TestSetupCloudSession:
         sandbox.assert_untouched()
 
     def test_scs_dt_012_uv_install_failure(self, tmp_path: Path) -> None:
-        """SCS-DT-012: 有 uv 但安裝失敗時指名 yibi-stack CLI，其他項目照裝。"""
+        """SCS-DT-012: 有 uv 但安裝失敗時指名 yibi-stack CLI、log 留有原因，其他項目照裝。"""
         sandbox = Sandbox(tmp_path)
-        _write_stub(sandbox.shim / "uv", "exit 2")
+        _write_stub(sandbox.shim / "uv", "echo uv-reason >&2; exit 2")
+        result = sandbox.run()
 
-        sandbox.assert_failed(sandbox.run(), {CLI: "yibi-stack CLI：uv tool install 失敗"})
+        sandbox.assert_failed(result, {CLI: "yibi-stack CLI：uv tool install 失敗"})
+        assert "uv-reason" in result.stdout
 
     def test_scs_dt_013_unwritable_bin_dir(self, tmp_path: Path) -> None:
         """SCS-DT-013: 無法寫入安裝目錄時指名該目錄（用不存在的目錄，root 也寫不進去）。"""
@@ -480,6 +532,40 @@ class TestSetupCloudSession:
         sandbox.assert_failed(result, {SPECTRA: "spectra：sha256 驗證未通過"})
         assert "同一個 release" not in result.stderr
 
+    def test_scs_dt_020_budget_is_shared_across_steps(self, tmp_path: Path) -> None:
+        """SCS-DT-020: 前一步用完時限後，同一項目的後續步驟不再執行，並說明沒有執行。"""
+        sandbox = Sandbox(tmp_path)
+        _write_stub(
+            sandbox.shim / "claude",
+            f'echo "claude $*" >>"{sandbox.calls}"\n[[ "$*" == *marketplace* ]] || exec sleep 10',
+        )
+        result = sandbox.run(
+            CLOUD_SETUP_BUDGET_SECONDS="3", YIBI_STACK_PLUGINS="harness sdd growth"
+        )
+
+        sandbox.assert_failed(result, {PLUGINS: "yibi-stack plugins：harness 安裝失敗"})
+        assert len(sandbox.call_lines("claude")) == 2, result.stderr
+        assert "未執行：claude plugin install growth@yibi-stack" in result.stderr
+
+    def test_scs_dt_021_stalled_binary_is_abandoned(self, tmp_path: Path) -> None:
+        """SCS-DT-021: 下載的 spectra 執行時卡住，也在總時限內放棄且不安裝。"""
+        sandbox = Sandbox(tmp_path, spectra_body="exec sleep 20")
+        started = time.monotonic()
+        result = sandbox.run(CLOUD_SETUP_BUDGET_SECONDS="4", YIBI_STACK_PLUGINS="harness")
+
+        sandbox.assert_failed(result, {SPECTRA: "spectra：binary 無法執行或逾時"})
+        assert time.monotonic() - started < 12
+
+    @pytest.mark.parametrize("value", ["5m", "abc", "090"])
+    def test_scs_dt_022_malformed_budget_falls_back(self, tmp_path: Path, value: str) -> None:
+        """SCS-DT-022: 時限格式錯誤時指名該變數並改用預設值，照常安裝。"""
+        sandbox = Sandbox(tmp_path)
+        result = sandbox.run(CLOUD_SETUP_BUDGET_SECONDS=value)
+
+        assert result.returncode == 0, result.stderr
+        assert f"[WARN] CLOUD_SETUP_BUDGET_SECONDS 必須是整數秒，收到「{value}」" in result.stderr
+        assert all(f"[OK] {label}\n" in result.stdout for label in (SPECTRA, CLI, PLUGINS))
+
     @pytest.mark.parametrize("heading", README_HEADINGS, ids=["en", "zh-TW"])
     def test_scs_vl_001_readme_points_at_this_script(self, heading: str) -> None:
         """SCS-VL-001: README 中英兩段都要有設定步驟，與使用者照貼、指向這支腳本的指令。"""
@@ -502,4 +588,42 @@ class TestSetupCloudSession:
         result = sandbox.run(script=README_COMMAND)
 
         assert result.returncode == 0
-        assert "[WARN] yibi-stack setup failed" in result.stdout
+        assert "[WARN] yibi-stack setup failed" in result.stderr
+
+    def test_scs_vl_004_readme_command_survives_interrupted_download(self, tmp_path: Path) -> None:
+        """SCS-VL-004: 下載到一半停住、重試後成功時，README 的指令執行的是完整的腳本。"""
+        script = SCRIPT.read_bytes()
+
+        def respond(handler: BaseHTTPRequestHandler, count: int) -> None:
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(len(script)))
+            handler.end_headers()
+            handler.wfile.write(script if count > 1 else script[: len(script) // 2])
+            if count == 1:
+                handler.wfile.flush()
+                time.sleep(3)
+
+        sandbox = Sandbox(tmp_path)
+        with _serve(respond) as url:
+            result = sandbox.run(script=_local_readme_command(sandbox, tmp_path, url, max_time=1))
+
+        assert result.returncode == 0, result.stderr
+        assert "[WARN]" not in result.stderr
+        assert all(f"[OK] {label}\n" in result.stdout for label in (SPECTRA, CLI, PLUGINS))
+
+    def test_scs_vl_005_readme_command_ignores_long_retry_after(self, tmp_path: Path) -> None:
+        """SCS-VL-005: 伺服器要求等很久才重試時，README 的指令直接放棄，不會卡住 setup。"""
+
+        def respond(handler: BaseHTTPRequestHandler, _count: int) -> None:
+            handler.send_response(429)
+            handler.send_header("Retry-After", "600")
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+
+        sandbox = Sandbox(tmp_path)
+        with _serve(respond) as url:
+            result = sandbox.run(script=_local_readme_command(sandbox, tmp_path, url))
+
+        assert result.returncode == 0
+        assert "[WARN] yibi-stack setup failed" in result.stderr
+        sandbox.assert_untouched()

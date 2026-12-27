@@ -125,8 +125,8 @@ open the environment settings at [claude.ai/code](https://claude.ai/code), paste
 
 ```bash
 #!/bin/bash
-set -o pipefail
-curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh | bash || echo "[WARN] yibi-stack setup failed"
+curl -fsSL --retry 2 --max-time 20 --retry-max-time 40 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh -o /tmp/yibi-setup.sh \
+    && bash /tmp/yibi-setup.sh || echo "[WARN] yibi-stack setup failed" >&2
 ```
 
 The default **Limited** network access is enough, and the setup applies to every repository that uses the environment.
@@ -135,20 +135,22 @@ Claude Code caches the result for about two days, so a new yibi-stack version re
 To check a new session, ask Claude to run `spectra --version` and `mycelium --help`, and whether it has skills starting with `sdd:` and `dev-cycle:`.
 `claude plugin list` only shows what is on disk, not what the session loaded.
 
-If something is missing, look for `[WARN]` in the setup log, then ask Claude to run the same command again in the session.
-If the plugins still do not load, add the `heyu-ai/yibi-stack` marketplace at [claude.ai/customize/plugins](https://claude.ai/customize/plugins).
-A failed result can also be cached for about two days.
+If something is missing, look for `[WARN]` in the setup log.
+To install again, change the Setup script text (adding a comment is enough) and start a new session; otherwise the failed result can stay cached for about two days.
+To fix only the current session, ask Claude to run the same command. The CLIs work right away, but plugins installed this way load only after Claude Code restarts.
+If a new session still has no plugins, add the `heyu-ai/yibi-stack` marketplace at [claude.ai/customize/plugins](https://claude.ai/customize/plugins), add the five plugins from it, and start another session.
 
 Two kinds of skills and commands load but do not work in cloud sessions yet. Run them on your own computer:
 
-- Those that use `gh pr`, `gh issue` or `gh repo view`. The cloud GitHub proxy rejects GraphQL, so these return 403.
-- Those that need `~/.agents/skills/` or `~/.agents/bin/`. Only `make install` creates these directories.
+- Those built around `gh pr`, `gh issue` or `gh repo view`. The cloud GitHub proxy rejects GraphQL, so these return 403.
+- Those that run scripts from `~/.agents/skills/`, `~/.agents/bin/` or `~/.claude/commands/scripts/`. Only `make install` creates these directories.
 
 The known ones are `pr-cycle-deep`, `pr-cycle-fast`, `pr-review-cycle`, `mob-code-review-only`, `pr-autopilot`,
-`issue-triage`, `pr-retrospective`, `pr-control-log`, `harness-eval`, `bash-hygiene-audit`, `/handover` and `/handover-back`.
+`issue-triage`, `pr-retrospective`, `pr-control-log`, `harness-eval`, `bash-hygiene-audit`, `protect-push`, `/handover`, `/handover-back`, `/newjob` and `/clean-wt`.
 This list may not be complete.
 
-Records written with `mycelium` stay in `~/.agents/` on that cloud machine. They are not synced to your computer and are not carried into the next session.
+Records written with `mycelium` stay in `~/.agents/` on that cloud machine.
+They are not synced to your computer or carried into the next session, and they are lost if the machine is reclaimed while the session is idle.
 
 `3rd-tools` is left out because the Codex and Antigravity CLIs are not in the cloud image.
 Overrides (plugin list, versions) are documented at the top of [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh).
@@ -319,8 +321,8 @@ uv tool install "yibi-stack @ git+https://github.com/heyu-ai/yibi-stack@v1.23.2"
 
 ```bash
 #!/bin/bash
-set -o pipefail
-curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh | bash || echo "[WARN] yibi-stack setup failed"
+curl -fsSL --retry 2 --max-time 20 --retry-max-time 40 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh -o /tmp/yibi-setup.sh \
+    && bash /tmp/yibi-setup.sh || echo "[WARN] yibi-stack setup failed" >&2
 ```
 
 網路權限用預設的 **Limited** 即可；設定對使用該環境的所有 repo 都有效。
@@ -329,20 +331,21 @@ Claude Code 會快取安裝結果約兩天，所以 yibi-stack 的新版本要�
 要確認新 session 的安裝結果，請 Claude 執行 `spectra --version` 與 `mycelium --help`，並問它有沒有 `sdd:`、`dev-cycle:` 開頭的 skill。
 `claude plugin list` 只顯示磁碟上裝了什麼，不代表 session 已載入。
 
-如果少了東西，先看 setup log 有沒有 `[WARN]`，再請 Claude 在 session 裡重跑同一段指令。
-如果 plugin 還是沒有載入，到 [claude.ai/customize/plugins](https://claude.ai/customize/plugins) 加入 `heyu-ai/yibi-stack` marketplace。
-安裝失敗的結果也可能被快取約兩天。
+如果少了東西，先看 setup log 有沒有 `[WARN]`。
+要重新安裝，請修改 Setup script 的內容（加一行註解就夠）再開新的 session；不改的話，失敗的結果可能被快取約兩天。
+只想補救目前的 session，可以請 Claude 執行同一段指令。CLI 馬上能用，但這樣裝的 plugin 要等 Claude Code 重新啟動才會載入。
+如果新的 session 還是沒有 plugin，到 [claude.ai/customize/plugins](https://claude.ai/customize/plugins) 加入 `heyu-ai/yibi-stack` marketplace，加入其中五個 plugin，再開新的 session。
 
 有兩類 skill 與指令會載入，但目前在 cloud session 還不能用，請在自己的電腦上跑：
 
-- 用到 `gh pr`、`gh issue` 或 `gh repo view` 的。雲端的 GitHub proxy 不開放 GraphQL，這些指令會回 403。
-- 需要 `~/.agents/skills/` 或 `~/.agents/bin/` 的。這兩個目錄只有 `make install` 會建立。
+- 主要靠 `gh pr`、`gh issue` 或 `gh repo view` 運作的。雲端的 GitHub proxy 不開放 GraphQL，這些指令會回 403。
+- 要執行 `~/.agents/skills/`、`~/.agents/bin/` 或 `~/.claude/commands/scripts/` 裡的腳本的。這些目錄只有 `make install` 會建立。
 
 已知的有 `pr-cycle-deep`、`pr-cycle-fast`、`pr-review-cycle`、`mob-code-review-only`、`pr-autopilot`、
-`issue-triage`、`pr-retrospective`、`pr-control-log`、`harness-eval`、`bash-hygiene-audit`、`/handover`、`/handover-back`。
+`issue-triage`、`pr-retrospective`、`pr-control-log`、`harness-eval`、`bash-hygiene-audit`、`protect-push`、`/handover`、`/handover-back`、`/newjob`、`/clean-wt`。
 這份清單不一定完整。
 
-用 `mycelium` 寫入的記錄只存在那台雲端主機的 `~/.agents/`，不會同步到你的電腦，也不會帶到下一個 session。
+用 `mycelium` 寫入的記錄只存在那台雲端主機的 `~/.agents/`，不會同步到你的電腦，也不會帶到下一個 session；session 閒置期間主機被回收時也會遺失。
 
 不含 `3rd-tools`，因為 cloud image 沒有 Codex 與 Antigravity CLI。
 要改 plugin 清單或版本，見 [`scripts/setup_cloud_session.sh`](scripts/setup_cloud_session.sh) 開頭的說明。

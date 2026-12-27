@@ -3,8 +3,8 @@
 #
 # 用法：在 claude.ai/code 的環境設定 → Setup script 貼上（說明見 README「Cloud session」）：
 #   #!/bin/bash
-#   set -o pipefail
-#   curl -fsSL --retry 2 --max-time 20 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh | bash || echo "[WARN] yibi-stack setup failed"
+#   curl -fsSL --retry 2 --max-time 20 --retry-max-time 40 https://raw.githubusercontent.com/heyu-ai/yibi-stack/main/scripts/setup_cloud_session.sh -o /tmp/yibi-setup.sh \
+#       && bash /tmp/yibi-setup.sh || echo "[WARN] yibi-stack setup failed" >&2
 #
 # 裝三樣東西，彼此獨立、平行執行，共用一個總時限：
 #   1. spectra               OpenSpectra 的 release binary，驗過 sha256 才安裝
@@ -20,8 +20,8 @@
 # 少一個工具比整個 session 開不起來好。
 # https://code.claude.com/docs/en/cloud-environments#script-requirements
 #
-# 可覆寫的環境變數。setup script 執行時，環境設定裡的變數還沒生效，要覆寫就寫在指令前面，
-# 例如 `curl ... | YIBI_STACK_REF=<tag> bash`：
+# 可覆寫的環境變數。setup script 執行時，環境設定裡的變數還沒生效，要覆寫就寫在執行腳本的
+# 指令前面，例如 `YIBI_STACK_REF=<tag> bash /tmp/yibi-setup.sh`：
 #   SPECTRA_VERSION / SPECTRA_SHA256   兩者要一起改；sha256 取自 release 的 .tar.gz.sha256
 #   YIBI_STACK_REF                     CLI 的 git ref
 #   YIBI_STACK_PLUGINS                 以空白分隔的 plugin 名稱
@@ -44,7 +44,7 @@ BIN_DIR="${CLOUD_SETUP_BIN_DIR:-/usr/local/bin}"
 # 兩個 claude 路徑都要列：執行檔 /opt/claude-code/bin/claude 屬於 image，/opt/node22/bin/claude
 # 是佈建 session 時才建立的 symlink，此時不一定存在。以上是 cloud session 內實測（2026-12-26）。
 EXTRA_PATH="${CLOUD_SETUP_EXTRA_PATH:-/opt/node22/bin:/opt/claude-code/bin}"
-# 約五分鐘內沒跑完就不會建立環境快取。200 秒加上 README 那行 curl 最多約 65 秒，仍有餘裕。
+# 約五分鐘內沒跑完就不會建立環境快取。200 秒加上 README 那行 curl 最多約 60 秒，仍有餘裕。
 BUDGET_SECONDS="${CLOUD_SETUP_BUDGET_SECONDS:-200}"
 
 # 直接寫到腳本原本的 stderr，不進各項目的 log：log 到最後才印，腳本中途被結束時警告會遺失。
@@ -56,7 +56,7 @@ run_limited() {
     local remaining=$((DEADLINE - SECONDS))
     # 不能交給 timeout 判斷：`timeout 0` 的意思是不限時。
     if [ "$remaining" -le 0 ]; then
-        echo "已超過 ${BUDGET_SECONDS} 秒的總時限，未執行：$*" >&2
+        warn "已超過 ${BUDGET_SECONDS} 秒的總時限，未執行：$*"
         return 124
     fi
     # 3>&-：沒被 timeout 清掉的子行程若還握著原本的 stderr，讀 setup log 的一方會等不到結尾。
@@ -85,8 +85,8 @@ install_spectra() {
         return 1
     fi
     # 先執行再安裝：架構不符的 binary 在這裡就會失敗，不會留在 PATH 上。
-    if ! "${WORK}/${name}/spectra" --version; then
-        warn "spectra：binary 無法執行"
+    if ! run_limited "${WORK}/${name}/spectra" --version; then
+        warn "spectra：binary 無法執行或逾時"
         return 1
     fi
     if ! install -m 0755 "${WORK}/${name}/spectra" "${BIN_DIR}/spectra"; then
@@ -128,12 +128,19 @@ install_yibi_stack_plugins() {
     return "$failed"
 }
 
-# 整份邏輯放進 main 並在最後一行呼叫：以 `curl | bash` 執行而下載中斷時，不會只跑前半段。
+# 整份邏輯放進 main 並在最後一行呼叫：拿到的腳本不完整時，不會只跑前半段。
 main() {
     if [ "$(uname -s)" != "Linux" ] || [ "$(id -u)" != "0" ]; then
         echo "[FAIL] 這支腳本只給 Claude Code cloud session（Linux、root）使用；本機安裝見 README" >&2
         return 1
     fi
+
+    case "$BUDGET_SECONDS" in
+        '' | *[!0-9]* | 0?*)
+            warn "CLOUD_SETUP_BUDGET_SECONDS 必須是整數秒，收到「${BUDGET_SECONDS}」，改用 200"
+            BUDGET_SECONDS=200
+            ;;
+    esac
 
     # 附加在最後，不蓋掉既有的優先順序。setup script 在 Claude Code 啟動前執行，官方文件沒有
     # 說明當時的 PATH。cloud session 內的 uv 在 ~/.local/bin。
