@@ -26,9 +26,10 @@ claude plugin install harness@yibi-stack
 > **Upgrade note:** `bash-hygiene@yibi-stack` has been merged into `harness@yibi-stack`
 > (including all hooks). Run
 > `claude plugin uninstall bash-hygiene@yibi-stack && claude plugin install harness@yibi-stack`.
-> **After installing, verify the hooks are actually firing**: run `rg 'a\|b' README.md` and
-> confirm `bash-ap1-inline-check.sh` blocks it. **Not blocked means the hooks did not take
-> effect**: do not treat the install as successful until you have run this check.
+> **After installing, verify the hooks are actually firing**: ask Claude to run `set -e; true`
+> with the Bash tool and to quote the reminder it gets from `bash-set-e-hint.py`. **No reminder
+> means the hooks did not take effect**: do not treat the install as successful until you have run
+> this check.
 
 ## What you get
 
@@ -43,18 +44,15 @@ claude plugin install harness@yibi-stack
 | `plugin-migration-check` skill | Detects installed yibi-stack packs that were renamed/merged/split/removed and prints the exact `claude plugin uninstall`/`install` commands to fix them; also notes skills removed from a still-installed pack (with the replacement) and dangling skill symlinks |
 | `plugin-cache-prune` skill | Scans `~/.claude/plugins/cache/` across all marketplaces for stale plugin version directories no longer referenced by `installed_plugins.json`, and removes them on request |
 | `fleet-usage-guard` skill | Estimates recent fleet-wide transcript cost in USD/hour, deduplicates repeated request rows, and broadcasts a reason-specific stop when the user-owned threshold is exceeded |
-| rg PreToolUse hook | Blocks `rg 'a\|b'`, which searches for a literal pipe and silently returns nothing |
-| Zero-width PreToolUse hook | Blocks invisible zero-width chars (U+200B to U+200D) in bash commands |
 | `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
 | zsh glob PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call whose output has a line starting with `(eval):N: no matches found:`, that zsh did not run that command, so empty output does not mean zero results |
-| SessionStart hook | Injects five short bash facts into every session context |
 
 ## Use cases
 
 - Run `harness-eval` for an 11-dimension readiness assessment, then use
   `harness-eval-focus` to investigate a weak dimension.
-- Let the PreToolUse hooks catch commands that fail without any visible sign: two block, and
-  the `set -e` one only adds a reminder.
+- Let the `set -e` hook point out that errexit does not apply to a command typed directly in the
+  Bash tool. It only adds a reminder.
 - Let the zsh glob hook point out commands that zsh skipped because an unquoted glob matched
   no file.
 - Inspect hook behavior and recurring violations with `bash-hygiene-audit`.
@@ -69,6 +67,13 @@ claude plugin install harness@yibi-stack
   transcript-derived USD/hour rate or account quota reaches the configured boundary.
 
 ## Known Limitations
+
+### Blocking checks and SessionStart facts are disabled, not deleted
+
+The `rg 'a\|b'` check, the zero-width character check, and the SessionStart bash facts are no
+longer registered in `hooks/hooks.json`. Their files stay in the plugin during a 14-day
+observation period, so registering them again restores the old behavior. The plugin no longer
+writes to the audit log that `bash-hygiene-audit` reads; only repo-local copies of the hooks do.
 
 ### Output filter detection intentionally removed
 

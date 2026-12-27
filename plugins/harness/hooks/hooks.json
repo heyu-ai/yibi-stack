@@ -1,43 +1,6 @@
 {
   "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "startup|clear|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start\"",
-            "async": false,
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-ap2-check.py\"",
-            "statusMessage": "Zero-width character check...",
-            "async": false,
-            "timeout": 10
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/bash-ap1-inline-check.sh\"",
-            "statusMessage": "rg pattern check...",
-            "async": false,
-            "timeout": 15
-          }
-        ]
-      },
       {
         "matcher": "Bash",
         "hooks": [
