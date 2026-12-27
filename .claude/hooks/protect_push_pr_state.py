@@ -168,7 +168,10 @@ def query_prs(branch: str) -> list[dict] | None:
 def main(stdin_text: str | None = None) -> int:
     if os.environ.get("PROTECT_PUSH_SKIP_PR_STATE") == "1":
         return 0
-    cmd = sys.stdin.read() if stdin_text is None else stdin_text
+    if stdin_text is None:
+        # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而放行
+        stdin_text = sys.stdin.buffer.read().decode("utf-8", errors="replace")
+    cmd = stdin_text
     if not cmd.strip():
         return 0
 

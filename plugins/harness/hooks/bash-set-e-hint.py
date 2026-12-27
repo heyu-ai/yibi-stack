@@ -67,7 +67,8 @@ def uses_top_level_set_e(command: str) -> bool:
 
 def main() -> None:
     try:
-        command = json.load(sys.stdin)["tool_input"]["command"]
+        # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而沒有提醒
+        command = json.load(sys.stdin.buffer)["tool_input"]["command"]
     except (ValueError, KeyError, TypeError):
         return
     if not isinstance(command, str) or not uses_top_level_set_e(command):

@@ -23,6 +23,10 @@
 set -uo pipefail
 trap 'exit 0' ERR
 
+# 內嵌的 Python 依 locale 讀寫；非 UTF-8 環境遇到中文會失敗，hook 就放行。
+# Linux 連 -c 的程式碼與參數都依 locale 解讀，所以要 PYTHONUTF8，只設 PYTHONIOENCODING 不夠
+export PYTHONUTF8=1 PYTHONIOENCODING=utf-8
+
 # ── 解析指令 ─────────────────────────────────────────────────────────
 STDIN_DATA=$(cat 2>/dev/null || true)
 
