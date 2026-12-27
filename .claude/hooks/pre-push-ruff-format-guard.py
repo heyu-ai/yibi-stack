@@ -24,7 +24,8 @@ CI 端 `pre-commit run --all-files` 的 ruff-format 卻必然紅（就地改檔 
 
 Exit code:
   0 -> 放行（非 push、非 git repo、ruff 不可用、無已追蹤 .py、或全部已格式化——一律 fail-open）
-  2 -> 攔截（有已追蹤 .py 尚未 ruff format）並顯示清單與出路
+  2 -> 攔截（有已追蹤 .py 尚未 ruff format）並顯示清單與出路。訊息走 stderr：exit 2 時
+       Claude Code 不會把 stdout 交給 agent
 
 規則來源：本 repo `CLAUDE.md` Known Gotchas「`make ci` before `git add` silently skips
          brand-new files」（fresh worktree commit 不觸發 pre-commit 的同類復發）。
@@ -360,7 +361,8 @@ def _evaluate() -> list[str]:
     ValueError）、launch cwd 已刪除（getcwd 擲例外）、非 UTF-8 路徑等在 try 外擲例外時，會被
     settings.json 的 `|| exit 2` 反轉成 fail-closed（rule 02 外部資料邊界）。
     """
-    data = json.load(sys.stdin)
+    # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而放行
+    data = json.load(sys.stdin.buffer)
     if data.get("tool_name") != "Bash":
         return []
     command = data.get("tool_input", {}).get("command", "")
@@ -398,7 +400,7 @@ def main() -> None:
     listed = "\n".join(
         f"    {f.encode('utf-8', 'backslashreplace').decode('utf-8')}" for f in unformatted
     )
-    # print 以 suppress 包住：block 這個結果由下方 sys.exit(2) 保證，訊息輸出失敗（stdout 損壞
+    # print 以 suppress 包住：block 這個結果由下方 sys.exit(2) 保證，訊息輸出失敗（stderr 損壞
     # / 罕見編碼問題）不得改變「必須擋」的結論，也不可讓例外反轉成別的退出碼。
     with contextlib.suppress(Exception):
         print(
@@ -416,7 +418,8 @@ def main() -> None:
             "  然後重新 push\n"
             "\n"
             "規則來源：本 repo CLAUDE.md Known Gotchas"
-            "「make ci before git add silently skips brand-new files」"
+            "「make ci before git add silently skips brand-new files」",
+            file=sys.stderr,
         )
     sys.exit(2)
 

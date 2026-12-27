@@ -92,6 +92,15 @@ repos:
         # plugin 端而漏改頂層」失誤最常見的形狀。script 本身已是 repo-wide 掃描。
         always_run: true
 
+      # (Source: PR #734)：非 UTF-8 環境遇到中文指令時 hook 會無聲放行。只警告，跑一段時間沒有誤報再加 --fail。
+      - id: lint-hook-stdin-text
+        name: lint-hook-stdin-text (hooks must read stdin as bytes, advisory)
+        entry: python3 scripts/lint_hook_stdin_text.py
+        language: system
+        pass_filenames: false
+        files: ^(\.claude/hooks/|plugins/[^/]+/hooks/|plugins/harness/skills/protect-push/|scripts/lint_hook_stdin_text\.py$)
+        verbose: true  # script 預設 exit 0，沒有 verbose 時 pre-commit 會吃掉 [WARN]
+
       - id: lint-allowlist
         name: lint-allowlist (rule 16 Red Flags in permissions.allow, advisory)
         entry: python3 scripts/lint_allowlist.py

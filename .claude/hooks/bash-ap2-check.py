@@ -21,6 +21,7 @@ Exit code:
 """
 
 import json
+import os
 import pathlib
 import re
 import subprocess  # nosec B404
@@ -44,7 +45,9 @@ def _log_block(pattern: str, cmd: str) -> None:
     if not _LOG_SCRIPT.exists():
         return
     subprocess.Popen(  # nosec B603
-        [sys.executable, str(_LOG_SCRIPT), "ap2", pattern, cmd, "13", "block"],
+        # 參數預設依 locale 編碼，Linux 的非 UTF-8 環境遇到中文會丟例外，hook 就不擋了
+        [sys.executable, str(_LOG_SCRIPT), "ap2", pattern, cmd.encode(), "13", "block"],
+        env={**os.environ, "PYTHONUTF8": "1"},
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -128,7 +131,8 @@ def _scannable(command: str) -> str:
 def main() -> None:
     start = time.monotonic()
     try:
-        data = json.load(sys.stdin)
+        # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而放行
+        data = json.load(sys.stdin.buffer)
         if data.get("tool_name") != "Bash":
             sys.exit(0)
         command = data.get("tool_input", {}).get("command", "")

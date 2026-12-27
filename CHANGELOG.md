@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- 新增 `scripts/lint_hook_stdin_text.py`：檢查 hook 有沒有用文字模式讀 stdin，先只警告。
 - 新增 `scripts/setup_cloud_session.sh`：貼進 Claude Code cloud session 的 Setup script，就會安裝 `spectra` CLI（OpenSpectra）、yibi-stack 的 CLI 與 plugin。單項失敗或超過總時限（預設 200 秒）時放棄該項目並印 `[WARN]`，其他項目照裝；不是 Linux 或不是 root 時拒絕執行。設定方式與目前不能用的 skill 見 README「Cloud session」。
 - harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc，以及用 `bash` 執行（不是 `source`）的 script 檔裡，`set -e` 有效，不會觸發提醒。
 
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 非 UTF-8 環境（例如 Big5）下，指令含中文時 hook 不再無聲放行。受影響的是 repo 內的 9 支與 harness 出貨的 4 支，包括擋推送 main 的 `protect-push.sh`。已安裝 `protect-push` 的專案要重跑 `install-hook.sh` 才會更新。
 - sdd plugin 不再宣稱 spectra 只支援 macOS：README、`/sdd:setup` 與 SessionStart 提示改為優先安裝 OpenSpectra（macOS 與 Linux），Spectra.app 列為替代。`/sdd:setup` 另外回報 PATH 上的 `spectra` 是哪一個實作。
 - harness 出貨的 `protect-push.sh` 把攔截理由改印到 stderr。原本印在 stdout，push 被擋時 agent 只看到 `No stderr output`，不知道原因。已安裝的專案要重跑 `install-hook.sh` 才會更新。
 - `pr-cycle-fast` 只允許合併同一 GitHub 主機上實際通過審查與 CI 的 HEAD；推送新 commit 後須重審，即使下一輪 CI 尚未建立也會阻擋。重跑會刷新審查基準，手動合併後可核對收據再續接。Fast／deep 合併皆要求 GitHub 比對已核准的 HEAD（#612）。

@@ -170,7 +170,7 @@ class TestCommandMatching:
         result = run_hook(clean_cwd, f"git -C {repo} push origin feature")
 
         assert result.returncode == 2
-        assert "tracked.py" in result.stdout
+        assert "tracked.py" in result.stderr
 
     def test_pptd_dt_009_multiple_git_c_paths_are_cumulative(self, tmp_path: Path) -> None:
         """重複 -C 依 Git 語意逐段累積，而非只採最後一段。"""
@@ -189,7 +189,7 @@ class TestCommandMatching:
         result = run_hook(tmp_path, "git -C parent -C target push origin feature")
 
         assert result.returncode == 2
-        assert "tracked.py" in result.stdout
+        assert "tracked.py" in result.stderr
 
     @pytest.mark.parametrize(
         "path_arg",
@@ -202,13 +202,13 @@ class TestCommandMatching:
         result = run_hook(tmp_path, f"git -C {path_arg} push origin feature")
 
         assert result.returncode == 2
-        assert "無法確認" in result.stdout
+        assert "無法確認" in result.stderr
 
     def test_pptd_dt_011_nonexistent_git_c_path_blocks(self, tmp_path: Path) -> None:
         result = run_hook(tmp_path, "git -C /definitely/nonexistent/yibi-258 push")
 
         assert result.returncode == 2
-        assert "Git 檢查失敗" in result.stdout
+        assert "Git 檢查失敗" in result.stderr
 
     def test_pptd_dt_012_non_git_c_directory_allows(self, tmp_path: Path) -> None:
         non_repo = tmp_path / "ordinary-directory"
@@ -234,7 +234,7 @@ class TestCommandMatching:
         result = run_hook(tmp_path, f"git -C {repo} push", env=env)
 
         assert result.returncode == 2
-        assert "tracked.py" in result.stdout
+        assert "tracked.py" in result.stderr
 
     @pytest.mark.parametrize(
         "command",
@@ -258,7 +258,7 @@ class TestCommandMatching:
         result = run_hook(repo, command.format(repo=repo))
 
         assert result.returncode == 2
-        assert "tracked.py" in result.stdout
+        assert "tracked.py" in result.stderr
 
     @pytest.mark.parametrize(
         "command",
@@ -296,19 +296,19 @@ class TestCommandMatching:
         result = run_hook(repo, command.format(repo=repo))
 
         assert result.returncode == 2
-        assert marker in result.stdout
+        assert marker in result.stderr
 
     def test_pptd_dt_015_unrecognized_git_option_fails_closed(self, repo: Path) -> None:
         result = run_hook(repo, "git --mystery-option push")
 
         assert result.returncode == 2
-        assert "無法辨識" in result.stdout
+        assert "無法辨識" in result.stderr
 
     def test_pptd_dt_015b_repository_selector_fails_closed(self, repo: Path) -> None:
         result = run_hook(repo, "git --git-dir=/r/.git push")
 
         assert result.returncode == 2
-        assert "--git-dir" in result.stdout
+        assert "--git-dir" in result.stderr
 
     def test_pptd_dt_016_compound_clean_then_dirty_blocks(
         self, repo: Path, tmp_path_factory: pytest.TempPathFactory
@@ -345,7 +345,7 @@ class TestCommandMatching:
         result = run_hook(tmp_path, f"git -C {symlink} -C .. -C dirty push")
 
         assert result.returncode == 2
-        assert "tracked.py" in result.stdout
+        assert "tracked.py" in result.stderr
 
 
 # ── 邊界 ───────────────────────────────────────────────────────────────

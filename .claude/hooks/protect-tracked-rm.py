@@ -738,7 +738,8 @@ def _payload_cwd(data: dict[str, object], tool_input: dict[str, object]) -> Path
 def _main() -> None:
     """處理一筆 hook payload。"""
     try:
-        data = json.load(sys.stdin)
+        # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而放行
+        data = json.load(sys.stdin.buffer)
     except (json.JSONDecodeError, OSError, ValueError) as e:
         _diagnose(f"無法讀取 hook payload：{e}")
         sys.exit(0)
