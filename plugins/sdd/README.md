@@ -35,6 +35,7 @@ URL="https://github.com/heyu-ai/openspectra/releases/download/${VERSION}/${NAME}
 curl -fLO "$URL" && curl -fLO "$URL.sha256" &&
   { sha256sum -c "${NAME}.tar.gz.sha256" || shasum -a 256 -c "${NAME}.tar.gz.sha256"; } &&
   tar xzf "${NAME}.tar.gz" &&
+  sudo mkdir -p /usr/local/bin &&
   sudo install -m 0755 "${NAME}/spectra" /usr/local/bin/spectra
 ```
 
