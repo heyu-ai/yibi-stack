@@ -361,7 +361,8 @@ def _evaluate() -> list[str]:
     ValueError）、launch cwd 已刪除（getcwd 擲例外）、非 UTF-8 路徑等在 try 外擲例外時，會被
     settings.json 的 `|| exit 2` 反轉成 fail-closed（rule 02 外部資料邊界）。
     """
-    data = json.load(sys.stdin)
+    # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而放行
+    data = json.load(sys.stdin.buffer)
     if data.get("tool_name") != "Bash":
         return []
     command = data.get("tool_input", {}).get("command", "")

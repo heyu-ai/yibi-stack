@@ -77,7 +77,8 @@ def _scannable(command: str) -> str:
 def main() -> None:
     start = time.monotonic()
     try:
-        data = json.load(sys.stdin)
+        # 讀 bytes：文字模式依 locale 解碼，非 UTF-8 環境遇到中文指令會失敗而放行
+        data = json.load(sys.stdin.buffer)
     except (json.JSONDecodeError, ValueError):
         sys.exit(0)
 

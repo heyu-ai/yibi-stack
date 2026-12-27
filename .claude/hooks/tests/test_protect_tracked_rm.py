@@ -12,7 +12,7 @@ import shlex
 import subprocess
 import sys
 import time
-from io import StringIO
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from types import ModuleType
 
@@ -761,7 +761,8 @@ class TestTriStateFailures:
             raise RuntimeError("未預期測試錯誤")
 
         monkeypatch.setattr(HOOK_MODULE, "_parse_rm_invocations", raise_unexpected)
-        monkeypatch.setattr(HOOK_MODULE.sys, "stdin", StringIO(json.dumps(payload)))
+        stdin = TextIOWrapper(BytesIO(json.dumps(payload).encode()))
+        monkeypatch.setattr(HOOK_MODULE.sys, "stdin", stdin)
 
         with pytest.raises(SystemExit) as exited:
             HOOK_MODULE.main()
