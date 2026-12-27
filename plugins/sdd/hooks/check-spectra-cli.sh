@@ -8,7 +8,7 @@ if command -v spectra >/dev/null 2>&1; then
     exit 0
 fi
 
-MSG="[spectra plugin] spectra CLI not found in PATH. Amplifier methodology and openspec templates are fully usable without it. To enable archive/validate/analyze sub-flows, install Spectra.app for macOS: brew install --cask spectra-app (upstream: https://github.com/kaochenlong/spectra-app). macOS only -- Linux/Windows users can still use all skill methodology in degraded mode."
+MSG="[spectra plugin] spectra CLI not found in PATH. Amplifier methodology and openspec templates are fully usable without it. To enable archive/validate/analyze sub-flows, install OpenSpectra (recommended; macOS and Linux): cargo install spectra-cli, or a prebuilt binary from https://github.com/heyu-ai/openspectra/releases. Alternative: Spectra.app for macOS or Windows (https://github.com/kaochenlong/spectra-app). Run /sdd:setup for full instructions."
 
 MSG_ESC=$(printf '%s' "$MSG" | sed 's/\\/\\\\/g; s/"/\\"/g')
 
