@@ -113,8 +113,8 @@ class TestFormatGuard:
         _git(repo, "commit", "-q", "-m", "add unformatted")
         result = run_hook(repo, "git push origin feature")
         assert result.returncode == 2
-        assert "bad.py" in result.stdout
-        assert "ruff format" in result.stdout
+        assert "bad.py" in result.stderr
+        assert "ruff format" in result.stderr
 
     def test_pprf_dt_003_git_c_path_push_blocks(
         self, repo: Path, tmp_path_factory: pytest.TempPathFactory
@@ -127,7 +127,7 @@ class TestFormatGuard:
         _git(clean_cwd, "init", "-q")
         result = run_hook(clean_cwd, f"git -C {repo} push origin feature")
         assert result.returncode == 2
-        assert "bad.py" in result.stdout
+        assert "bad.py" in result.stderr
 
     def test_pprf_dt_004_payload_cwd_is_authoritative(
         self, repo: Path, tmp_path_factory: pytest.TempPathFactory
@@ -168,7 +168,7 @@ class TestFormatGuard:
         _init(decoy, ("clean.py", _FORMATTED))
         result = run_hook(decoy, "git -C .. -C target push origin feature", payload_cwd=decoy)
         assert result.returncode == 2
-        assert "bad.py" in result.stdout
+        assert "bad.py" in result.stderr
 
     def test_pprf_dt_011_multiple_pushes_second_target_blocks(
         self, repo: Path, tmp_path_factory: pytest.TempPathFactory
@@ -186,7 +186,7 @@ class TestFormatGuard:
         )  # 第一個 push 目標：非 git 目錄（_repo_root -> None）
         result = run_hook(nongit, f"git push origin a && git -C {repo} push origin b")
         assert result.returncode == 2
-        assert "bad.py" in result.stdout
+        assert "bad.py" in result.stderr
 
 
 # ── 指令匹配：只認真正執行的 git push ─────────────────────────────────
@@ -242,7 +242,7 @@ class TestCommandMatching:
         _git(repo, "commit", "-q", "-m", "add unformatted")
         result = run_hook(repo, command)
         assert result.returncode == 2
-        assert "bad.py" in result.stdout
+        assert "bad.py" in result.stderr
 
     def test_pprf_dt_009_unrecognized_option_fails_open(self, repo: Path) -> None:
         """PPRF-DT-009: push 前出現非白名單 option → 保守放行（fail-open，非本 guard 目的）"""
@@ -312,7 +312,7 @@ class TestEdgeCases:
         """
         result = run_hook(repo, "git push", ruff_override="python3 -c 'import sys; sys.exit(1)'")
         assert result.returncode == 2
-        assert "ruff format" in result.stdout
+        assert "ruff format" in result.stderr
 
     def test_pprf_eg_009_ruff_rc2_fails_open(self, repo: Path) -> None:
         """PPRF-EG-009: ruff rc==2（用法錯誤等，非 {0,1}）無法判定 → fail-open 放行。"""
@@ -335,8 +335,8 @@ class TestEdgeCases:
         )
         result = run_hook(repo, "git push", ruff_override=f"python3 {stub}")
         assert result.returncode == 2
-        assert "x.py" in result.stdout
-        assert "\x1b" not in result.stdout
+        assert "x.py" in result.stderr
+        assert "\x1b" not in result.stderr
 
     @_needs_ruff
     def test_pprf_eg_011_no_tracked_py_allows(self, tmp_path: Path) -> None:

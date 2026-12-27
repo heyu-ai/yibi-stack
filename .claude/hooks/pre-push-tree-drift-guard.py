@@ -18,7 +18,7 @@ push 出去的樹，納入只會製造誤報。
 
 Exit code:
   0 -> 放行
-  2 -> 攔截（block）並顯示說明
+  2 -> 攔截（block）並顯示說明。說明走 stderr：exit 2 時 Claude Code 不會把 stdout 交給 agent
 
 規則來源：~/.claude/CLAUDE.md「Verification Before Claiming Done」
 """
@@ -242,7 +242,10 @@ def main() -> None:
         else:
             dirty = []
     except GitCheckError as e:
-        print(f"[BLOCKED] {e}\n請改用 guard 可靜態確認目標工作樹的 git push 指令。")
+        print(
+            f"[BLOCKED] {e}\n請改用 guard 可靜態確認目標工作樹的 git push 指令。",
+            file=sys.stderr,
+        )
         sys.exit(2)
     if not found_push or not dirty:
         sys.exit(0)
@@ -261,7 +264,8 @@ def main() -> None:
         "  1. 這些改動該進 PR：git add <files> && git commit\n"
         "  2. 這些是無關的 WIP：git stash 之後再 push\n"
         "\n"
-        "規則來源：~/.claude/CLAUDE.md「Verification Before Claiming Done」"
+        "規則來源：~/.claude/CLAUDE.md「Verification Before Claiming Done」",
+        file=sys.stderr,
     )
     sys.exit(2)
 
