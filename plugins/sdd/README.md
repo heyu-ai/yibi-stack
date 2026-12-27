@@ -4,24 +4,51 @@ Claude Code plugin for Spec-Driven Development: Spectra amplifier methodology,
 figma-design-sync (Figma design context extraction + incremental sync), and OpenSpec
 change-management workflow.
 
-> **This plugin does NOT bundle the spectra CLI. Install Spectra.app separately (see Prerequisites).**
+> **This plugin does NOT bundle the spectra CLI. Install OpenSpectra separately (see Prerequisites).**
 > **v0.2 Upgrade note:** PR review skills (`pr-review-cycle`, `pr-cycle-fast`, `pr-cycle-deep`) have moved to `dev-cycle@yibi-stack`. If upgrading from `yibi-spectra`, run:
 > `claude plugin uninstall yibi-spectra@yibi-stack && claude plugin install sdd@yibi-stack dev-cycle@yibi-stack`
 
 ## Prerequisites
 
-**macOS (recommended):**
+The `archive`, `validate` and `analyze` sub-flows call a `spectra` command. Two projects provide one:
+
+| Project | Platforms | License |
+|---------|-----------|---------|
+| [OpenSpectra](https://github.com/heyu-ai/openspectra) (recommended) | macOS and Linux, x86_64 and arm64 | MIT |
+| [Spectra.app](https://github.com/kaochenlong/spectra-app) | macOS and Windows (x64), desktop app included | Proprietary |
+
+**OpenSpectra (recommended):**
 
 ```bash
-brew install --cask spectra-app
+cargo install spectra-cli
 ```
 
-Upstream: <https://github.com/kaochenlong/spectra-app> (open source, active — v2.3.x, monthly releases)
+Without a Rust toolchain, install a prebuilt binary. Set `VERSION` to the newest tag on the
+[releases page](https://github.com/heyu-ai/openspectra/releases) and `TARGET` to your platform:
+`aarch64-apple-darwin`, `x86_64-apple-darwin`, `aarch64-unknown-linux-musl` or `x86_64-unknown-linux-musl`.
 
-**Linux / Windows or no-CLI mode:**
+```bash
+VERSION=vX.Y.Z
+TARGET=aarch64-apple-darwin
+NAME="spectra-${VERSION}-${TARGET}"
+URL="https://github.com/heyu-ai/openspectra/releases/download/${VERSION}/${NAME}.tar.gz"
+curl -fLO "$URL" && curl -fLO "$URL.sha256" &&
+  { sha256sum -c "${NAME}.tar.gz.sha256" || shasum -a 256 -c "${NAME}.tar.gz.sha256"; } &&
+  tar xzf "${NAME}.tar.gz" &&
+  sudo mkdir -p /usr/local/bin &&
+  sudo install -m 0755 "${NAME}/spectra" /usr/local/bin/spectra
+```
 
-Amplifier methodology and all openspec templates work standalone without the CLI.
-`archive`, `validate`, `analyze` sub-flows require the macOS CLI (degraded mode on other platforms).
+**Spectra.app:** on macOS, `brew install --cask spectra-app`. On Windows, use the installer from its
+[releases page](https://github.com/kaochenlong/spectra-app/releases). The npm package from the same
+project, `@kaochenlong/spxa`, installs a command named `spxa`, which this plugin does not detect.
+
+OpenSpectra publishes no Windows binary. On Windows, use Spectra.app or OpenSpectra's Linux build inside WSL.
+
+If both are installed, `PATH` order decides which one `spectra` runs. `/sdd:setup` reports which it is.
+
+**Without the CLI:** the amplifier methodology and all openspec templates still work; only the three
+sub-flows above are unavailable.
 
 `spectra-amplifier` dispatches `problem-frames`, `event-storming`, and `qa-test-design` by skill
 name at runtime. Projects that use those steps need `methodology@yibi-stack` installed alongside
@@ -47,7 +74,7 @@ claude plugin install sdd@yibi-stack
 | `gherkin-scenario-writer` agent | Step 1c 平行 subagent：為單一 capability 撰寫 Gherkin scenarios（RFC 2119 GIVEN/WHEN/THEN）；多 capability 時由 spectra-amplifier 平行 dispatch |
 | `scripts/check_spec_coverage.py` | BDD Spec-Test Traceability Scanner（ADR-0008）；`--specs-dir`/`--tests-dir` 參數化 |
 | SessionStart hook | Detects whether `spectra` CLI is in PATH; injects a nudge when absent (silent when present) |
-| `/sdd:setup` command | Diagnose CLI installation status and print setup instructions |
+| `/sdd:setup` command | Diagnose CLI installation status, report which implementation is on PATH, and print setup instructions |
 | `references/` | 7 個 openspec 範本（新增 testplan-template.md） |
 
 ## openspec 目錄範例

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- sdd plugin 不再宣稱 spectra 只支援 macOS：README、`/sdd:setup` 與 SessionStart 提示改為優先安裝 OpenSpectra（macOS 與 Linux），Spectra.app 列為替代。`/sdd:setup` 另外回報 PATH 上的 `spectra` 是哪一個實作。
 - harness 出貨的 `protect-push.sh` 把攔截理由改印到 stderr。原本印在 stdout，push 被擋時 agent 只看到 `No stderr output`，不知道原因。已安裝的專案要重跑 `install-hook.sh` 才會更新。
 - `pr-cycle-fast` 只允許合併同一 GitHub 主機上實際通過審查與 CI 的 HEAD；推送新 commit 後須重審，即使下一輪 CI 尚未建立也會阻擋。重跑會刷新審查基準，手動合併後可核對收據再續接。Fast／deep 合併皆要求 GitHub 比對已核准的 HEAD（#612）。
 - 移除 lessons rows 的 200 識別碼上限，保留單一 snapshot 讀回全部 receipt owner 與新候選，避免投影及 tombstone reconciliation 永久停擺（#634）。
