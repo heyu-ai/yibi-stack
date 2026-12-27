@@ -61,6 +61,15 @@ repos:
         types: [shell]
         verbose: true  # advisory：script 預設 exit 0，verbose 讓 [WARN] 在通過時仍顯示（見 PR #241 mob review）
 
+      # (Source: PR #539、#722、#736)：同一類 bug 修了三次。只警告，跑一段時間沒有誤報再加 --fail。
+      - id: lint-hook-block-stderr
+        name: lint-hook-block-stderr (hook block reason must go to stderr, advisory)
+        entry: python3 scripts/lint_hook_block_stderr.py
+        language: system
+        pass_filenames: false
+        files: ^(\.claude/hooks/|plugins/[^/]+/hooks/|plugins/harness/skills/protect-push/|scripts/lint_hook_block_stderr\.py$)
+        verbose: true  # script 預設 exit 0，沒有 verbose 時 pre-commit 會吃掉 [WARN]
+
       - id: lint-skill-bash
         name: lint-skill-bash
         entry: python3 scripts/lint_skill_bash.py
