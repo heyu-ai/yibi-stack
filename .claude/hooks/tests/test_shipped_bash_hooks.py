@@ -1,7 +1,7 @@
-"""plugins/harness 出貨的 Bash hook：只處理「失敗時看不出來」的寫法。
+"""plugins/harness 出貨的 Bash hook：只提醒「失敗時看不出來」的寫法，不擋指令。
 
-直接讀 hooks.json 決定要跑哪些 hook，所以有人把格式檢查重新掛回去時，
-放行案例會變紅；拿掉 rg 或零寬字元檢查時，攔截案例會變紅。
+直接讀 hooks.json 決定要跑哪些 hook，所以有人把 rg、零寬字元或格式檢查重新掛回去時，
+放行案例會變紅。
 
 Probed. 突變驗證（2026-12-23，隔離副本）：對舊版 hook 跑，10 項變紅；把 rg 與零寬字元
 檢查關掉，6 項變紅；未突變時 19 項全綠。
@@ -11,6 +11,8 @@ set -e 提醒（2026-12-24，隔離副本）：對修正前的 hook 跑，10 項
 後來補一個命中案例、整段文字與 matcher 的斷言，抓到另外 6 個突變；未突變時 92 項全綠。
 no matches found 提醒（2026-12-27，隔離副本）：37 個突變（訊息前綴、欄位、抄輸出內容、提醒文字、
 錯誤輸入與編碼的處理、兩個事件的註冊與 async 等）各至少 1 項變紅；未突變時 146 項全綠。
+關閉 rg、零寬字元與 SessionStart（2026-12-27，隔離副本）：三項分別重新註冊，各至少 1 項變紅；
+拿掉 set -e 提醒，80 項變紅；未突變時 147 項全綠。
 """
 
 import hashlib
@@ -56,12 +58,11 @@ def _run_all(command: str) -> list[subprocess.CompletedProcess[str]]:
         "echo a\u200db",
     ],
 )
-def test_silent_failures_are_blocked(command: str) -> None:
+def test_disabled_checks_do_not_run(command: str) -> None:
+    """rg 與零寬字元檢查已關閉、觀察中；腳本還在，重新註冊時這裡會變紅。"""
     results = _run_all(command)
-    blocked = [r for r in results if r.returncode == 2]
-    assert len(blocked) == 1
-    assert blocked[0].stderr.strip() != ""
-    assert blocked[0].stdout.strip() == ""
+    assert results, "hooks.json 沒有任何 PreToolUse hook"
+    assert [(r.returncode, r.stdout, r.stderr) for r in results] == [(0, "", "")] * len(results)
 
 
 @pytest.mark.parametrize(
@@ -227,7 +228,12 @@ def test_other_set_usage_gets_no_reminder(command: str) -> None:
     assert [(r.returncode, r.stdout, r.stderr) for r in results] == [(0, "", "")] * len(results)
 
 
-def test_session_start_injects_short_context() -> None:
+def test_session_start_is_not_registered() -> None:
+    config = json.loads((_PLUGIN / "hooks" / "hooks.json").read_text("utf-8"))
+    assert set(config["hooks"]) == {"PreToolUse", "PostToolUse", "PostToolUseFailure"}
+
+
+def test_session_start_script_still_works_for_rollback() -> None:
     result = subprocess.run(
         ["bash", str(_PLUGIN / "hooks" / "session-start")],
         capture_output=True,

@@ -118,3 +118,11 @@ maintainer's sessions run in auto mode, where blocking a working command costs m
 prompt it avoids. The `.claude/hooks/` copy is unchanged: `scripts/lint_skill_bash.py` uses it
 to lint shipped skills, whose users may run in other permission modes. The removal condition
 above now applies to that copy only.
+
+## Update 2026-12-27: shipped copy is no longer registered
+
+howie decided to retire the blocking checks in stages: disable, observe for 14 days, then delete.
+`plugins/harness/hooks/hooks.json` no longer registers `bash-ap1-inline-check.sh` (D6),
+`bash-ap2-check.py`, or `session-start`. The files stay in the plugin so that registering them
+again is enough to roll back. The `.claude/hooks/` copies are unchanged, and the removal condition
+above still applies to them.
