@@ -57,8 +57,8 @@ Prerequisites 段落與 `[FAIL]` 訊息讓使用者知道要裝什麼：
 
 `/pr-retro` 從 PR 的 title / body / AC / commits / diff 推論五題回顧草稿——這些內容由
 `dev-cycle` 的 PR 生命週期 skill（`pr-cycle-deep` / `pr-cycle-fast` / `pr-review-cycle`）建立
-的 PR 產生。這不是一個會讓 `/pr-retro` 執行期失敗的硬依賴（`gh pr view` 對任何存在的 PR 都能
-讀），但語意上 `/pr-retro` 是週期的收尾步驟，前提是週期的前段（開 PR、review、merge）已經
+的 PR 產生。這不是一個會讓 `/pr-retro` 執行期失敗的硬依賴（`pr_context.py` 以 REST 讀取，任何讀得到的
+PR 都可以），但語意上 `/pr-retro` 是週期的收尾步驟，前提是週期的前段（開 PR、review、merge）已經
 發生。
 
 ### 3. `spectra-amplifier`（sdd）→ `problem-frames` / `event-storming` / `qa-test-design`（methodology）
