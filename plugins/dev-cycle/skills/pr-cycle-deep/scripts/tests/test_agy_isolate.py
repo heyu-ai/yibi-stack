@@ -465,11 +465,18 @@ def test_soft_deny_without_admin_policy_does_not_rerun(isolated_repo: dict, stag
 
 
 @pytest.mark.parametrize("stage", STAGES)
-@pytest.mark.parametrize("ending", ["success", "failure", "timeout", "sigterm", "sigint"])
+@pytest.mark.parametrize(
+    "ending", ["success", "failure", "timeout", "sigterm", "sigint", "sigint-ignored-by-parent"]
+)
 def test_descendants_signals_and_timeout_cleanup(
-    isolated_repo: dict, stage: str, ending: str
+    isolated_repo: dict, stage: str, ending: str, request: pytest.FixtureRequest
 ) -> None:
     require_isolation()
+    if ending == "sigint-ignored-by-parent":
+        # `pytest ... &` starts with SIGINT ignored; CI runs in the foreground, so reproduce it.
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        request.addfinalizer(lambda: signal.signal(signal.SIGINT, previous))
+        ending = "sigint"
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -488,6 +495,8 @@ def test_descendants_signals_and_timeout_cleanup(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            # An ignored SIGINT is inherited, and bash cannot trap a signal ignored on entry.
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
         )
         try:
             connection, _ = listener.accept()
