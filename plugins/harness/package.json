@@ -1,7 +1,7 @@
 {
   "name": "harness",
-  "version": "1.25.23",
-  "description": "Claude Code harness engineering plugin: readiness evaluation, bash anti-pattern hooks, push protection, fleet usage and burn-rate guarding, plugin migration check, and plugin cache pruning.",
+  "version": "1.25.24",
+  "description": "Claude Code harness engineering plugin: readiness evaluation, bash reminder hooks, push protection, fleet usage and burn-rate guarding, plugin migration check, and plugin cache pruning.",
   "omp": {},
   "keywords": [
     "harness",
