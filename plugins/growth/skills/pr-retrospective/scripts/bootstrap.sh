@@ -56,7 +56,7 @@ if ! command -v gh >/dev/null 2>&1; then
   exit 1
 fi
 if ! command -v python3 >/dev/null 2>&1; then
-  echo '[FAIL] python3 not installed' >&2
+  echo '[FAIL] 缺少 python3' >&2
   exit 1
 fi
 SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
@@ -90,16 +90,19 @@ if [ -z "$PR_NUMBER" ] && [ -n "$TARGET_REPO" ]; then
   fi
 fi
 if [ -n "$PR_NUMBER" ] || [ -n "$TARGET_REPO" ]; then
-  CWD_REPO=""
-  if ! CWD_REPO=$(python3 "$SCRIPT_DIR/pr_context.py" cwd-repo); then
+  # 這裡的查詢失敗不是啟動失敗：原因併入 [WARN]，不讓 [FAIL] 出現在 stderr
+  if CWD_OUTPUT=$(python3 "$SCRIPT_DIR/pr_context.py" cwd-repo 2>&1); then
+    CWD_REPO="${CWD_OUTPUT##*$'\n'}"
+  else
     CWD_REPO=""
-    echo '[WARN] 無法確認 cwd 所屬 repo；寫入前必須確認目標專案' >&2
+    CWD_REASON="${CWD_OUTPUT//\[FAIL\] /}"
+    echo "[WARN] 無法確認 cwd 所屬 repo（${CWD_REASON}）；寫入前必須確認目標專案" >&2
   fi
   if [ -n "$PR_NUMBER" ]; then
     REPO_ARGS=()
     if [ -n "$TARGET_REPO" ]; then REPO_ARGS=(--repo "$TARGET_REPO"); fi
     if ! PR_URL=$(python3 "$SCRIPT_DIR/pr_context.py" identity --pr "$PR_NUMBER" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"}); then
-      echo '[FAIL] 無法確認 PR 所屬 repo；停止，不使用 cwd 猜測專案' >&2
+      echo '[FAIL] 無法確認 PR 所屬 repo；停止，不使用 cwd 猜測專案。可加 --repo owner/name（需同時給 --pr <n>）或設 GH_REPO' >&2
       exit 1
     fi
     if ! [[ "$PR_URL" =~ ^https://github.com/([^/]+)/([^/]+)/pull/([1-9][0-9]*)$ ]] ||

@@ -23,7 +23,14 @@ Step 5 提到的 `gh issue list` 與 `gh issue comment` 是給使用者手動執
 - **否決：直接在 SKILL.md 改寫成多個 `gh api` 指令**。狀態轉換、分頁與失敗處理要靠 agent 每次照做，測不到。
 
 輸出一份 JSON，欄位名稱沿用現在的 `gh pr view --json`：`url`、`title`、`body`、`state`、`mergedAt`、`labels`、
-`additions`、`deletions`、`commits`（標題清單）、`files`（路徑清單）、`reviewer_comments`。
+`additions`、`deletions`、`commits`、`files`（路徑清單）、`reviewer_comments`。
+
+`commits` 是物件清單：`sha`（完整）、`headline`（訊息第一行）、`body`（其餘內文）、`authoredDate`、`author`（姓名，
+不含 email）。`headline` 與 `body` 去掉 `\r`。SKILL.md 的草稿要引用 commit SHA，只留標題會引不出來。
+
+JSON 以 `indent=2` 分行輸出。移除舊流程的 `head` 截短後，大型 PR 的輸出可能超過工具上限而被另存檔案；
+單行 JSON 無法用行號分段讀，SKILL.md Step 1 要求分段讀完才可寫草稿。
+- **否決：限制每個欄位的長度**。會回到用部分資料寫草稿。
 
 | REST | 輸出的 `state` |
 |---|---|
@@ -38,18 +45,39 @@ PR 網址沿用現有檢查：必須是 `https://github.com/<owner>/<name>/pull/
 
 ### D2：目前目錄的 repo 由 git remote 解析，再以 REST 取得正式名稱
 
-`gh repo view` 改成：有 `upstream` remote 就用它，否則用 `origin`；解析 SSH 與 HTTPS 兩種網址，
-再用 `gh api repos/<owner>/<name>` 取得 `full_name`。改名過的 repo 會得到新名稱（實測 `howie/yibi-stack` 回傳 `heyu-ai/yibi-stack`）。
+`gh repo view` 改成依序判斷：
+
+1. `git config --get-regexp '^remote\..*\.gh-resolved$'`（`gh repo set-default` 記下的結果）。值為 `base` 時用該
+   remote 的網址解析；值為 `owner/name` 時用它。多筆指向不同 repo 時停止。
+2. 沒有上述設定時，有 `upstream` remote 就用它，否則用 `origin`。
+
+網址解析 SSH 與 HTTPS 兩種寫法，再用 `gh api repos/<owner>/<name>` 取得 `full_name`。改名過的 repo 會得到新名稱（實測 `howie/yibi-stack` 回傳 `heyu-ai/yibi-stack`）。
 解析或查詢失敗時維持現有行為：`cwd repo=unknown`，要求使用者確認專案。`upstream` 優先的順序與
 `pr-cycle-deep` 的 `setup-review-dir.sh` 相同。
 
+remote 解析失敗時，訊息提示「加 `--repo owner/name`（需同時給 `--pr <n>`）或設 `GH_REPO`」。
+repo 名稱的任一段是 `.` 或 `..` 時拒絕，避免組出跳出 `repos/<owner>/<name>` 的 API 路徑。
+
 ### D3：依分支找 PR 時，無法判斷就停止
+
+目前不在任何分支上（detached HEAD）時停止。查詢前先用 `GET repos/<repo>` 取得 `default_branch`，再讀
+`branch.<b>.pushRemote`、`branch.<b>.merge`、`branch.<b>.remote`，確認本機分支名 `<b>` 可以代表這個分支：
+
+| 設定 | 處理 |
+|---|---|
+| `pushRemote` 有設且不是 `origin` | 停止 |
+| `merge` 沒設，或指向 `default_branch`（從 `origin/main` 建出的分支） | 用 `<b>` 查詢 |
+| `merge` 的分支名等於 `<b>` 且 `remote` 是 `origin` | 用 `<b>` 查詢 |
+| `merge` 的其他值 | 停止 |
+
+- **否決：改用追蹤的遠端分支名查詢**。追蹤設定不代表 PR 的 head 一定在那裡；猜錯會選到別的 PR 且不被發現，停下來只多打一次編號。
 
 以 `GET repos/<repo>/pulls?state=all&head=<owner>:<branch>` 查詢：
 
 | 結果 | 處理 |
 |---|---|
 | 恰好一個 open | 採用 |
+| 沒有 open，且目前分支就是 `default_branch` | 停止（預設分支的歷史 PR 不代表目前的工作） |
 | 沒有 open，恰好一個已關閉或合併 | 採用 |
 | 其他（零個、多個 open、沒有 open 但有多個） | 停止，要求 `--pr <n>` |
 
@@ -65,11 +93,11 @@ PR 網址沿用現有檢查：必須是 `https://github.com/<owner>/<name>/pull/
 | `pr_context.py identity --pr N [--repo R]` | PR 的正式網址 | 0 成功；1 查詢失敗，或網址格式、編號不符 |
 | `pr_context.py context --pr N --repo R` | D1 的 JSON | 0 成功；1 任一請求失敗，stdout 為空 |
 
-所有診斷都寫到 stderr。
+所有診斷都寫到 stderr。參數錯誤一律 exit 2。
 
 ### 介面的補充約定
 
-- `labels` 是名稱字串的清單；`commits` 是每個 commit 訊息的第一行；`files` 是路徑字串；`reviewer_comments` 是留言內文字串。
+- `labels` 是名稱字串的清單；`commits` 是 D1 的物件清單；`files` 是路徑字串；`reviewer_comments` 是留言內文字串。
 - `detect` 與 `identity` 沒給 `--repo` 時，先看環境變數 `GH_REPO`，再用 D2 的 remote 解析。`gh api` 的明確路徑不讀 `GH_REPO`，要由腳本自己處理。
 - 查詢參數直接編進路徑，不用 `-f`／`-F`（`gh api` 帶參數時預設改成 POST）。
 - GitHub 的 commit 清單最多 250 筆、檔案清單最多 3000 筆。超過時讀不完整，`context` 直接失敗。出處：<https://docs.github.com/en/rest/pulls/pulls>（「Lists a maximum of 250 commits for a pull request」「Responses include a maximum of 3000 files」，2026-12-28 查）。
@@ -77,7 +105,10 @@ PR 網址沿用現有檢查：必須是 `https://github.com/<owner>/<name>/pull/
 ## Risks / Trade-offs
 
 - **會改到每次 retro 都用到的讀取**：對同一批 PR 比對新舊兩種讀法的輸出，並保留現有 bootstrap 測試的情境。
-- **雲端只實測過其中一個端點**：見 problem-frame.md 的 W1。合併前在真的 cloud session 把四個子指令都跑過一次。
+- **雲端實測的範圍**：四個子指令與 `bootstrap.sh` 於 2026-12-28 在真的 cloud session 全部成功（commit `bdf56e3`，
+  見 problem-frame.md 的 W1）。之後才加入的追蹤分支判斷與 `gh-resolved` 判斷只在本機以 fake `gh` 測過；
+  它們讀的是本機 git 設定，新增的 REST 請求 `GET repos/<repo>` 與 `cwd-repo` 已實測的是同一個端點。
+- **沒有看 `remote.pushDefault`**：追蹤分支判斷只讀三個 `branch.<b>.*` 設定。
 
 ## 衝突偵測
 

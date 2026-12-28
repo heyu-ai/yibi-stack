@@ -6,6 +6,7 @@ GitHub 是唯一的假邊界。任何其他呼叫形式（``gh pr``、``gh repo 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ from typing import Any
 FAKE_SOURCE = r"""
 import json, re, sys
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 argv = sys.argv[1:]
@@ -79,7 +80,12 @@ name, rest = repo_match.group(1), repo_match.group(2) or ""
 if not rest:
     if name not in state["repos"]:
         not_found()
-    emit({"full_name": state["repos"][name]})
+    emit(
+        {
+            "full_name": state["repos"][name],
+            "default_branch": state["default_branches"].get(name, "main"),
+        }
+    )
 
 prs = state["prs"].get(name, [])
 if rest == "/pulls":
@@ -102,6 +108,22 @@ page(found[0][sub[1:]])
 """
 
 
+_DEFAULT = object()
+AUTHOR = {"name": "Dev One", "email": "dev@example.invalid", "date": "2026-12-01T01:02:03Z"}
+
+
+def commit_sha(index: int) -> str:
+    return hashlib.sha1(str(index).encode(), usedforsecurity=False).hexdigest()
+
+
+def read_violations(bindir: Path) -> list[dict[str, Any]]:
+    log = bindir / "gh-calls.jsonl"
+    if not log.exists():
+        return []
+    calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    return [call for call in calls if "violation" in call]
+
+
 def make_pr(
     number: int,
     *,
@@ -110,10 +132,10 @@ def make_pr(
     state: str = "open",
     merged: bool = False,
     merged_at: str | None = None,
-    url: str | None = None,
+    url: object = _DEFAULT,
     commits: list[str] | None = None,
     files: list[str] | None = None,
-    comments: list[tuple[str, str]] | None = None,
+    comments: list[tuple[str | None, str | None]] | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
     commits = ["feat: page"] if commits is None else commits
@@ -121,7 +143,7 @@ def make_pr(
     comments = [] if comments is None else comments
     obj = {
         "number": number,
-        "html_url": url if url is not None else f"https://github.com/{repo}/pull/{number}",
+        "html_url": f"https://github.com/{repo}/pull/{number}" if url is _DEFAULT else url,
         "title": "Fix paging",
         "body": "說明",
         "state": state,
@@ -137,9 +159,22 @@ def make_pr(
     return {
         "head": head,
         "object": obj,
-        "commits": [{"commit": {"message": f"{text}\n\nbody"}} for text in commits],
+        # 含換行的字串視為完整訊息，否則補上固定內文
+        "commits": [
+            {
+                "sha": commit_sha(index),
+                "commit": {
+                    "message": text if "\n" in text else f"{text}\n\nbody",
+                    "author": AUTHOR,
+                },
+            }
+            for index, text in enumerate(commits)
+        ],
         "files": [{"filename": path} for path in files],
-        "comments": [{"user": {"login": who}, "body": body} for who, body in comments],
+        "comments": [
+            {"user": None if who is None else {"login": who}, "body": body}
+            for who, body in comments
+        ],
     }
 
 
@@ -154,13 +189,21 @@ class FakeGh:
         path.chmod(0o755)
         self.path = path
         self.repos: dict[str, str] = {"acme/widget": "acme/widget"}
+        self.default_branches: dict[str, str] = {}
         self.prs: dict[str, list[dict[str, Any]]] = {}
         self.fail: dict[str, Any] = {}
         self.save()
 
     def save(self) -> None:
         (self.bindir / "gh-state.json").write_text(
-            json.dumps({"repos": self.repos, "prs": self.prs, "fail": self.fail}),
+            json.dumps(
+                {
+                    "repos": self.repos,
+                    "default_branches": self.default_branches,
+                    "prs": self.prs,
+                    "fail": self.fail,
+                }
+            ),
             encoding="utf-8",
         )
 
@@ -175,7 +218,7 @@ class FakeGh:
         return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
 
     def violations(self) -> list[dict[str, Any]]:
-        return [call for call in self.calls() if "violation" in call]
+        return read_violations(self.bindir)
 
     def requests(self) -> list[str]:
         return [call["argv"][1] for call in self.calls() if "path" in call]

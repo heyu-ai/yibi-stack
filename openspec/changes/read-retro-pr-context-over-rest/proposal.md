@@ -56,7 +56,7 @@ cloud 的 GitHub proxy 一律回 403（2026-12-27 於 PR #733 實測）。
 
 ## 假設
 
-單一來源是 [problem-frame.md](problem-frame.md) 的 W。其中 W1 只有部分實測，合併前要在雲端補驗。
+單一來源是 [problem-frame.md](problem-frame.md) 的 W。其中 W1 已於 2026-12-28 在 cloud session 實測成立（範圍見 design.md 的 Risks）。
 
 ## 硬性限制
 

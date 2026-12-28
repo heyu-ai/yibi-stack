@@ -8,12 +8,20 @@ import re
 import shutil
 import subprocess  # nosec B404
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from retro_fake_gh import FakeGh, make_pr
+from retro_fake_gh import FakeGh, make_pr, read_violations
 
 SKILL = Path(__file__).resolve().parents[2] / "plugins/growth/skills/pr-retrospective"
+
+
+@pytest.fixture(autouse=True)
+def _no_gh_violations(tmp_path: Path) -> Iterator[None]:
+    """失敗路徑也要檢查：被 fake gh 擋下的呼叫同樣只會讓指令 exit 1。"""
+    yield
+    assert read_violations(tmp_path / "bin") == []
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -213,7 +221,6 @@ def test_bootstrap_pr_lookup_failure_never_publishes_project(
     """RETRO-EG-001: API 失敗、無效 URL 或不同 PR 不得退回 cwd 專案。
 
     spec: retro-pr-context-read#pr-url-invalid-stops
-    spec: retro-pr-context-read#detect-request-fails
     tc: RETCTX-EG-005
     """
     env = _environment(tmp_path)
@@ -230,6 +237,8 @@ def test_bootstrap_pr_lookup_failure_never_publishes_project(
     assert result.returncode == 1
     assert result.stdout == ""
     assert "[FAIL]" in result.stderr
+    for hint in ("--repo owner/name", "--pr <n>", "GH_REPO"):
+        assert hint in result.stderr, result.stderr
 
 
 def test_detect_pr_script_propagates_search_failure(tmp_path: Path, caller_worktree: Path) -> None:
@@ -238,7 +247,11 @@ def test_detect_pr_script_propagates_search_failure(tmp_path: Path, caller_workt
     """
     env = _environment(tmp_path)
     gh = _fake_gh(tmp_path)
-    assert _run("detect-pr.sh", caller_worktree, env).returncode == 1
+    pr = make_pr(42, repo="heyu-ai/local-project", head="heyu-ai:feature")
+    gh.add(pr, repo="heyu-ai/local-project")
+    assert _run("detect-pr.sh", caller_worktree, env).stdout == "PR_NUMBER=42\n"
+    gh.reset_log()
+    assert _run("detect-pr.sh", caller_worktree, env).returncode == 0
     (search,) = [path for path in gh.requests() if "/pulls?" in path]
     gh.fail = {search: 502}
     gh.save()
@@ -298,6 +311,10 @@ def test_bootstrap_takes_project_from_pr_url(
     assert values["PROJECT_CONFIRMATION_REQUIRED"] == ("false" if case == "same" else "true")
     if case in ("no-remote", "lookup-404"):
         assert "cwd repo=unknown" in result.stderr
+        assert "[FAIL]" not in result.stderr, result.stderr
+        reason = "origin" if case == "no-remote" else "404"
+        warning = result.stderr[result.stderr.index("[WARN]") :]
+        assert reason in warning.split("cwd repo=unknown")[0], result.stderr
 
 
 @pytest.mark.parametrize(
@@ -316,7 +333,7 @@ def test_bootstrap_output_matches_graphql_version_golden(
     project: str,
     confirmation: str,
 ) -> None:
-    """期望值是改用 REST 之前的 bootstrap.sh（origin/main）實際跑出的輸出。
+    """期望值是改用 REST 之前的 bootstrap.sh（commit 1d7e4bc5）實際跑出的輸出。
 
     spec: retro-pr-context-read#cwd-repo-unknown-or-different
     tc: RETCTX-DT-005
@@ -329,7 +346,6 @@ def test_bootstrap_output_matches_graphql_version_golden(
         gh.add(make_pr(42, repo=repo), repo=repo)
     _git(caller_worktree, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
     values = _values(_run("bootstrap.sh", caller_worktree, env, "--pr", "42"))
-    values.pop("RETRO_MODE", None)
     assert values == {
         "PR_REPO": pr_repo,
         "PROJECT_CONFIRMATION_REQUIRED": confirmation,
@@ -361,6 +377,8 @@ def test_cwd_lookup_failure_with_valid_pr_still_requires_confirmation(
     assert values["REAL_WORKDIR"] == str(caller_worktree.resolve())
     assert values["BRANCH"] == "feature"
     assert "cwd repo=unknown" in result.stderr
+    assert "[FAIL]" not in result.stderr, result.stderr
+    assert "[WARN]" in result.stderr and "500" in result.stderr
 
 
 @pytest.mark.parametrize("ambiguous", [False, True])
@@ -383,6 +401,45 @@ def test_gh_repo_without_pr_detects_the_branch_pr(
         assert values["PR_REPO"] == "heyu-ai/target"
         assert values["ORIG_PROJECT"] == "target"
         assert values["PROJECT_CONFIRMATION_REQUIRED"] == "true"
+
+
+def test_bootstrap_honours_gh_default_repo(tmp_path: Path, caller_worktree: Path) -> None:
+    """spec: retro-pr-context-read#cwd-repo-gh-default
+    tc: RETCTX-DT-012
+    """
+    env = _environment(tmp_path)
+    fork, parent = "heyu-ai/local-project", "acme/widget"
+    gh = _fake_gh(tmp_path, parent)
+    for repo in (fork, parent):
+        gh.add(make_pr(5, repo=repo), repo=repo)
+    _git(caller_worktree, "remote", "add", "upstream", f"https://github.com/{parent}.git")
+    _git(caller_worktree, "config", "remote.origin.gh-resolved", "base")
+    values = _values(_run("bootstrap.sh", caller_worktree, env, "--pr", "5"))
+    assert values["PR_REPO"] == fork
+    assert values["PROJECT_CONFIRMATION_REQUIRED"] == "false"
+
+
+def test_bootstrap_reports_missing_python_in_chinese(tmp_path: Path, caller_worktree: Path) -> None:
+    env = _environment(tmp_path)
+    (tmp_path / "bin/python3").unlink()
+    result = _run("bootstrap.sh", caller_worktree, env)
+    assert result.returncode == 1
+    assert "[FAIL] 缺少 python3" in result.stderr
+
+
+def test_runbook_describes_output_and_untrusted_fields() -> None:
+    """[doc] 只證明規則有寫。
+
+    spec: retro-pr-context-read#context-output-segmentable
+    tc: RETCTX-VL-005
+    """
+    section = _pr_read_section()
+    (untrusted,) = [line for line in section.splitlines() if "別人可以寫入" in line]
+    for field in ("title", "body", "commits", "files", "labels", "reviewer_comments"):
+        assert f"`{field}`" in untrusted, field
+    for field in ("sha", "headline", "authoredDate", "author"):
+        assert f"`{field}`" in section, field
+    assert "分段讀完" in section and "才可寫草稿" in section
 
 
 def _pr_read_section() -> str:
