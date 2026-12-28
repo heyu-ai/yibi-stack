@@ -93,7 +93,7 @@ repo 名稱的任一段是 `.` 或 `..` 時拒絕，避免組出跳出 `repos/<o
 | `pr_context.py identity --pr N [--repo R]` | PR 的正式網址 | 0 成功；1 查詢失敗，或網址格式、編號不符 |
 | `pr_context.py context --pr N --repo R` | D1 的 JSON | 0 成功；1 任一請求失敗，stdout 為空 |
 
-所有診斷都寫到 stderr。參數錯誤一律 exit 2。
+所有診斷都寫到 stderr。命令列格式錯誤（缺必要參數、`--pr` 不是正整數）是 exit 2；`--repo` 值不合法仍是 exit 1。
 
 ### 介面的補充約定
 

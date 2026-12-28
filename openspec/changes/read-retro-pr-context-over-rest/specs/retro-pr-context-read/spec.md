@@ -74,7 +74,7 @@ When no PR number is given, the system SHALL use the single PR that corresponds 
 
 #### Scenario: detect-single-candidate -- A unique candidate is selected
 
-- **GIVEN** the current branch has exactly one open PR, or has no open PR and exactly one closed or merged PR
+- **GIVEN** the current branch has exactly one open PR, or is not the default branch of the target repository and has no open PR and exactly one closed or merged PR
 - **WHEN** `pr_context.py detect` runs
 - **THEN** it SHALL print `PR_NUMBER=<n>` for that PR and exit 0
 - **AND** the flow SHALL NOT ask the user for `--pr <n>`
@@ -184,7 +184,7 @@ If any read of PR data fails, the system SHALL stop and explain the reason, and 
 
 #### Scenario: detect-request-fails -- A failed PR search stops the flow
 
-- **GIVEN** the REST request that searches for the PR of the current branch fails
+- **GIVEN** a REST request that detection needs fails, either reading the default branch or searching for the PR of the current branch
 - **WHEN** `pr_context.py detect` runs
 - **THEN** it SHALL exit 1 and the flow SHALL stop with the reason
 - **AND** the flow SHALL NOT produce a draft

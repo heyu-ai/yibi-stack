@@ -5,7 +5,8 @@ cloud session 的 GitHub proxy 擋掉 GraphQL，而 `gh pr view`／`gh repo view
 所以一律用 `gh api repos/...`。查詢參數直接編進路徑：`gh api` 帶 -f／-F 時預設改成 POST。
 只用標準函式庫，且相容 Python 3.9（macOS 內建版本）。
 
-子指令（診斷訊息都寫到 stderr，讀取失敗時 exit 1、參數錯誤時 exit 2，兩者 stdout 都為空）：
+子指令（診斷訊息都寫到 stderr；讀取失敗或 repo 名稱不合法時 exit 1，命令列格式錯誤時 exit 2，
+兩者 stdout 都為空）：
   detect [--repo R]            -> PR_NUMBER=<n>
   cwd-repo                     -> <owner>/<name>
   identity --pr N [--repo R]   -> PR 的正式網址
