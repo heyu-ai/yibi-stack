@@ -176,7 +176,9 @@ def _current_branch() -> str:
 
 def _check_tracking(branch: str, default_branch: str) -> None:
     """分支追蹤的是別的遠端分支時，用本機名稱查詢可能選到另一個 PR。"""
-    push_remote = _git_config("--get", f"branch.{branch}.pushRemote")
+    push_remote = _git_config("--get", f"branch.{branch}.pushRemote") or _git_config(
+        "--get", "remote.pushDefault"
+    )
     if push_remote is not None and push_remote != "origin":
         raise ReadError(f"分支 {branch} 推送到 {push_remote} 而不是 origin；請用 --pr <n> 指定")
     merge = _git_config("--get", f"branch.{branch}.merge")

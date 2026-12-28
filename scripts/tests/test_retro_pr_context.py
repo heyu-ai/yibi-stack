@@ -583,6 +583,7 @@ def test_detect_detached_head_stops(box: Sandbox) -> None:
         {"merge": "refs/heads/review-work", "remote": "upstream"},
         {"merge": "refs/pull/43/head", "remote": "origin"},
         {"pushRemote": "fork"},
+        {"pushDefault": "fork"},
         {"merge": "refs/heads/main", "remote": "origin", "pushRemote": "fork"},
     ],
 )
@@ -592,7 +593,8 @@ def test_detect_stops_when_tracking_points_elsewhere(box: Sandbox, config: dict[
     """
     box.init(branch="review-work")
     for key, value in config.items():
-        box.git("config", f"branch.review-work.{key}", value)
+        section = "remote" if key == "pushDefault" else "branch.review-work"
+        box.git("config", f"{section}.{key}", value)
     box.gh.add(make_pr(42, head="acme:review-work"))
     box.gh.add(make_pr(43, head="acme:feat/x"))
     result = box.run("detect")

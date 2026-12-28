@@ -61,11 +61,11 @@ repo 名稱的任一段是 `.` 或 `..` 時拒絕，避免組出跳出 `repos/<o
 ### D3：依分支找 PR 時，無法判斷就停止
 
 目前不在任何分支上（detached HEAD）時停止。查詢前先用 `GET repos/<repo>` 取得 `default_branch`，再讀
-`branch.<b>.pushRemote`、`branch.<b>.merge`、`branch.<b>.remote`，確認本機分支名 `<b>` 可以代表這個分支：
+`branch.<b>.pushRemote`、`branch.<b>.merge`、`branch.<b>.remote`、`remote.pushDefault`，確認本機分支名 `<b>` 可以代表這個分支：
 
 | 設定 | 處理 |
 |---|---|
-| `pushRemote` 有設且不是 `origin` | 停止 |
+| `pushRemote`（沒設時看 `remote.pushDefault`）有設且不是 `origin` | 停止 |
 | `merge` 沒設，或指向 `default_branch`（從 `origin/main` 建出的分支） | 用 `<b>` 查詢 |
 | `merge` 的分支名等於 `<b>` 且 `remote` 是 `origin` | 用 `<b>` 查詢 |
 | `merge` 的其他值 | 停止 |
@@ -108,7 +108,6 @@ repo 名稱的任一段是 `.` 或 `..` 時拒絕，避免組出跳出 `repos/<o
 - **雲端實測的範圍**：四個子指令與 `bootstrap.sh` 於 2026-12-28 在真的 cloud session 全部成功（commit `bdf56e3`，
   見 problem-frame.md 的 W1）。之後才加入的追蹤分支判斷與 `gh-resolved` 判斷只在本機以 fake `gh` 測過；
   它們讀的是本機 git 設定，新增的 REST 請求 `GET repos/<repo>` 與 `cwd-repo` 已實測的是同一個端點。
-- **沒有看 `remote.pushDefault`**：追蹤分支判斷只讀三個 `branch.<b>.*` 設定。
 
 ## 衝突偵測
 
