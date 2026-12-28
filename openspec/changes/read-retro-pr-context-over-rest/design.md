@@ -72,7 +72,7 @@ PR 網址沿用現有檢查：必須是 `https://github.com/<owner>/<name>/pull/
 - `labels` 是名稱字串的清單；`commits` 是每個 commit 訊息的第一行；`files` 是路徑字串；`reviewer_comments` 是留言內文字串。
 - `detect` 與 `identity` 沒給 `--repo` 時，先看環境變數 `GH_REPO`，再用 D2 的 remote 解析。`gh api` 的明確路徑不讀 `GH_REPO`，要由腳本自己處理。
 - 查詢參數直接編進路徑，不用 `-f`／`-F`（`gh api` 帶參數時預設改成 POST）。
-- GitHub 的 commit 清單最多 250 筆、檔案清單最多 3000 筆。超過時讀不完整，`context` 直接失敗。
+- GitHub 的 commit 清單最多 250 筆、檔案清單最多 3000 筆。超過時讀不完整，`context` 直接失敗。出處：<https://docs.github.com/en/rest/pulls/pulls>（「Lists a maximum of 250 commits for a pull request」「Responses include a maximum of 3000 files」，2026-12-28 查）。
 
 ## Risks / Trade-offs
 
