@@ -22,6 +22,6 @@ TC 與 MV 的內容見 [testplan.md](testplan.md)，介面與 exit code 見 [des
 ## 3. 真實環境與收尾
 
 - [x] 3.1 執行 MV-001：對至少 3 個真實 PR 比對新舊讀法，把差異與說明寫進 PR。
-- [ ] 3.2 執行 MV-002：在真的 cloud session 跑過所有子指令，結果寫回 problem-frame.md 的 W1。不通過就不合併。
+- [x] 3.2 執行 MV-002：在真的 cloud session 跑過所有子指令，結果寫回 problem-frame.md 的 W1。不通過就不合併。
 - [x] 3.3 以 `scripts/sync-plugin-versions.sh` 升 plugin 版號、更新 `CHANGELOG.md`。README 的「不能用」名單不改。
-- [ ] 3.4 `check_testplan_trace.py --strict --change read-retro-pr-context-over-rest` exit 0，`make ci` 通過。
+- [x] 3.4 `check_testplan_trace.py --strict --change read-retro-pr-context-over-rest` exit 0，`make ci` 通過。

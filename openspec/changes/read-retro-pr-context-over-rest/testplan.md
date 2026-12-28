@@ -85,7 +85,7 @@ Test Purpose 標 `[doc]` 的 TC 只檢查 SKILL.md 的指定段落有寫某條�
 以下項目需要真實環境或真實 agent，無法自動化。
 
 - [x] MV-001 對至少 3 個真實 PR 比較新舊讀取方式的輸出（一個 merged、一個 closed 未合併、一個 commits 或 files 超過 100 筆）：url、title、body、state、mergedAt、labels、additions、deletions、commits、files、reviewer comments 一致，差異都能說明 (scenario: context-read-rest-only)
-- [ ] MV-002 在真的 cloud session（附掛 yibi-stack，checkout 本 PR 的分支）執行 `context`、`identity`、`cwd-repo`、`detect` 與 `bootstrap.sh`：全部 exit 0、沒有 403，`context` 的輸出與本機對同一個 PR 的輸出相同；其中至少一個 PR 的 files 或 commits 超過 100 筆，確認分頁在雲端也能用 (scenario: context-read-rest-only)
+- [x] MV-002 在真的 cloud session（附掛 yibi-stack，checkout 本 PR 的分支）執行 `context`、`identity`、`cwd-repo`、`detect` 與 `bootstrap.sh`：全部 exit 0、沒有 403，`context` 的輸出與本機對同一個 PR 的輸出相同；其中至少一個 PR 的 files 或 commits 超過 100 筆，確認分頁在雲端也能用 (scenario: context-read-rest-only)
 
 ## Traceability Matrix
 

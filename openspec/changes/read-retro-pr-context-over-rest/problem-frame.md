@@ -23,7 +23,7 @@
 
 | # | 假設內容 | 若不成立的影響 |
 |---|----------|----------------|
-| W1 | cloud proxy 對附掛的 repo 放行本 change 用到的所有 REST 端點。**已在雲端實測**：`GET repos/<repo>/pulls/<n>`（2026-12-27）。**只在本機測過**：留言清單、依 `head` 查 PR、`GET repos/<repo>`。**兩邊都還沒測**：超過一頁的分頁讀取。 | R1 在雲端不成立。合併前以 MV-002 補驗；個別端點不通時要換端點或調整欄位。 |
+| W1 | cloud proxy 對附掛的 repo 放行本 change 用到的所有 REST 端點。**2026-12-28 在雲端實測成立**（commit `bdf56e3`）：`context`（PR 740、351，後者檔案清單分兩頁，輸出 SHA-256 與本機相同）、`identity`、`cwd-repo`、`detect`、`bootstrap.sh` 全部成功、沒有 403；cloud 的 origin 是 `https://github.com/heyu-ai/yibi-stack`。超過一頁的 commit 清單只在 fake `gh` 測過。 | R1 在雲端不成立。個別端點不通時要換端點或調整欄位。 |
 | W2 | REST 與 GraphQL 對同一個 PR 回報相同的事實，只有欄位名稱與狀態值不同。 | R2 不成立。以 MV-001 對真實 PR 比對。 |
 | W3 | 以舊名稱查改名或轉移過的 `repos/<repo>`，會得到新的 `full_name`（2026-12-28 本機實測 `howie/yibi-stack`）。 | 舊 remote 網址查不到 PR，會停止並要求 `--pr <n>`，不會猜錯。 |
 
