@@ -1,7 +1,5 @@
 # Tasks：read-retro-pr-context-over-rest
 
-> [PRIORITY-REVIEW] 優先序由系統自動推導（全部為 P1：`add-retro-cloud-handoff` 依賴它），請確認後移除此行。
-
 每節先寫會失敗的測試，確認是因為缺少功能而失敗，再實作。
 TC 與 MV 的內容見 [testplan.md](testplan.md)，介面與 exit code 見 [design.md](design.md)。
 
