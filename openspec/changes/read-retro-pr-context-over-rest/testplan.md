@@ -51,13 +51,13 @@ Test Purpose 標 `[doc]` 的 TC 只檢查 SKILL.md 的指定段落有寫某條�
 | `cwd-repo-unknown-or-different` | ✓ | DT | RETCTX-DT-004, RETCTX-DT-005, RETCTX-EG-004 | DT-005 鎖住既有 GH_REPO 行為 |
 | `pr-url-invalid-stops` | ✓ | EP | RETCTX-VL-001, RETCTX-VL-002, RETCTX-EG-005 | VL-001 為既有的參數檢查 |
 | `context-request-fails` | ✓ | RB | RETCTX-EG-002, RETCTX-VL-003 | 逐一讓每個請求失敗 |
-| `detect-request-fails` | ✓ | RB | RETCTX-EG-003, RETCTX-EG-005, RETCTX-VL-003 | 「不產生草稿」由結束碼與 `[doc]` 共同支持 |
+| `detect-request-fails` | ✓ | RB | RETCTX-EG-003, RETCTX-EG-005, RETCTX-VL-003, RETCTX-EG-010 | 「不產生草稿」由結束碼與 `[doc]` 共同支持 |
 | `context-commit-details` | ✓ | EP, BVA | RETCTX-CV-003 | |
 | `context-output-segmentable` | △ partial | RB | RETCTX-CV-004, RETCTX-VL-005 | 「分段讀完」只有 `[doc]` 證據 |
 | `detect-tracking-mismatch-stops` | ✓ | DT | RETCTX-DT-007 | |
-| `detect-tracking-default-branch` | ✓ | DT | RETCTX-DT-008 | |
-| `detect-default-branch-history` | ✓ | DT | RETCTX-DT-009 | |
-| `cwd-repo-gh-default` | ✓ | DT | RETCTX-DT-010, RETCTX-DT-012 | |
+| `detect-tracking-default-branch` | ✓ | DT | RETCTX-DT-008, RETCTX-DT-013 | |
+| `detect-default-branch-history` | ✓ | DT | RETCTX-DT-009, RETCTX-EG-008 | |
+| `cwd-repo-gh-default` | ✓ | DT | RETCTX-DT-010, RETCTX-DT-012, RETCTX-EG-009 | |
 | `cwd-repo-gh-default-conflict` | ✓ | DT | RETCTX-DT-011 | |
 | `remote-unrecognised-hint` | ✓ | EP | RETCTX-EG-006 | |
 | `repo-name-invalid` | ✓ | EP | RETCTX-VL-004 | |
@@ -92,8 +92,8 @@ Test Purpose 標 `[doc]` 的 TC 只檢查 SKILL.md 的指定段落有寫某條�
 | RETCTX-CV-004 | auto | `pr-context-cli` | 輸出分行，可分段讀 | BVA | M | PR 42 有 50 個檔案 | 執行 `context` | 50 個路徑 | exit 0；JSON 分行縮排，沒有超長的單行 |
 | RETCTX-CV-005 | auto | `pr-context-cli` | 分支名中的 `&`、`#` 經 URL 編碼 | EP | M | 位於 `feat/a&b#1` | 執行 `detect` | open PR 42 的 head 為該分支 | exit 0；`PR_NUMBER=42` |
 | RETCTX-DT-006 | auto | `pr-context-cli` | null 的 PR 內文、留言者與留言內文不會造成失敗 | DT | M | PR 42 的 body 為 null | 執行 `context` | 一則 user 為 null 的留言、一則 body 為 null 的 claude 留言 | exit 0；`body` 為空字串；`reviewer_comments` 只有一個空字串 |
-| RETCTX-DT-007 | auto | `pr-context-cli` | 追蹤設定指向別處時停止 | DT | H | 位於 `review-work`，它與 `feat/x` 各有 open PR | 逐案設定後執行 `detect` | merge 為 origin 的 `feat/x`；remote 為 upstream；merge 為 `refs/pull/43/head`；pushRemote 為 fork（有無 merge 各一） | 五案都是 exit 1；stdout 為空；要求 `--pr <n>` |
-| RETCTX-DT-008 | auto | `pr-context-cli` | 追蹤設定與本機分支一致時照常查詢 | DT | H | 位於 `review-work` | 逐案設定後執行 `detect` | 追蹤同名；追蹤 origin 或 upstream 的 main；預設分支為 `develop`；pushRemote 為 origin | 五案都輸出 `PR_NUMBER=42` |
+| RETCTX-DT-007 | auto | `pr-context-cli` | 追蹤設定指向別處時停止 | DT | H | 位於 `review-work`，它與 `feat/x` 各有 open PR | 逐案設定後執行 `detect` | merge 為 origin 的 `feat/x`；remote 為 upstream；merge 為 `refs/pull/43/head`；pushRemote 為 fork（有無 merge 各一）；remote.pushDefault 為 fork；pushDefault=origin 而 pushRemote=fork；只設 remote=fork；只設 remote=upstream；merge=main 而 remote=fork | 十案都是 exit 1；stdout 為空；要求 `--pr <n>` |
+| RETCTX-DT-008 | auto | `pr-context-cli` | 追蹤設定與本機分支一致時照常查詢 | DT | H | 位於 `review-work` | 逐案設定後執行 `detect` | 追蹤同名；追蹤 origin 或 upstream 的 main；預設分支為 `develop`；pushRemote 為 origin；pushRemote=origin 蓋過 pushDefault=fork 或 remote=fork；只設 remote=origin；merge=main 且 remote=`.` | 九案都輸出 `PR_NUMBER=42` |
 | RETCTX-DT-009 | auto | `pr-context-cli` | 預設分支上只採用 open 的 PR | DT | H | 位於預設分支 `develop` | 逐案執行 `detect` | 唯一的 PR 為 closed；唯一的 PR 為 open | closed 案 exit 1 且要求 `--pr <n>`；open 案輸出 `PR_NUMBER=42` |
 | RETCTX-DT-010 | auto | `pr-context-cli` | 尊重 `gh-resolved` | DT | H | fork 配置 | 逐案設定後執行 `cwd-repo` | origin=base；upstream=base；upstream=`acme/other`；含點的 remote 名稱；兩筆指向同一個 repo | 各案輸出設定指定的 repo |
 | RETCTX-DT-011 | auto | `pr-context-cli` | `gh-resolved` 衝突時停止 | DT | H | fork 配置 | 兩個 remote 都設 base 後執行 `cwd-repo` | 指向兩個不同 repo | exit 1；stdout 為空；stderr 提到 `--repo` |
@@ -102,6 +102,10 @@ Test Purpose 標 `[doc]` 的 TC 只檢查 SKILL.md 的指定段落有寫某條�
 | RETCTX-VL-005 | auto | `retro-runbook` | [doc] 欄位說明、不可信欄位與分段讀取規則 | RB | M | SKILL.md 存在 | 檢查 Step 1 段落 | 欄位名稱清單 | 不可信欄位含 title、body、labels、commits、files、reviewer_comments；有 commit 欄位說明與分段讀完的要求 |
 | RETCTX-EG-006 | auto | `pr-context-cli` | 無法辨識的 remote 網址會提示替代做法 | EP | M | origin 不是 github.com | 執行 `cwd-repo` | gitlab、`github.com.example.invalid`、SSH 別名 | exit 1；沒有送出請求；stderr 含 `--repo owner/name`、`--pr <n>`、`GH_REPO` |
 | RETCTX-EG-007 | auto | `pr-context-cli` | detached HEAD 停止 | EP | M | detached HEAD | 執行 `detect` | 有一個 open PR | exit 1；stdout 為空；要求 `--pr <n>` |
+| RETCTX-DT-013 | auto | `pr-context-cli` | 含斜線的分支追蹤同名遠端分支時照常查詢 | EP | M | 分支 `feat/x` | 執行 `detect` | remote=origin、merge=refs/heads/feat/x | exit 0；`PR_NUMBER=42` |
+| RETCTX-EG-008 | auto | `pr-context-cli` | fork 預設分支上不採用歷史 PR | RB | H | origin 為 fork、預設 `master`；upstream 預設 `main` | 在 `master` 執行 `detect` | 只有已合併的 PR | exit 1；要求 `--pr <n>` |
+| RETCTX-EG-009 | auto | `pr-context-cli` | gh-resolved 指向查不到的 repo 時停止 | EP | M | origin 設 gh-resolved=acme/missing | 執行 `cwd-repo` | 該 repo 回 404 | exit 1；stdout 為空；stderr 說明無法解析 |
+| RETCTX-EG-010 | auto | `pr-context-cli` | git config 讀取失敗不當成沒設定 | RB | H | 假 `git` 只讓 `config` 失敗 | 逐案執行 `detect`、`cwd-repo` | config 回 exit 2 | exit 1；stderr 說明讀取失敗 |
 
 ## Manual Verification
 
@@ -116,6 +120,6 @@ Test Purpose 標 `[doc]` 的 TC 只檢查 SKILL.md 的指定段落有寫某條�
 |----|----------------|---------|
 | AC-001-1 | `context-read-rest-only`, `context-read-all-pages`, `reviewer-comments-filtered`, `context-commit-details`, `context-output-segmentable` | RETCTX-DT-006, RETCTX-CV-003, RETCTX-CV-004, RETCTX-VL-005, RETCTX-SMK-001, RETCTX-ST-001, RETCTX-ST-002, RETCTX-DT-001, RETCTX-EG-001, RETCTX-VL-003, MV-001 |
 | AC-001-2 | `state-merged`, `state-closed-unmerged`, `state-open` | RETCTX-CV-001 |
-| AC-001-3 | `detect-single-candidate`, `detect-undecidable-stops`, `detect-fork-layout`, `detect-renamed-owner`, `detect-tracking-mismatch-stops`, `detect-tracking-default-branch`, `detect-default-branch-history` | RETCTX-SMK-002, RETCTX-DT-002, RETCTX-DT-003, RETCTX-ST-003, RETCTX-ST-005, RETCTX-CV-005, RETCTX-DT-007, RETCTX-DT-008, RETCTX-DT-009, RETCTX-EG-007, MV-002 |
-| AC-001-4 | `cwd-repo-renamed`, `cwd-repo-unknown-or-different`, `pr-url-invalid-stops`, `cwd-repo-gh-default`, `cwd-repo-gh-default-conflict`, `remote-unrecognised-hint`, `repo-name-invalid` | RETCTX-DT-010, RETCTX-DT-011, RETCTX-DT-012, RETCTX-EG-006, RETCTX-VL-004, RETCTX-ST-004, RETCTX-CV-002, RETCTX-DT-004, RETCTX-DT-005, RETCTX-VL-001, RETCTX-VL-002, RETCTX-EG-004, RETCTX-EG-005 |
-| AC-001-5 | `context-request-fails`, `detect-request-fails` | RETCTX-EG-002, RETCTX-EG-003, RETCTX-EG-005, RETCTX-VL-003 |
+| AC-001-3 | `detect-single-candidate`, `detect-undecidable-stops`, `detect-fork-layout`, `detect-renamed-owner`, `detect-tracking-mismatch-stops`, `detect-tracking-default-branch`, `detect-default-branch-history` | RETCTX-SMK-002, RETCTX-DT-002, RETCTX-DT-003, RETCTX-ST-003, RETCTX-ST-005, RETCTX-CV-005, RETCTX-DT-007, RETCTX-DT-008, RETCTX-DT-009, RETCTX-EG-007, MV-002, RETCTX-DT-013, RETCTX-EG-008 |
+| AC-001-4 | `cwd-repo-renamed`, `cwd-repo-unknown-or-different`, `pr-url-invalid-stops`, `cwd-repo-gh-default`, `cwd-repo-gh-default-conflict`, `remote-unrecognised-hint`, `repo-name-invalid` | RETCTX-DT-010, RETCTX-DT-011, RETCTX-DT-012, RETCTX-EG-006, RETCTX-VL-004, RETCTX-ST-004, RETCTX-CV-002, RETCTX-DT-004, RETCTX-DT-005, RETCTX-VL-001, RETCTX-VL-002, RETCTX-EG-004, RETCTX-EG-005, RETCTX-EG-009 |
+| AC-001-5 | `context-request-fails`, `detect-request-fails` | RETCTX-EG-002, RETCTX-EG-003, RETCTX-EG-005, RETCTX-VL-003, RETCTX-EG-010 |

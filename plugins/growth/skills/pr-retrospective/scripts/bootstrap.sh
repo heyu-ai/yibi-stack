@@ -102,7 +102,7 @@ if [ -n "$PR_NUMBER" ] || [ -n "$TARGET_REPO" ]; then
     REPO_ARGS=()
     if [ -n "$TARGET_REPO" ]; then REPO_ARGS=(--repo "$TARGET_REPO"); fi
     if ! PR_URL=$(python3 "$SCRIPT_DIR/pr_context.py" identity --pr "$PR_NUMBER" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"}); then
-      echo '[FAIL] 無法確認 PR 所屬 repo；停止，不使用 cwd 猜測專案。可加 --repo owner/name（需同時給 --pr <n>）或設 GH_REPO' >&2
+      echo '[FAIL] 無法確認 PR 所屬 repo；停止，不使用 cwd 猜測專案' >&2
       exit 1
     fi
     if ! [[ "$PR_URL" =~ ^https://github.com/([^/]+)/([^/]+)/pull/([1-9][0-9]*)$ ]] ||

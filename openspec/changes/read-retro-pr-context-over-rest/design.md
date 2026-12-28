@@ -30,6 +30,7 @@ Step 5 提到的 `gh issue list` 與 `gh issue comment` 是給使用者手動執
 
 JSON 以 `indent=2` 分行輸出。移除舊流程的 `head` 截短後，大型 PR 的輸出可能超過工具上限而被另存檔案；
 單行 JSON 無法用行號分段讀，SKILL.md Step 1 要求分段讀完才可寫草稿。
+分行只拆開欄位與清單；單一長字串（PR 內文、單則留言、commit 內文）仍是一行，超長時可能讀不完整。
 - **否決：限制每個欄位的長度**。會回到用部分資料寫草稿。
 
 | REST | 輸出的 `state` |
@@ -66,9 +67,12 @@ repo 名稱的任一段是 `.` 或 `..` 時拒絕，避免組出跳出 `repos/<o
 | 設定 | 處理 |
 |---|---|
 | `pushRemote`（沒設時看 `remote.pushDefault`）有設且不是 `origin` | 停止 |
+| 上一列沒設時，`remote` 是別的 remote（追蹤 `default_branch` 時的 `upstream` 與 `.` 除外） | 停止 |
 | `merge` 沒設，或指向 `default_branch`（從 `origin/main` 建出的分支） | 用 `<b>` 查詢 |
 | `merge` 的分支名等於 `<b>` 且 `remote` 是 `origin` | 用 `<b>` 查詢 |
 | `merge` 的其他值 | 停止 |
+
+沒有 open PR 時，目前分支是目標 repo 或 `origin`（fork）任一方的預設分支就停止，不採用歷史 PR。
 
 - **否決：改用追蹤的遠端分支名查詢**。追蹤設定不代表 PR 的 head 一定在那裡；猜錯會選到別的 PR 且不被發現，停下來只多打一次編號。
 

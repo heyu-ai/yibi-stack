@@ -102,7 +102,7 @@ When no PR number is given, the system SHALL use the single PR that corresponds 
 
 #### Scenario: detect-tracking-mismatch-stops -- A branch that tracks something else stops
 
-- **GIVEN** the current branch pushes to a remote other than `origin`, or tracks a branch that is not the default branch and is not the same name on `origin`
+- **GIVEN** the current branch pushes to a remote other than `origin` (by `pushRemote`, `remote.pushDefault`, or else `branch.<name>.remote`, except `upstream` or `.` while tracking the default branch), or tracks a branch that is not the default branch and is not the same name on `origin`
 - **WHEN** `pr_context.py detect` runs
 - **THEN** it SHALL exit 1 and ask for `--pr <n>`
 - **AND** it SHALL NOT select a PR by the local branch name
@@ -119,6 +119,7 @@ When no PR number is given, the system SHALL use the single PR that corresponds 
 - **WHEN** `pr_context.py detect` runs
 - **THEN** it SHALL exit 1 and ask for `--pr <n>`
 - **AND** it SHALL NOT select a closed or merged PR
+- **AND** the default branch of the `origin` fork SHALL count the same way as the target repository's
 
 ### Requirement: Determine the repository from the PR URL
 

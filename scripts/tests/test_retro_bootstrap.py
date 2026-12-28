@@ -237,8 +237,6 @@ def test_bootstrap_pr_lookup_failure_never_publishes_project(
     assert result.returncode == 1
     assert result.stdout == ""
     assert "[FAIL]" in result.stderr
-    for hint in ("--repo owner/name", "--pr <n>", "GH_REPO"):
-        assert hint in result.stderr, result.stderr
 
 
 def test_detect_pr_script_propagates_search_failure(tmp_path: Path, caller_worktree: Path) -> None:
@@ -495,3 +493,18 @@ def test_published_context_command_uses_verified_repo_not_gh_repo(
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["url"] == "https://github.com/heyu-ai/target/pull/116"
     assert gh.violations() == []
+
+
+def test_bootstrap_does_not_suggest_overrides_on_api_failure(
+    tmp_path: Path, caller_worktree: Path
+) -> None:
+    """已經給了 --repo 而查詢失敗時，不該叫使用者再加 --repo。"""
+    env = _environment(tmp_path)
+    gh = _fake_gh(tmp_path, "acme/widget")
+    gh.add(make_pr(42))
+    gh.fail = {"repos/acme/widget/pulls/42": 502}
+    gh.save()
+    result = _run("bootstrap.sh", caller_worktree, env, "--pr", "42", "--repo", "acme/widget")
+    assert result.returncode == 1
+    assert "502" in result.stderr
+    assert "GH_REPO" not in result.stderr

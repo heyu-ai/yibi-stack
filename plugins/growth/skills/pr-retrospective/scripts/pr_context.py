@@ -5,7 +5,7 @@ cloud session 的 GitHub proxy 擋掉 GraphQL，而 `gh pr view`／`gh repo view
 所以一律用 `gh api repos/...`。查詢參數直接編進路徑：`gh api` 帶 -f／-F 時預設改成 POST。
 只用標準函式庫，且相容 Python 3.9（macOS 內建版本）。
 
-子指令（診斷訊息都寫到 stderr；讀取失敗或 repo 名稱不合法時 exit 1，命令列格式錯誤時 exit 2，
+子指令（診斷訊息都寫到 stderr；讀不到、無法判斷或輸入不合法時 exit 1，命令列格式錯誤時 exit 2，
 兩者 stdout 都為空）：
   detect [--repo R]            -> PR_NUMBER=<n>
   cwd-repo                     -> <owner>/<name>
@@ -34,7 +34,7 @@ _AI_REVIEWERS = ("codex", "claude")
 _PAGE_SIZE = 100
 # GitHub 清單端點最多回傳的筆數；超過時讀不完整
 _LIST_LIMITS = (("commits", 250), ("changed_files", 3000))
-_OVERRIDE_HINT = "可加 --repo owner/name（需同時給 --pr <n>）或設 GH_REPO"
+_OVERRIDE_HINT = "請給 --pr <n>，並加 --repo owner/name 或設 GH_REPO"
 
 
 class ReadError(RuntimeError):
@@ -182,30 +182,51 @@ def _check_tracking(branch: str, default_branch: str) -> None:
     if push_remote is not None and push_remote != "origin":
         raise ReadError(f"分支 {branch} 推送到 {push_remote} 而不是 origin；請用 --pr <n> 指定")
     merge = _git_config("--get", f"branch.{branch}.merge")
-    if merge is None:
-        return
-    tracked = merge.removeprefix("refs/heads/")
-    if tracked == default_branch:
-        return
     remote = _git_config("--get", f"branch.{branch}.remote")
+    tracked = None if merge is None else merge.removeprefix("refs/heads/")
+    shown = remote or "（未設定 remote）"
+    # 沒有明講推送目的地時，branch.<b>.remote 就是 git 的推送目的地。
+    # 例外：追蹤預設分支時的 upstream（fork 流程）與 `.`（追蹤本機分支）。
+    if push_remote is None:
+        allowed = {None, "origin"}
+        if tracked == default_branch:
+            allowed |= {"upstream", "."}
+        if remote not in allowed:
+            raise ReadError(f"分支 {branch} 的 remote 是 {shown}；請用 --pr <n> 指定")
+    if tracked is None or tracked == default_branch:
+        return
     if tracked != branch or remote != "origin":
-        raise ReadError(f"分支 {branch} 追蹤的是 {remote} 的 {tracked}；請用 --pr <n> 指定")
+        raise ReadError(f"分支 {branch} 追蹤的是 {shown} 的 {tracked}；請用 --pr <n> 指定")
+
+
+def _default_branch(repo: str) -> str:
+    default_branch = _get(f"repos/{repo}", dict).get("default_branch")
+    if not isinstance(default_branch, str) or not default_branch:
+        raise ReadError(f"查詢失敗（repos/{repo}）：沒有 default_branch")
+    return default_branch
 
 
 def detect(repo: str | None) -> int:
     branch = _current_branch()
     target = _target_repo(repo)
-    default_branch = _get(f"repos/{target}", dict).get("default_branch")
-    if not isinstance(default_branch, str) or not default_branch:
-        raise ReadError(f"查詢失敗（repos/{target}）：沒有 default_branch")
+    default_branch = _default_branch(target)
     _check_tracking(branch, default_branch)
-    owner = _canonical_repo("origin").split("/")[0]
+    origin = _canonical_repo("origin")
+    owner = origin.split("/")[0]
     head = quote(f"{owner}:{branch}", safe="")
     pulls = _get_all(f"repos/{target}/pulls?state=all&head={head}")
     open_pulls = [pr for pr in pulls if pr["state"] == "open"]
     # 預設分支上的歷史 PR 不代表目前的工作
-    if not open_pulls and branch == default_branch:
-        raise ReadError(f"{branch} 是 {target} 的預設分支且沒有 open PR；請用 --pr <n> 指定")
+    if not open_pulls:
+        # fork 的預設分支可能和目標 repo 不同名
+        defaults = {target: default_branch}
+        if origin != target:
+            defaults[origin] = _default_branch(origin)
+        for repo_name, name in defaults.items():
+            if branch == name:
+                raise ReadError(
+                    f"{branch} 是 {repo_name} 的預設分支且沒有 open PR；請用 --pr <n> 指定"
+                )
     candidates = open_pulls or pulls
     if len(candidates) != 1:
         reason = "找不到" if not candidates else "無法判斷是哪一個"

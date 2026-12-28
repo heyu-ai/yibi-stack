@@ -584,6 +584,10 @@ def test_detect_detached_head_stops(box: Sandbox) -> None:
         {"merge": "refs/pull/43/head", "remote": "origin"},
         {"pushRemote": "fork"},
         {"pushDefault": "fork"},
+        {"pushDefault": "origin", "pushRemote": "fork"},
+        {"remote": "fork"},
+        {"remote": "upstream"},
+        {"merge": "refs/heads/main", "remote": "fork"},
         {"merge": "refs/heads/main", "remote": "origin", "pushRemote": "fork"},
     ],
 )
@@ -611,6 +615,10 @@ def test_detect_stops_when_tracking_points_elsewhere(box: Sandbox, config: dict[
         ("main", {"merge": "refs/heads/main", "remote": "upstream"}),
         ("develop", {"merge": "refs/heads/develop", "remote": "origin"}),
         ("main", {"pushRemote": "origin"}),
+        ("main", {"pushDefault": "fork", "pushRemote": "origin"}),
+        ("main", {"remote": "origin"}),
+        ("main", {"remote": "fork", "pushRemote": "origin"}),
+        ("main", {"merge": "refs/heads/main", "remote": "."}),
     ],
 )
 def test_detect_uses_local_name_when_tracking_agrees(
@@ -621,7 +629,8 @@ def test_detect_uses_local_name_when_tracking_agrees(
     """
     box.init(branch="review-work")
     for key, value in config.items():
-        box.git("config", f"branch.review-work.{key}", value)
+        section = "remote" if key == "pushDefault" else "branch.review-work"
+        box.git("config", f"{section}.{key}", value)
     box.gh.default_branches["acme/widget"] = default
     box.gh.add(make_pr(42, head="acme:review-work"))
     result = box.run("detect")
@@ -712,3 +721,96 @@ def test_cwd_repo_stops_on_conflicting_gh_default_repos(box: Sandbox) -> None:
     assert result.returncode == 1
     assert result.stdout == ""
     assert "--repo" in result.stderr
+
+
+def test_detect_accepts_a_slash_branch_tracking_the_same_name(box: Sandbox) -> None:
+    """spec: retro-pr-context-read#detect-tracking-default-branch
+    tc: RETCTX-DT-013
+    """
+    box.init(branch="feat/x")
+    box.git("config", "branch.feat/x.remote", "origin")
+    box.git("config", "branch.feat/x.merge", "refs/heads/feat/x")
+    box.gh.add(make_pr(42))
+    result = box.run("detect")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "PR_NUMBER=42\n"
+
+
+def test_detect_stops_on_the_fork_default_branch(box: Sandbox) -> None:
+    """spec: retro-pr-context-read#detect-default-branch-history
+    tc: RETCTX-EG-008
+    """
+    box.init(
+        branch="master",
+        origin="https://github.com/octo-user/widget.git",
+        upstream="https://github.com/acme/widget.git",
+    )
+    box.gh.repos["octo-user/widget"] = "octo-user/widget"
+    box.gh.default_branches["octo-user/widget"] = "master"
+    box.gh.add(make_pr(42, head="octo-user:master", state="closed", merged=True))
+    result = box.run("detect")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "--pr <n>" in result.stderr
+
+
+def test_unresolvable_gh_default_repo_stops(box: Sandbox) -> None:
+    """spec: retro-pr-context-read#cwd-repo-gh-default
+    tc: RETCTX-EG-009
+    """
+    box.init()
+    box.git("config", "remote.origin.gh-resolved", "acme/missing")
+    result = box.run("cwd-repo")
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "無法解析" in result.stderr
+
+
+@pytest.mark.parametrize("command", ["detect", "cwd-repo"])
+def test_git_config_failure_is_not_read_as_unset(box: Sandbox, command: str) -> None:
+    """spec: retro-pr-context-read#detect-request-fails
+    tc: RETCTX-EG-010
+    """
+    box.init()
+    box.gh.add(make_pr(42))
+    git = box.gh.path.parent / "git"
+    real = git.resolve()
+    git.unlink()
+    git.write_text(
+        f'#!/bin/sh\nif [ "$1" = config ]; then echo broken >&2; exit 2; fi\nexec "{real}" "$@"\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    result = box.run(command)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert "git config 讀取失敗" in result.stderr
+
+
+def test_detect_stops_without_a_default_branch(box: Sandbox) -> None:
+    box.init()
+    box.gh.default_branches["acme/widget"] = None  # type: ignore[assignment]
+    box.gh.add(make_pr(42))
+    result = box.run("detect")
+    assert result.returncode == 1
+    assert "default_branch" in result.stderr
+
+
+def test_context_accepts_a_commit_without_author(box: Sandbox) -> None:
+    pr = make_pr(42)
+    pr["commits"][0]["commit"]["author"] = None
+    box.gh.add(pr)
+    result = _context(box)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["commits"][0]["author"] is None
+
+
+@pytest.mark.parametrize("gh_repo", [None, "acme/widget"])
+def test_unreadable_origin_hint_is_actionable(box: Sandbox, gh_repo: str | None) -> None:
+    """提示裡的做法要真的有用：detect 一定要解析 origin，只設 GH_REPO 沒有用。"""
+    box.init(origin="git@github-work:acme/widget.git")
+    if gh_repo:
+        box.env["GH_REPO"] = gh_repo
+    result = box.run("detect")
+    assert result.returncode == 1
+    assert "請給 --pr <n>" in result.stderr
