@@ -24,10 +24,10 @@ When a PR number is given, the system SHALL read the PR URL, title, body, state,
 
 #### Scenario: reviewer-comments-filtered -- Only AI reviewer comments are kept
 
-- **GIVEN** a PR with comments from authors whose names contain `codex` or `claude`, comments from other authors, and a retrospective handoff comment
+- **GIVEN** a PR with comments from authors whose names contain `codex` or `claude` and comments from other authors
 - **WHEN** `pr_context.py context` reads that PR
 - **THEN** `reviewer_comments` SHALL contain the comments from authors whose names contain `codex` or `claude`
-- **AND** `reviewer_comments` SHALL NOT contain handoff comments or comments from other authors
+- **AND** `reviewer_comments` SHALL NOT contain comments from other authors
 
 ### Requirement: Report merged, closed and open states distinctly
 
@@ -78,6 +78,13 @@ When no PR number is given, the system SHALL use the single PR that corresponds 
 - **WHEN** `pr_context.py detect` runs
 - **THEN** it SHALL search the target repository for the branch owned by the `origin` owner
 - **AND** it SHALL print `PR_NUMBER=<n>` for that PR and exit 0
+
+#### Scenario: detect-renamed-owner -- A former owner name still finds the PR
+
+- **GIVEN** the `origin` remote URL still uses the owner name from before the repository moved, and the current branch has one open PR
+- **WHEN** `pr_context.py detect` runs
+- **THEN** it SHALL search with the current owner name, print `PR_NUMBER=<n>` for that PR and exit 0
+- **AND** it SHALL NOT report that no PR exists because of the former name
 
 ### Requirement: Determine the repository from the PR URL
 

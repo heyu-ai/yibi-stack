@@ -28,6 +28,13 @@ The system SHALL select cloud mode only when `CLAUDE_CODE_REMOTE` is exactly `tr
 - **THEN** the system SHALL state that the retrospective is not stored yet and that recurrence has not been checked, both when it asks the user to confirm the draft and after the posting attempt ends
 - **AND** the system SHALL NOT claim that no earlier occurrence exists
 
+#### Scenario: hard-variant-stops-in-cloud -- The hard variant stops in cloud mode
+
+- **GIVEN** the bootstrap script outputs `RETRO_MODE=cloud`
+- **WHEN** the user runs `/pr-retro-hard`
+- **THEN** the system SHALL stop and suggest `/pr-retro` or a local run
+- **AND** it SHALL NOT produce a draft or post a comment
+
 ### Requirement: Confirmed draft is kept on the PR as a comment
 
 The system SHALL post the confirmed draft as one PR comment that holds both a readable five-question retrospective and machine-readable data generated from the same draft (AC-002-2).
@@ -221,6 +228,12 @@ The system SHALL omit `--auto-tokens` when storing an adopted draft and SHALL ke
 - **WHEN** the system writes the retrospective record
 - **THEN** the write SHALL carry the `handoff-<id>` tag and SHALL omit `--auto-tokens`
 - **AND** it SHALL NOT record the local session's token usage
+
+#### Scenario: edited-adoption-keeps-tag -- Local edits keep the original tag
+
+- **GIVEN** the user changed an adopted draft during local confirmation
+- **WHEN** the system writes the retrospective record
+- **THEN** the write SHALL carry the `handoff-<id>` tag of the adopted comment
 
 #### Scenario: normal-flow-keeps-auto-tokens -- Normal flow keeps token usage
 
