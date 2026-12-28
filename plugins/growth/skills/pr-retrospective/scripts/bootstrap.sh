@@ -55,6 +55,11 @@ if ! command -v gh >/dev/null 2>&1; then
   echo '[FAIL] gh not installed' >&2
   exit 1
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo '[FAIL] python3 not installed' >&2
+  exit 1
+fi
+SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
 
 _gcd=$(git rev-parse --git-common-dir 2>/dev/null || echo "")
 if [ -z "$_gcd" ]; then
@@ -71,10 +76,9 @@ unset _gcd _dir _top
 REAL_WORKDIR=$(pwd)
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 
-# GH_REPO alone may use gh's native unambiguous branch detection. Never treat
+# GH_REPO alone may use the unambiguous branch detection. Never treat
 # repo lookup alone as evidence that a PR exists in that target repository.
 if [ -z "$PR_NUMBER" ] && [ -n "$TARGET_REPO" ]; then
-  SCRIPT_DIR=$(dirname "${BASH_SOURCE[0]}")
   if ! DETECTED_PR=$(bash "$SCRIPT_DIR/detect-pr.sh"); then
     echo '[FAIL] GH_REPO 的 branch PR 偵測失敗或有歧義；請明確提供 --pr <n>' >&2
     exit 1
@@ -87,14 +91,14 @@ if [ -z "$PR_NUMBER" ] && [ -n "$TARGET_REPO" ]; then
 fi
 if [ -n "$PR_NUMBER" ] || [ -n "$TARGET_REPO" ]; then
   CWD_REPO=""
-  if ! CWD_REPO=$(GH_REPO= gh repo view --json nameWithOwner -q .nameWithOwner); then
+  if ! CWD_REPO=$(python3 "$SCRIPT_DIR/pr_context.py" cwd-repo); then
     CWD_REPO=""
     echo '[WARN] 無法確認 cwd 所屬 repo；寫入前必須確認目標專案' >&2
   fi
   if [ -n "$PR_NUMBER" ]; then
     REPO_ARGS=()
     if [ -n "$TARGET_REPO" ]; then REPO_ARGS=(--repo "$TARGET_REPO"); fi
-    if ! PR_URL=$(gh pr view "$PR_NUMBER" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} --json url -q .url); then
+    if ! PR_URL=$(python3 "$SCRIPT_DIR/pr_context.py" identity --pr "$PR_NUMBER" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"}); then
       echo '[FAIL] 無法確認 PR 所屬 repo；停止，不使用 cwd 猜測專案' >&2
       exit 1
     fi

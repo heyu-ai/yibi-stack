@@ -67,6 +67,13 @@ PR 網址沿用現有檢查：必須是 `https://github.com/<owner>/<name>/pull/
 
 所有診斷都寫到 stderr。
 
+### 介面的補充約定
+
+- `labels` 是名稱字串的清單；`commits` 是每個 commit 訊息的第一行；`files` 是路徑字串；`reviewer_comments` 是留言內文字串。
+- `detect` 與 `identity` 沒給 `--repo` 時，先看環境變數 `GH_REPO`，再用 D2 的 remote 解析。`gh api` 的明確路徑不讀 `GH_REPO`，要由腳本自己處理。
+- 查詢參數直接編進路徑，不用 `-f`／`-F`（`gh api` 帶參數時預設改成 POST）。
+- GitHub 的 commit 清單最多 250 筆、檔案清單最多 3000 筆。超過時讀不完整，`context` 直接失敗。
+
 ## Risks / Trade-offs
 
 - **會改到每次 retro 都用到的讀取**：對同一批 PR 比對新舊兩種讀法的輸出，並保留現有 bootstrap 測試的情境。

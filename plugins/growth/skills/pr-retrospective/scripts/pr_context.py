@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""以 REST 讀取 /pr-retro 需要的 PR 身分與 context。
+
+cloud session 的 GitHub proxy 擋掉 GraphQL，而 `gh pr view`／`gh repo view` 走 GraphQL，
+所以一律用 `gh api repos/...`。查詢參數直接編進路徑：`gh api` 帶 -f／-F 時預設改成 POST。
+只用標準函式庫，且相容 Python 3.9（macOS 內建版本）。
+
+子指令（診斷訊息都寫到 stderr，失敗時 exit 1 且 stdout 為空）：
+  detect [--repo R]            -> PR_NUMBER=<n>
+  cwd-repo                     -> <owner>/<name>
+  identity --pr N [--repo R]   -> PR 的正式網址
+  context --pr N --repo R      -> JSON
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess  # nosec B404
+import sys
+from typing import Any
+from urllib.parse import quote
+
+_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+_REMOTE_RE = re.compile(
+    r"(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
+    r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?"
+)
+_URL_RE = re.compile(r"https://github\.com/[^/]+/[^/]+/pull/([1-9][0-9]*)")
+_AI_REVIEWERS = ("codex", "claude")
+_PAGE_SIZE = 100
+# GitHub 清單端點最多回傳的筆數；超過時讀不完整
+_LIST_LIMITS = (("commits", 250), ("changed_files", 3000))
+
+
+class ReadError(RuntimeError):
+    """讀不到完整資料；呼叫端必須停止。"""
+
+
+def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(  # nosec B603
+            command, capture_output=True, encoding="utf-8", timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError) as e:
+        raise ReadError(f"無法執行 {command[0]}：{e}") from e
+
+
+def _get(path: str, expected: type) -> Any:
+    result = _run(["gh", "api", path])
+    if result.returncode != 0:
+        raise ReadError(f"查詢失敗（{path}）：{result.stderr.strip()}")
+    try:
+        data = json.loads(result.stdout)
+    except json.JSONDecodeError as e:
+        raise ReadError(f"查詢失敗（{path}）：回應不是 JSON") from e
+    if not isinstance(data, expected):
+        raise ReadError(f"查詢失敗（{path}）：回應格式不符")
+    return data
+
+
+def _get_all(path: str) -> list[Any]:
+    separator = "&" if "?" in path else "?"
+    items: list[Any] = []
+    page = 1
+    while True:
+        chunk = _get(f"{path}{separator}per_page={_PAGE_SIZE}&page={page}", list)
+        items.extend(chunk)
+        if len(chunk) < _PAGE_SIZE:
+            return items
+        page += 1
+
+
+def _check_repo(repo: str) -> str:
+    if not _REPO_RE.fullmatch(repo):
+        raise ReadError(f"repo 必須是 owner/name：{repo}")
+    return repo
+
+
+def _remote_url(name: str) -> str | None:
+    result = _run(["git", "remote", "get-url", name])
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _canonical_repo(remote: str) -> str:
+    """remote 網址 -> 現在的 owner/name（改名或轉移過的 repo 會拿到新名稱）。"""
+    url = _remote_url(remote)
+    if url is None:
+        raise ReadError(f"目前目錄沒有 git remote {remote}")
+    match = _REMOTE_RE.fullmatch(url)
+    if not match:
+        raise ReadError(f"remote {remote} 不是可辨識的 github.com 網址")
+    path = f"repos/{match.group(1)}"
+    full_name = _get(path, dict).get("full_name")
+    if not isinstance(full_name, str) or not _REPO_RE.fullmatch(full_name):
+        raise ReadError(f"查詢失敗（{path}）：沒有 full_name")
+    return full_name
+
+
+def cwd_repo() -> str:
+    return _canonical_repo("upstream" if _remote_url("upstream") is not None else "origin")
+
+
+def _target_repo(repo: str | None) -> str:
+    # `gh api` 的明確路徑不讀 GH_REPO，這裡要自己處理
+    chosen = repo or os.environ.get("GH_REPO")
+    return _check_repo(chosen) if chosen else cwd_repo()
+
+
+def _pr_object(repo: str, number: int) -> tuple[dict[str, Any], str]:
+    path = f"repos/{repo}/pulls/{number}"
+    pr = _get(path, dict)
+    url = pr.get("html_url")
+    match = _URL_RE.fullmatch(url) if isinstance(url, str) else None
+    if not isinstance(url, str) or not match or int(match.group(1)) != number:
+        raise ReadError(f"PR 網址無效或編號不符（{path}）：{url!r}")
+    return pr, url
+
+
+def detect(repo: str | None) -> int:
+    result = _run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"])
+    branch = result.stdout.strip()
+    if result.returncode != 0 or not branch:
+        raise ReadError("目前不在任何分支上；請用 --pr <n> 指定")
+    target = _target_repo(repo)
+    owner = _canonical_repo("origin").split("/")[0]
+    head = quote(f"{owner}:{branch}", safe="")
+    pulls = _get_all(f"repos/{target}/pulls?state=all&head={head}")
+    open_pulls = [pr for pr in pulls if pr["state"] == "open"]
+    candidates = open_pulls or pulls
+    if len(candidates) != 1:
+        reason = "找不到" if not candidates else "無法判斷是哪一個"
+        raise ReadError(f"{reason} {target} 上 {owner}:{branch} 的 PR；請用 --pr <n> 指定")
+    return int(candidates[0]["number"])
+
+
+def context(repo: str, number: int) -> dict[str, Any]:
+    pr, url = _pr_object(repo, number)
+    for key, limit in _LIST_LIMITS:
+        if pr[key] > limit:
+            raise ReadError(f"PR 的 {key} 有 {pr[key]} 筆，超過 GitHub 可回傳的 {limit} 筆")
+    if pr["state"] == "open":
+        state = "OPEN"
+    elif pr["state"] == "closed":
+        state = "MERGED" if pr["merged"] else "CLOSED"
+    else:
+        raise ReadError(f"不認得的 PR 狀態：{pr['state']!r}")
+    commits = _get_all(f"repos/{repo}/pulls/{number}/commits")
+    files = _get_all(f"repos/{repo}/pulls/{number}/files")
+    comments = _get_all(f"repos/{repo}/issues/{number}/comments")
+    return {
+        "url": url,
+        "title": pr["title"],
+        "body": pr["body"] or "",
+        "state": state,
+        "mergedAt": pr["merged_at"],
+        "labels": [label["name"] for label in pr["labels"]],
+        "additions": pr["additions"],
+        "deletions": pr["deletions"],
+        "commits": [item["commit"]["message"].split("\n", 1)[0] for item in commits],
+        "files": [item["filename"] for item in files],
+        "reviewer_comments": [
+            item["body"]
+            for item in comments
+            if any(name in ((item["user"] or {}).get("login") or "") for name in _AI_REVIEWERS)
+        ],
+    }
+
+
+def _positive(value: str) -> int:
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        raise argparse.ArgumentTypeError("必須是正整數")
+    return int(value)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="以 REST 讀取 PR 資料")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("detect").add_argument("--repo")
+    commands.add_parser("cwd-repo")
+    identity = commands.add_parser("identity")
+    identity.add_argument("--pr", type=_positive, required=True)
+    identity.add_argument("--repo")
+    full = commands.add_parser("context")
+    full.add_argument("--pr", type=_positive, required=True)
+    full.add_argument("--repo", required=True)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "detect":
+            output = f"PR_NUMBER={detect(args.repo)}"
+        elif args.command == "cwd-repo":
+            output = cwd_repo()
+        elif args.command == "identity":
+            output = _pr_object(_target_repo(args.repo), args.pr)[1]
+        else:
+            output = json.dumps(context(_check_repo(args.repo), args.pr), ensure_ascii=False)
+    except ReadError as e:
+        print(f"[FAIL] {e}", file=sys.stderr)
+        return 1
+    except (KeyError, TypeError, AttributeError) as e:
+        print(f"[FAIL] GitHub 回應缺少預期欄位：{e!r}", file=sys.stderr)
+        return 1
+    # 直接寫 UTF-8：C locale 下 print() 可能無法輸出中文
+    sys.stdout.buffer.write((output + "\n").encode("utf-8"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

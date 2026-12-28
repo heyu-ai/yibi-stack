@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
 import pytest
+from retro_fake_gh import FakeGh, make_pr
 
 SKILL = Path(__file__).resolve().parents[2] / "plugins/growth/skills/pr-retrospective"
 
@@ -41,6 +43,7 @@ def caller_worktree(tmp_path: Path) -> Path:
         "-qm",
         "seed",
     )
+    _git(main, "remote", "add", "origin", "https://github.com/heyu-ai/local-project.git")
     worktree = tmp_path / "caller worktree"
     _git(main, "worktree", "add", "-q", "-b", "feature", str(worktree))
     nested = worktree / "nested"
@@ -62,6 +65,7 @@ def _environment(tmp_path: Path, *, mycelium: bool = True) -> dict[str, str]:
         path = binaries / name
         path.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
         path.chmod(0o755)
+    (binaries / "python3").symlink_to(sys.executable)
     for name in ("bash", "git", "basename", "dirname", "grep"):
         executable = shutil.which(name)
         assert executable is not None
@@ -135,6 +139,33 @@ def test_bootstrap_itself_rejects_missing_mycelium(tmp_path: Path, caller_worktr
     assert result.stdout == ""
 
 
+def _fake_gh(tmp_path: Path, *repos: str) -> FakeGh:
+    gh = FakeGh(tmp_path / "bin")
+    for repo in ("heyu-ai/local-project", *repos):
+        gh.repos[repo] = repo
+    gh.save()
+    return gh
+
+
+def _run(
+    script: str, cwd: Path, env: dict[str, str], *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # nosec B603
+        ["/bin/bash", str(SKILL / "scripts" / script), *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+
+def _values(result: subprocess.CompletedProcess[str]) -> dict[str, str]:
+    assert result.returncode == 0, result.stderr
+    return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+
 @pytest.mark.parametrize(
     ("repo_arg", "gh_repo", "target", "confirmation"),
     [
@@ -156,29 +187,14 @@ def test_bootstrap_pr_identity_does_not_relabel_session_workdir(
     env = _environment(tmp_path)
     if gh_repo:
         env["GH_REPO"] = gh_repo
-    gh = tmp_path / "bin/gh"
-    gh.write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        "args = sys.argv[1:]\n"
-        "if args[:2] == ['repo', 'view']:\n"
-        "    print(os.environ.get('GH_REPO') or 'heyu-ai/local-project')\n"
-        "elif args[:2] == ['pr', 'view']:\n"
-        "    repo = (args[args.index('--repo') + 1] if '--repo' in args "
-        "else os.environ.get('GH_REPO') or 'heyu-ai/local-project')\n"
-        "    print(f'https://github.com/{repo}/pull/{args[2]}')\n"
-        "else:\n"
-        "    sys.exit(99)\n",
-        encoding="utf-8",
-    )
-    args = ["/bin/bash", str(SKILL / "scripts/bootstrap.sh"), "--pr", "116"]
+    gh = _fake_gh(tmp_path, "heyu-ai/yibi-tts-service")
+    for repo in ("heyu-ai/local-project", "heyu-ai/yibi-tts-service"):
+        gh.add(make_pr(116, repo=repo), repo=repo)
+    args = ["--pr", "116"]
     if repo_arg:
         args.extend(["--repo", repo_arg])
-    result = subprocess.run(
-        args, cwd=caller_worktree, env=env, capture_output=True, text=True, timeout=20, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    values = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    result = _run("bootstrap.sh", caller_worktree, env, *args)
+    values = _values(result)
     assert values["ORIG_PROJECT"] == target.split("/")[1]
     assert values["PR_REPO"] == target
     assert values["REAL_WORKDIR"] == str(caller_worktree.resolve())
@@ -187,44 +203,140 @@ def test_bootstrap_pr_identity_does_not_relabel_session_workdir(
     if confirmation == "true":
         assert "[WARN]" in result.stderr
         assert "heyu-ai/local-project" in result.stderr and target in result.stderr
+    assert gh.violations() == []
 
 
-@pytest.mark.parametrize("response", ["exit 7", "echo null", "echo https://github.com/a/b/pull/99"])
+@pytest.mark.parametrize("failure", ["request-fails", "empty-url", "other-number"])
 def test_bootstrap_pr_lookup_failure_never_publishes_project(
-    tmp_path: Path, caller_worktree: Path, response: str
+    tmp_path: Path, caller_worktree: Path, failure: str
 ) -> None:
-    """RETRO-EG-001: API 失敗、無效 URL 或不同 PR 不得退回 cwd 專案。"""
+    """RETRO-EG-001: API 失敗、無效 URL 或不同 PR 不得退回 cwd 專案。
+
+    spec: retro-pr-context-read#pr-url-invalid-stops
+    spec: retro-pr-context-read#detect-request-fails
+    tc: RETCTX-EG-005
+    """
     env = _environment(tmp_path)
-    (tmp_path / "bin/gh").write_text(f"#!/bin/sh\n{response}\n", encoding="utf-8")
-    result = subprocess.run(
-        ["/bin/bash", str(SKILL / "scripts/bootstrap.sh"), "--pr", "116"],
-        cwd=caller_worktree,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
+    gh = _fake_gh(tmp_path)
+    urls = {"empty-url": "", "other-number": "https://github.com/heyu-ai/local-project/pull/99"}
+    gh.add(
+        make_pr(116, repo="heyu-ai/local-project", url=urls.get(failure)),
+        repo="heyu-ai/local-project",
     )
+    if failure == "request-fails":
+        gh.fail = {"repos/heyu-ai/local-project/pulls/116": 404}
+        gh.save()
+    result = _run("bootstrap.sh", caller_worktree, env, "--pr", "116")
     assert result.returncode == 1
     assert result.stdout == ""
     assert "[FAIL]" in result.stderr
 
 
+def test_detect_pr_script_propagates_search_failure(tmp_path: Path, caller_worktree: Path) -> None:
+    """spec: retro-pr-context-read#detect-request-fails
+    tc: RETCTX-EG-005
+    """
+    env = _environment(tmp_path)
+    gh = _fake_gh(tmp_path)
+    assert _run("detect-pr.sh", caller_worktree, env).returncode == 1
+    (search,) = [path for path in gh.requests() if "/pulls?" in path]
+    gh.fail = {search: 502}
+    gh.save()
+    result = _run("detect-pr.sh", caller_worktree, env)
+    assert result.returncode != 0
+    assert "PR_NUMBER=" not in result.stdout
+    assert "502" in result.stderr
+
+
+def test_detect_pr_script_finds_the_branch_pr(tmp_path: Path, caller_worktree: Path) -> None:
+    """spec: retro-pr-context-read#detect-single-candidate
+    tc: RETCTX-SMK-002
+    """
+    env = _environment(tmp_path)
+    gh = _fake_gh(tmp_path)
+    pr = make_pr(42, repo="heyu-ai/local-project", head="heyu-ai:feature")
+    gh.add(pr, repo="heyu-ai/local-project")
+    result = _run("detect-pr.sh", caller_worktree, env)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "PR_NUMBER=42\n"
+    assert gh.violations() == []
+
+
 def test_explicit_repo_without_pr_rejects_instead_of_guessing_branch(
     tmp_path: Path, caller_worktree: Path
 ) -> None:
-    result = subprocess.run(
-        ["/bin/bash", str(SKILL / "scripts/bootstrap.sh"), "--repo", "heyu-ai/target"],
-        cwd=caller_worktree,
-        env=_environment(tmp_path),
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
+    """spec: retro-pr-context-read#pr-url-invalid-stops
+    tc: RETCTX-VL-001
+    """
+    env = _environment(tmp_path)
+    result = _run("bootstrap.sh", caller_worktree, env, "--repo", "heyu-ai/target")
     assert result.returncode == 2
     assert "--repo" in result.stderr and "--pr <n>" in result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("case", ["same", "different", "no-remote", "lookup-404"])
+def test_bootstrap_takes_project_from_pr_url(
+    tmp_path: Path, caller_worktree: Path, case: str
+) -> None:
+    """spec: retro-pr-context-read#cwd-repo-unknown-or-different
+    tc: RETCTX-DT-004
+    """
+    env = _environment(tmp_path)
+    gh = _fake_gh(tmp_path, "acme/widget")
+    gh.add(make_pr(42))
+    remotes = {"same": "acme/widget", "different": "heyu-ai/local-project", "lookup-404": "a/gone"}
+    if case == "no-remote":
+        _git(caller_worktree, "remote", "remove", "origin")
+    else:
+        url = f"https://github.com/{remotes[case]}.git"
+        _git(caller_worktree, "remote", "set-url", "origin", url)
+    result = _run("bootstrap.sh", caller_worktree, env, "--pr", "42", "--repo", "acme/widget")
+    values = _values(result)
+    assert values["PR_REPO"] == "acme/widget"
+    assert values["ORIG_PROJECT"] == "widget"
+    assert values["PROJECT_CONFIRMATION_REQUIRED"] == ("false" if case == "same" else "true")
+    if case in ("no-remote", "lookup-404"):
+        assert "cwd repo=unknown" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("gh_repo", "pr_repo", "project", "confirmation"),
+    [
+        (None, "acme/widget", "widget", "false"),
+        ("acme/widget", "acme/widget", "widget", "false"),
+        ("acme/other", "acme/other", "other", "true"),
+    ],
+)
+def test_bootstrap_output_matches_graphql_version_golden(
+    tmp_path: Path,
+    caller_worktree: Path,
+    gh_repo: str | None,
+    pr_repo: str,
+    project: str,
+    confirmation: str,
+) -> None:
+    """期望值是改用 REST 之前的 bootstrap.sh（origin/main）實際跑出的輸出。
+
+    spec: retro-pr-context-read#cwd-repo-unknown-or-different
+    tc: RETCTX-DT-005
+    """
+    env = _environment(tmp_path)
+    if gh_repo:
+        env["GH_REPO"] = gh_repo
+    gh = _fake_gh(tmp_path, "acme/widget", "acme/other")
+    for repo in ("acme/widget", "acme/other"):
+        gh.add(make_pr(42, repo=repo), repo=repo)
+    _git(caller_worktree, "remote", "set-url", "origin", "https://github.com/acme/widget.git")
+    values = _values(_run("bootstrap.sh", caller_worktree, env, "--pr", "42"))
+    values.pop("RETRO_MODE", None)
+    assert values == {
+        "PR_REPO": pr_repo,
+        "PROJECT_CONFIRMATION_REQUIRED": confirmation,
+        "ORIG_PROJECT": project,
+        "REAL_WORKDIR": str(caller_worktree.resolve()),
+        "BRANCH": "feature",
+    }
 
 
 @pytest.mark.parametrize("explicit_repo", [False, True])
@@ -234,32 +346,15 @@ def test_cwd_lookup_failure_with_valid_pr_still_requires_confirmation(
     env = _environment(tmp_path)
     target = "heyu-ai/target"
     env["GH_REPO"] = "heyu-ai/wrong" if explicit_repo else target
-    (tmp_path / "bin/gh").write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        "args = sys.argv[1:]\n"
-        "if args[:2] == ['repo', 'view']:\n"
-        # Even a failed command's nonempty stdout must never count as identity.
-        f"    print({target!r})\n"
-        "    sys.exit(7)\n"
-        "repo = args[args.index('--repo') + 1] if '--repo' in args else os.environ['GH_REPO']\n"
-        "print(f'https://github.com/{repo}/pull/{args[2]}')\n",
-        encoding="utf-8",
-    )
-    args = ["/bin/bash", str(SKILL / "scripts/bootstrap.sh"), "--pr", "116"]
+    gh = _fake_gh(tmp_path, target)
+    gh.add(make_pr(116, repo=target), repo=target)
+    gh.fail = {"repos/heyu-ai/local-project": 500}
+    gh.save()
+    args = ["--pr", "116"]
     if explicit_repo:
         args.extend(["--repo", target])
-    result = subprocess.run(
-        args,
-        cwd=caller_worktree,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    values = dict(line.split("=", 1) for line in result.stdout.splitlines())
+    result = _run("bootstrap.sh", caller_worktree, env, *args)
+    values = _values(result)
     assert values["PR_REPO"] == target
     assert values["ORIG_PROJECT"] == "target"
     assert values["PROJECT_CONFIRMATION_REQUIRED"] == "true"
@@ -269,80 +364,77 @@ def test_cwd_lookup_failure_with_valid_pr_still_requires_confirmation(
 
 
 @pytest.mark.parametrize("ambiguous", [False, True])
-def test_gh_repo_without_pr_uses_actual_native_detector(
+def test_gh_repo_without_pr_detects_the_branch_pr(
     tmp_path: Path, caller_worktree: Path, ambiguous: bool
 ) -> None:
     env = _environment(tmp_path)
     env["GH_REPO"] = "heyu-ai/target"
-    (tmp_path / "bin/gh").write_text(
-        f"#!{sys.executable}\n"
-        "import os, sys\n"
-        "args = sys.argv[1:]\n"
-        "if args[:2] == ['repo', 'view']:\n"
-        "    print('heyu-ai/local-project')\n"
-        "elif args == ['pr', 'view', '--json', 'number', '-q', '.number']:\n"
-        "    assert os.environ['GH_REPO'] == 'heyu-ai/target'\n"
-        f"    if {ambiguous!r}:\n"
-        "        print('multiple pull requests found for branch feature', file=sys.stderr)\n"
-        "        sys.exit(1)\n"
-        "    print('116')\n"
-        "elif args[:3] == ['pr', 'view', '116']:\n"
-        "    assert args[args.index('--repo') + 1] == 'heyu-ai/target'\n"
-        "    print('https://github.com/heyu-ai/target/pull/116')\n"
-        "else:\n"
-        "    sys.exit(99)\n",
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        ["/bin/bash", str(SKILL / "scripts/bootstrap.sh")],
-        cwd=caller_worktree,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=20,
-        check=False,
-    )
+    gh = _fake_gh(tmp_path, "heyu-ai/target")
+    for number in (116, 117) if ambiguous else (116,):
+        pr = make_pr(number, repo="heyu-ai/target", head="heyu-ai:feature")
+        gh.add(pr, repo="heyu-ai/target")
+    result = _run("bootstrap.sh", caller_worktree, env)
     if ambiguous:
         assert result.returncode == 1
         assert result.stdout == ""
         assert "--pr <n>" in result.stderr and "GH_REPO" in result.stderr
     else:
-        assert result.returncode == 0, result.stderr
-        values = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        values = _values(result)
         assert values["PR_REPO"] == "heyu-ai/target"
         assert values["ORIG_PROJECT"] == "target"
         assert values["PROJECT_CONFIRMATION_REQUIRED"] == "true"
 
 
+def _pr_read_section() -> str:
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    heading = "### Step 1 \u2014 蒐集 PR Context"
+    match = re.search(rf"^{heading}\n(.*?)^### Step 2 ", text, re.S | re.M)
+    assert match, "解析前提不成立：SKILL.md 找不到 Step 1 段落"
+    return match.group(1)
+
+
+def test_published_read_commands_avoid_graphql_and_stop_on_failure() -> None:
+    """[doc] 只證明規則有寫、指令不含 GraphQL，不證明 agent 會遵守。
+
+    spec: retro-pr-context-read#context-read-rest-only
+    spec: retro-pr-context-read#context-request-fails
+    spec: retro-pr-context-read#detect-request-fails
+    tc: RETCTX-VL-003
+    """
+    section = _pr_read_section()
+    blocks = re.findall(r"```bash\n(.*?)```", section, re.S)
+    assert blocks
+    commands = "\n".join(blocks)
+    for banned in ("gh pr", "gh repo view", "graphql"):
+        assert banned not in commands
+    assert 'pr_context.py" context' in commands
+    assert "`context` 或 `detect` 失敗時停止" in section
+    assert "不產生草稿" in section
+
+
 def test_published_context_command_uses_verified_repo_not_gh_repo(
     tmp_path: Path, caller_worktree: Path
 ) -> None:
-    import re
-
     env = _environment(tmp_path)
     env["GH_REPO"] = "heyu-ai/wrong"
-    (tmp_path / "bin/gh").write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\n"
-        "args = sys.argv[1:]\n"
-        "repo = args[args.index('--repo') + 1] if '--repo' in args else os.environ['GH_REPO']\n"
-        "print(json.dumps({'url': f'https://github.com/{repo}/pull/{args[2]}', 'title': repo}))\n",
-        encoding="utf-8",
+    gh = _fake_gh(tmp_path, "heyu-ai/target")
+    gh.add(make_pr(116, repo="heyu-ai/target"), repo="heyu-ai/target")
+    blocks = re.findall(r"```bash\n(.*?)```", _pr_read_section(), re.S)
+    command = next(block for block in blocks if 'pr_context.py" context' in block)
+    command = (
+        command.replace("${CLAUDE_SKILL_DIR}", str(SKILL))
+        .replace('"$PR_NUMBER"', "'116'")
+        .replace('"$PR_REPO"', "'heyu-ai/target'")
     )
-    blocks = re.findall(r"```bash\n(.*?)```", (SKILL / "SKILL.md").read_text(), re.S)
-    command = next(block for block in blocks if "--json url,title,body,state" in block)
-    command = command.replace('"$PR_NUMBER"', "'116'").replace('"$PR_REPO"', "'heyu-ai/target'")
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603
         ["/bin/bash", "-c", command],
         cwd=caller_worktree,
         env=env,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=30,
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
-        "url": "https://github.com/heyu-ai/target/pull/116",
-        "title": "heyu-ai/target",
-    }
+    assert json.loads(result.stdout)["url"] == "https://github.com/heyu-ai/target/pull/116"
+    assert gh.violations() == []
