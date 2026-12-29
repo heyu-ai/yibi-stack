@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `/pr-retro` 改用 REST 讀取 PR 與 repo 身分（新增 `pr_context.py`），不再走 cloud session 會回 403 的 GraphQL。依分支找 PR 時，零個或多個候選、detached HEAD、分支追蹤別的遠端分支或推送到 `origin` 以外的 remote，或在預設分支上只有歷史 PR 時，都會停下來要求 `--pr <n>`。目前目錄的 repo 會尊重 `gh repo set-default`。`commits` 改為含 SHA、標題、內文、時間與作者姓名的物件，輸出分行以便分段讀取。雲端的回顧結果仍不會保留。
 - 非 UTF-8 環境（例如 Big5）下，指令含中文時 hook 不再無聲放行。受影響的是 repo 內的 9 支與 harness 出貨的 4 支，包括擋推送 main 的 `protect-push.sh`。已安裝 `protect-push` 的專案要重跑 `install-hook.sh` 才會更新。
 - sdd plugin 不再宣稱 spectra 只支援 macOS：README、`/sdd:setup` 與 SessionStart 提示改為優先安裝 OpenSpectra（macOS 與 Linux），Spectra.app 列為替代。`/sdd:setup` 另外回報 PATH 上的 `spectra` 是哪一個實作。
 - harness 出貨的 `protect-push.sh` 把攔截理由改印到 stderr。原本印在 stdout，push 被擋時 agent 只看到 `No stderr output`，不知道原因。已安裝的專案要重跑 `install-hook.sh` 才會更新。
