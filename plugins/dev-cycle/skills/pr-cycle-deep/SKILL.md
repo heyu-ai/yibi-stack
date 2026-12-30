@@ -613,6 +613,11 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/preflight-review-snapshot.sh verify 
 Step 2 已準備 fresh diff 與 scope；此處不要再次呼叫 setup、失效剛通過的 Step 2 結果。
 若 HEAD 改變，回 Step 2。將確認過的 contract 寫進 `prompt-r1.md`。
 
+**setup 印出二進位檔 `[WARN]` 時**，把這些檔案的來源與呼叫它的程式節錄進 `prompt-r1.md` 最後，標明檔名與
+行號，並寫明所需內容都在 prompt 裡、不必另外讀檔（Codex 的 guard 禁止讀 repo）。長度要留在 reviewer 的
+context window 內。取得不到原始碼時，在 `final.md` 的 Mode 寫明哪些檔案沒有審到。
+<!-- gate: plugins/dev-cycle/skills/pr-cycle-deep/scripts/review_scope.py::warn_opaque -->
+
 在任何 reviewer dispatch 前，先執行 Step 3.3 所列的 `begin-attempt --phase r1`，保存本次 identity，
 加入 shared prompt，要求 reviewer／renderer 的 marker 與正文 Review scope 都綁定本次 scope。
 這是 dispatch 前置，不是在已完成 review 後補蓋章；到 Step 3.3 sanity 時不再次 begin。
@@ -921,6 +926,8 @@ Check:
 1. `codex-r1.md` / `gemini-r1.md` (compact markdown) < 50 bytes or missing → Stage 3 render not completed; re-run
 2. `codex-r1.json` / `gemini-r1.json` is invalid JSON → extract failed; trigger fallback (see FAQ)，但 Gemini 必須先確認本次 Stage 1 成功且通過驗證，不能只看 raw 檔案存在
 3. `*-r1-raw.md` < 200 bytes or contains only error message → re-run Stage 1 (native review)
+4. setup 印過二進位檔 `[WARN]`，而該 voice 沒收到內容或自述沒查證 → 它的 LGTM 不採計；補上節錄後重跑
+   （yibi-firmware-ffa PR #138：Codex 只看 diff 判 LGTM，附上原始碼後回報 1 項 Critical）
 
 2 consecutive failures → mark that voice as "unavailable for this PR"; preserve its exact failure reason.
 例外：agy script 退出碼 3 代表組織 admin policy 擋下工具，且 helper 自動用無 shell 模式重跑後仍有工具

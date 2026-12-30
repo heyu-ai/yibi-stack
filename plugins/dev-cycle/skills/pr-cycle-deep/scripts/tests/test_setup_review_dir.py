@@ -941,3 +941,68 @@ class TestReviewScopeBehavior:
         recovered = run(["bash", str(setup), "main"])
         assert recovered.returncode == 0, recovered.stdout + recovered.stderr
         assert json.loads(manifest.read_text())["changed_paths"] == ["feature.txt"]
+
+
+class TestBinaryFilesWarning:
+    """二進位檔在 diff.patch 裡只有一行「Binary files differ」，reviewer 看不到內容。"""
+
+    @staticmethod
+    def _commit(repo: Path, name: str, data: bytes) -> None:
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-qm", f"add {name}")
+
+    def test_srd_ep_101_binary_file_is_named_in_a_warning(
+        self, origin_and_clone: dict[str, Path]
+    ) -> None:
+        """SRD-EP-101: 警告列出檔名，但不擋流程，scope 照常產生。"""
+        repo = origin_and_clone["repo"]
+        self._commit(repo, "lib/libapp.a", b"!<arch>\n\0\x01\x02")
+        result = _run_setup(repo, "main")
+        assert result.returncode == 0, result.stderr
+        assert "[WARN] diff.patch 看不到這 1 個二進位檔的內容" in result.stderr
+        assert "'lib/libapp.a'" in result.stderr
+        assert "feature.txt" not in result.stderr
+        assert result.stdout.splitlines()[-1].startswith("REVIEW_DIR=")
+        assert b"Binary files" in (repo / ".pr-review" / "diff.patch").read_bytes()
+
+    def test_srd_ep_102_text_only_change_has_no_warning(
+        self, origin_and_clone: dict[str, Path]
+    ) -> None:
+        """SRD-EP-102: 負樣本，純文字的 PR 不提醒。"""
+        result = _run_setup(origin_and_clone["repo"], "main")
+        assert result.returncode == 0, result.stderr
+        assert "二進位檔" not in result.stderr
+
+    def test_srd_ep_103_media_and_deleted_binaries_have_no_warning(
+        self, origin_and_clone: dict[str, Path]
+    ) -> None:
+        """SRD-EP-103: 負樣本，圖片沒有原始碼可貼；刪掉的檔案沒有內容要審。"""
+        repo, seed = origin_and_clone["repo"], origin_and_clone["seed"]
+        self._commit(seed, "old.bin", b"\0\x01")
+        _git(seed, "push", "-q", "origin", "main")
+        _git(repo, "fetch", "-q", "origin")
+        _git(repo, "rebase", "-q", "origin/main")
+        _git(repo, "rm", "-q", "old.bin")
+        self._commit(repo, "docs/Screen.PNG", b"\x89PNG\0\x01")
+        result = _run_setup(repo, "main")
+        assert result.returncode == 0, result.stderr
+        assert "old.bin" in (repo / ".pr-review" / "changed-files.txt").read_text(encoding="utf-8")
+        assert "二進位檔" not in result.stderr
+
+    def test_srd_bva_104_long_list_is_cut_and_names_stay_on_one_line(
+        self, origin_and_clone: dict[str, Path]
+    ) -> None:
+        """SRD-BVA-104: 超過 20 個時只列 20 個並寫出剩下幾個；檔名的換行不會變成另一行訊息。"""
+        repo = origin_and_clone["repo"]
+        for number in range(20):
+            (repo / f"b{number:02d}.bin").write_bytes(b"\0")
+        self._commit(repo, "a\n[FAIL] x.bin", b"\0\x01")
+        result = _run_setup(repo, "main")
+        assert result.returncode == 0, result.stderr
+        lines = result.stderr.splitlines()
+        assert sum(line.startswith("  - '") for line in lines) == 20
+        assert "  - 另外 1 個" in lines
+        assert not any(line.startswith("[FAIL]") for line in lines)

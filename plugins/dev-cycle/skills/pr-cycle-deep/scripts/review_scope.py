@@ -28,6 +28,12 @@ ACCEPTED = "code-review-filtered.json"
 AUDIT = "code-review-scope.md"
 CAPTURED = ("review-scope.json", "diff.patch", "changed-files.txt")
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
+# 圖片、影音、字型與 PDF 沒有原始碼可貼，不提醒。
+MEDIA = re.compile(
+    r"\.(?:avif|bmp|gif|icns|ico|jpe?g|m4a|mov|mp[34]|ogg|otf|pdf|png|ttf|wav|web[mp]|woff2?)\Z",
+    re.I,
+)
+BINARY_LIST_MAX = 20
 LINE_SUFFIX = re.compile(r"(?::\d+(?::\d+)?(?:-\d+)?|#L\d+(?:-L?\d+)?)\Z")
 
 
@@ -125,6 +131,36 @@ def warn_stale_main(root: Path, base: str) -> None:
         )
 
 
+def opaque_paths(root: Path, base: str, head: str) -> list[str]:
+    """diff.patch 只寫「Binary files differ」的檔案；numstat 對它們印 `-`。刪除的檔案不用審內容。"""
+    raw = git(
+        root,
+        *("diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--diff-filter=d"),
+        *("--numstat", "-z", f"{base}...{head}", "--"),
+    )
+    prefix = b"-\t-\t"
+    paths = [os.fsdecode(row[len(prefix) :]) for row in raw.split(b"\0") if row.startswith(prefix)]
+    return sorted(path for path in paths if not MEDIA.search(path))
+
+
+def warn_opaque(paths: list[str]) -> None:
+    if not paths:
+        return
+    listed = [f"  - {path!a}" for path in paths[:BINARY_LIST_MAX]]
+    if len(paths) > BINARY_LIST_MAX:
+        listed.append(f"  - 另外 {len(paths) - BINARY_LIST_MAX} 個")
+    print(
+        "\n".join(
+            [
+                f"[WARN] diff.patch 看不到這 {len(paths)} 個二進位檔的內容：",
+                *listed,
+                "先把對應的原始碼貼進 prompt-r1.md；沒看到內容的 LGTM 不採計（Step 3.1）",
+            ]
+        ),
+        file=sys.stderr,
+    )
+
+
 def capture_scope(root: Path, directory: Path, base: str) -> None:
     if not SHA.fullmatch(base):
         raise ScopeError("capture --base must be the full fetched commit object ID")
@@ -134,6 +170,7 @@ def capture_scope(root: Path, directory: Path, base: str) -> None:
     paths = changed_paths(root, base, head)
     patch = git(root, "diff", "--no-ext-diff", "--no-textconv", f"{base}...{head}", "--")
     names = git(root, "diff", "--no-renames", "--name-only", f"{base}...{head}", "--")
+    opaque = opaque_paths(root, base, head)
     if git(root, "rev-parse", "HEAD").decode().strip() != head:
         raise ScopeError("HEAD moved during scope capture; rerun setup-review-dir.sh")
     directory.mkdir(parents=True, exist_ok=True)
@@ -144,6 +181,7 @@ def capture_scope(root: Path, directory: Path, base: str) -> None:
         json_bytes({"version": 1, "base": base, "head": head, "changed_paths": paths}),
         readonly=True,
     )
+    warn_opaque(opaque)
 
 
 def load_scope(directory: Path) -> dict[str, Any]:

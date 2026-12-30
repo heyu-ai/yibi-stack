@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `pr-cycle-deep` 與 `mob-code-review-only` 準備 diff 時，會列出內容看不到的二進位檔並提醒附上原始碼；沒看到內容的 LGTM 不採計。圖片、影音、字型、PDF 與刪除的檔案不提醒。
 - 新增 `scripts/lint_hook_stdin_text.py`：檢查 hook 有沒有用文字模式讀 stdin，先只警告。
 - 新增 `scripts/setup_cloud_session.sh`：貼進 Claude Code cloud session 的 Setup script，就會安裝 `spectra` CLI（OpenSpectra）、yibi-stack 的 CLI 與 plugin。單項失敗或超過總時限（預設 200 秒）時放棄該項目並印 `[WARN]`，其他項目照裝；不是 Linux 或不是 root 時拒絕執行。設定方式與目前不能用的 skill 見 README「Cloud session」。
 - harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc，以及用 `bash` 執行（不是 `source`）的 script 檔裡，`set -e` 有效，不會觸發提醒。
