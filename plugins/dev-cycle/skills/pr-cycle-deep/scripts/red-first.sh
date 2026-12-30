@@ -17,7 +17,9 @@
 #   bash <path>/red-first.sh --pr <number> --repo-root <checkout> [--out-dir <dir>]
 #   （Bash tool 要給 timeout 600000：checker 會跑兩次測試）
 #
-# 輸出：checker 原始輸出仍寫到 <out-dir>/red-first.out；PR body 寫到 <out-dir>/pr-body.md。
+# 輸出：checker 原始輸出仍寫到 <out-dir>/red-first.out；PR body 寫到
+# <out-dir>/red-first-pr-body.md。out-dir 是呼叫端的 scratch（runbook 傳 $CLAUDE_JOB_DIR/tmp），
+# 那裡的 pr-body.md 是還沒送出的 PR 草稿，所以本 script 的檔名一律帶 red-first 前綴。
 # 持久證據由本 script 原子發布到 <repo>/.pr-review/red-first.md，包含原始 HEAD／PR、
 # wrapper 警告、checker 的 stdout/stderr、wrapper 失敗診斷與最後的 RED_FIRST_RESULT。
 # 新一次執行先失效舊報告；中斷時不會把未完成的暫存檔當成成功證據。參數／repo 解析前的
@@ -393,7 +395,7 @@ if [ -z "$BASE_BRANCH" ]; then
     fail 2 "PR #${PR} 的 base branch 為空"
 fi
 # >| ：Bash tool 的 zsh/bash 可能開著 noclobber，舊檔存在時 > 會失敗並留下舊內容
-if ! gh pr view "$PR" --json body -q .body >| "$OUT_DIR/pr-body.md"; then
+if ! gh pr view "$PR" --json body -q .body >| "$OUT_DIR/red-first-pr-body.md"; then
     fail 2 "gh pr view ${PR}（body）失敗"
 fi
 
@@ -418,7 +420,7 @@ fi
 
 CHECKER_EXIT=0
 python3 "$CHECKER" --repo "$REPO_ROOT" --base "$BASE_SHA" --title "$PR_TITLE" \
-    --pr-body-file "$OUT_DIR/pr-body.md" >| "$OUT_DIR/red-first.out" 2>&1 || CHECKER_EXIT=$?
+    --pr-body-file "$OUT_DIR/red-first-pr-body.md" >| "$OUT_DIR/red-first.out" 2>&1 || CHECKER_EXIT=$?
 show_checker_output
 
 # 不論 checker 的 exit code，先確認已還原（AC-4）：同一個 porcelain 指令仍為空，HEAD 的 commit

@@ -476,7 +476,7 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/red-first.sh --pr {{pr_number}} --re
 ```
 
 腳本自動發布 `<repo-root>/.pr-review/red-first.md`，獨立於只存放 scratch
-`red-first.out` 與 `pr-body.md` 的 `--out-dir`。不得把 red-first 附加／複製到
+`red-first.out` 與 `red-first-pr-body.md` 的 `--out-dir`。不得把 red-first 附加／複製到
 `pre-review-check.md`，也不得手動重建 canonical 報告。腳本會將 `.pr-review/` 加入
 本地 Git exclude；新一次有效目標執行先失效舊報告，再為具名 exit `0`–`3` 原子發布完整報告。
 中斷不會留下可採信的舊報告或半成品；尚未解析出目標時的失敗可能只有 stderr 與 result token。
