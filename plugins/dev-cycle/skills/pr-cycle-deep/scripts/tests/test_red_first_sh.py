@@ -870,7 +870,8 @@ class TestDurableReport:
         assert "[EXEMPT] docs/readme.md: documentation" in content
         assert "checker stderr evidence" in content
         assert (tmp_path / "out/red-first.out").read_text(encoding="utf-8") in content
-        assert (tmp_path / "out/pr-body.md").read_text(encoding="utf-8").strip() == "body"
+        body = tmp_path / "out/red-first-pr-body.md"
+        assert body.read_text(encoding="utf-8").strip() == "body"
         assert _git(repo, "status", "--porcelain", "--untracked-files=all").stdout == ""
         shutil.rmtree(tmp_path / "out")
         assert _durable_report(repo, head, "pass") == content
@@ -1236,6 +1237,26 @@ class TestScratchDirectorySafety:
         )
         assert proc.returncode == EXIT_CONTINUE, proc.stdout + proc.stderr
         assert (repo / ".pr-review" / "red-first.md").exists()
+
+    def test_rfs_st_046_existing_pr_body_draft_is_not_overwritten(self, tmp_path: Path) -> None:
+        """out-dir 裡既有的 pr-body.md 是呼叫端的 PR 草稿，不得被 GitHub 上的 body 覆寫。
+
+        兩份 runbook 都傳 `--out-dir "$CLAUDE_JOB_DIR/tmp"`，而 PR 草稿也寫在
+        `$CLAUDE_JOB_DIR/tmp/pr-body.md`；腳本自己的檔名必須帶 red-first 前綴才不會撞名。
+        """
+        repo = _setup(tmp_path)
+        out_dir = tmp_path / "out"
+        out_dir.mkdir()
+        draft = out_dir / "pr-body.md"
+        draft.write_text("尚未送出的 PR 草稿\n", encoding="utf-8")
+        proc, argv_out = _run(tmp_path, repo, FAKE_GH_BODY="GitHub 上的 body")
+        assert proc.returncode == EXIT_CONTINUE, proc.stdout + proc.stderr
+        assert draft.read_text(encoding="utf-8") == "尚未送出的 PR 草稿\n"
+        # checker 收到的是腳本自己的檔案，內容來自 GitHub，不是草稿
+        argv = argv_out.read_text(encoding="utf-8").splitlines()
+        passed = Path(argv[argv.index("--pr-body-file") + 1])
+        assert passed == out_dir / "red-first-pr-body.md"
+        assert passed.read_text(encoding="utf-8") == "GitHub 上的 body\n"
 
 
 class TestRunbookContractPreservation:
