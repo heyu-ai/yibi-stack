@@ -45,7 +45,7 @@ claude plugin install harness@yibi-stack
 | `plugin-cache-prune` skill | Scans `~/.claude/plugins/cache/` across all marketplaces for stale plugin version directories no longer referenced by `installed_plugins.json`, and removes them on request |
 | `fleet-usage-guard` skill | Estimates recent fleet-wide transcript cost in USD/hour, deduplicates repeated request rows, and broadcasts a reason-specific stop when the user-owned threshold is exceeded |
 | `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
-| zsh glob PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call whose output has a line starting with `(eval):N: no matches found:`, that zsh did not run that command, so empty output does not mean zero results |
+| zsh skipped-command PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call, that zsh did not run a command, in two cases. A line starting with `(eval):N: no matches found:` means a glob matched no file, so empty output does not mean zero results. A line starting with `(eval):N: file exists:` means noclobber refused a `>` redirect, so the file still has its old content |
 
 ## Use cases
 
@@ -53,8 +53,8 @@ claude plugin install harness@yibi-stack
   `harness-eval-focus` to investigate a weak dimension.
 - Let the `set -e` hook point out that errexit does not apply to a command typed directly in the
   Bash tool. It only adds a reminder.
-- Let the zsh glob hook point out commands that zsh skipped because an unquoted glob matched
-  no file.
+- Let the zsh skipped-command hook point out commands that zsh did not run, because an unquoted
+  glob matched no file or because noclobber refused to overwrite a file with `>`.
 - Inspect hook behavior and recurring violations with `bash-hygiene-audit`.
 - Install `protect-push` to prevent worktree branches from pushing directly to main/master.
 - Consult `bash-anti-patterns` for shell-safe command construction and remediation guidance.
