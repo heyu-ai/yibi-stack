@@ -16,6 +16,15 @@ zsh 會把沒加引號的 `--include=*.py` 當成檔名樣式。沒有符合的�
 Claude Code 把 /dev/stderr 接到一般檔案，`> /dev/stderr` 也會觸發此錯誤，
 應用 `>&2`，避免 `>|` 截斷先前輸出。
 
+根因是使用者的 zsh 設定；本機 prezto 的 directory 模組執行 `unsetopt CLOBBER`。
+2027-01-01 在 macOS、zsh 5.9、Claude Code 2.1.358 實測：Bash tool 的 shell 有
+`CLAUDECODE=1`。在 `~/.zshrc` 最後加上 `[[ -n "$CLAUDECODE" ]] && setopt clobber` 後，
+`CLAUDECODE=1 zsh -ic 'setopt | grep -c noclobber'` 印出 `0`，`echo b > 既有檔` 成功；
+沒有 `CLAUDECODE` 的 `zsh -ic` 仍開著 noclobber。Claude Code 在工作階段開始時保存 shell
+選項快照，當時的 `snapshot-zsh-*.sh` 含 `setopt noclobber`，執行中的工作階段不會改變。
+設定只有新開的工作階段才套用；上述只驗證了另起 zsh 的模擬，尚未在新的 Claude Code
+工作階段驗證。提醒會請模型把做法告訴使用者，未經要求不得改使用者的 shell 設定。
+
 整個呼叫算失敗時 Claude Code 改送 PostToolUseFailure，輸出放在 `error`，所以兩個事件都要掛。
 
 以下限制適用於兩種錯誤。輸出裡沒有一行以錯誤開頭時不會提醒：背景執行、輸出過長被截掉、
@@ -55,6 +64,13 @@ _NOCLOBBER_HINT = (
     "the call reports success; later commands in the same call may have used the old content. "
     "If the target is /dev/stdout or /dev/stderr, use `>&1` or `>&2` instead. "
     "To replace the file, rerun with `>|`. To keep it, write to a new file name."
+    " To prevent this in future sessions, tell the user they can add "
+    '`[[ -n "$CLAUDECODE" ]] && setopt clobber` at the end of `~/.zshrc`. '
+    "This disables noclobber only in Claude Code shells and leaves the user's own terminal "
+    "unchanged. "
+    "Only sessions started after this change will pick it up. "
+    "The current session is unchanged; keep using `>|` here. "
+    "Do not edit the user's shell configuration unless they ask you to."
 )
 
 _REMINDERS = (

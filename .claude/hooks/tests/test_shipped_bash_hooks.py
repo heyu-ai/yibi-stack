@@ -15,6 +15,9 @@ no matches found 提醒（2026-12-27，隔離副本）：37 個突變（訊息�
 拿掉 set -e 提醒，80 項變紅；未突變時 147 項全綠。
 file exists 提醒（2026-12-31，逐項修改 hook 後還原）：33 個突變（比對邊界、輸出欄位、事件、
 抄輸出、提醒順序與分隔、擋下指令、掃描指令本身、原提醒與新提醒的文字）各至少 1 項變紅。
+noclobber 預防設定（2027-01-01，zsh 5.9.3，逐項修改 hook 後還原）：刪除設定那行、
+把 `setopt clobber` 改成 `setopt noclobber`、把 `-n` 改成 `-z`，各 13 項變紅；
+刪除只影響之後開始的工作階段那句，11 項變紅。未突變時 204 項全綠。
 """
 
 import hashlib
@@ -286,7 +289,8 @@ def _nomatch_reminder(event: str, body: dict[str, object]) -> str:
 
 
 _NOMATCH_HINT = "9cee0a18f41a3417"
-_NOCLOBBER_HINT = "6fba2f2becfa6db2"
+_NOCLOBBER_HINT = "99f937bbc56a99cf"
+_NOCLOBBER_SETTING = '[[ -n "$CLAUDECODE" ]] && setopt clobber'
 
 
 def _digest(text: str) -> str:
@@ -375,6 +379,13 @@ def test_noclobber_reminder_text() -> None:
         "If the target is /dev/stdout or /dev/stderr, use `>&1` or `>&2` instead.",
         "To replace the file, rerun with `>|`",
         "To keep it, write to a new file name",
+        "To prevent this in future sessions, tell the user they can add",
+        f"`{_NOCLOBBER_SETTING}` at the end of `~/.zshrc`",
+        "This disables noclobber only in Claude Code shells",
+        "leaves the user's own terminal unchanged",
+        "Only sessions started after this change will pick it up",
+        "The current session is unchanged; keep using `>|` here",
+        "Do not edit the user's shell configuration unless they ask you to",
     ):
         assert fact in text
     # 片段都在，整段意思仍可能相反；改寫提醒後要重讀全文，再更新這個值
@@ -412,6 +423,50 @@ def test_real_zsh_noclobber_keeps_old_content_and_gets_a_reminder(tmp_path: Path
     assert target.read_text(encoding="utf-8") == "old content\n"
     assert result.stdout.splitlines() == ["(eval):1: file exists: f", "tail"]
     assert _digest(_nomatch_reminder("PostToolUse", _stdout(result.stdout))) == _NOCLOBBER_HINT
+
+
+@pytest.mark.parametrize("claudecode", [True, False], ids=["claude-code", "own-terminal"])
+def test_real_zsh_noclobber_setting_only_affects_claude_code(
+    tmp_path: Path, claudecode: bool
+) -> None:
+    """逐字核對提醒中的設定，實跑確認有 CLAUDECODE 才能覆寫既有檔案。"""
+    zsh = shutil.which("zsh")
+    if zsh is None:
+        pytest.skip("未安裝 zsh")
+    text = _nomatch_reminder("PostToolUse", _stdout("(eval):1: file exists: f"))
+    assert f"`{_NOCLOBBER_SETTING}`" in text
+    target = tmp_path / "f"
+    target.write_text("old\n", encoding="utf-8")
+    env = {**os.environ, "LC_ALL": "C"}
+    env.pop("CLAUDECODE", None)
+    if claudecode:
+        env["CLAUDECODE"] = "1"
+    result = subprocess.run(  # nosec B603
+        [
+            zsh,
+            "-f",
+            "-o",
+            "noclobber",
+            "-c",
+            'eval "$1"',
+            "zsh",
+            f"{_NOCLOBBER_SETTING}; echo new > f",
+        ],
+        cwd=tmp_path,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        timeout=10,
+        env=env,
+    )
+    if claudecode:
+        assert result.returncode == 0
+        assert target.read_text(encoding="utf-8") == "new\n"
+        assert "file exists" not in result.stdout
+    else:
+        assert result.returncode != 0
+        assert target.read_text(encoding="utf-8") == "old\n"
+        assert result.stdout.splitlines() == ["(eval):1: file exists: f"]
 
 
 @pytest.mark.parametrize("error_type", ["no matches found", "file exists"])

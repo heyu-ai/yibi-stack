@@ -45,7 +45,7 @@ claude plugin install harness@yibi-stack
 | `plugin-cache-prune` skill | Scans `~/.claude/plugins/cache/` across all marketplaces for stale plugin version directories no longer referenced by `installed_plugins.json`, and removes them on request |
 | `fleet-usage-guard` skill | Estimates recent fleet-wide transcript cost in USD/hour, deduplicates repeated request rows, and broadcasts a reason-specific stop when the user-owned threshold is exceeded |
 | `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
-| zsh skipped-command PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call, that zsh did not run a command, in two cases. A line starting with `(eval):N: no matches found:` means a glob matched no file, so empty output does not mean zero results. A line starting with `(eval):N: file exists:` means noclobber refused a `>` redirect, so the file still has its old content |
+| zsh skipped-command PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call, that zsh did not run a command, in two cases. A line starting with `(eval):N: no matches found:` means a glob matched no file, so empty output does not mean zero results. A line starting with `(eval):N: file exists:` means noclobber refused a `>` redirect, so the file still has its old content. The reminder also explains how to disable noclobber only in Claude Code shells |
 
 ## Use cases
 
@@ -65,6 +65,28 @@ claude plugin install harness@yibi-stack
   plugin is updated.
 - Run `fleet-usage-guard` from a monitoring session to stop active peers when either the
   transcript-derived USD/hour rate or account quota reaches the configured boundary.
+
+### Prevent noclobber failures in Claude Code shells
+
+To let Claude Code overwrite existing files with `>`, add this line at the **end of `~/.zshrc`**,
+after loading anything that enables noclobber (prezto's `directory` module does):
+
+```zsh
+[[ -n "$CLAUDECODE" ]] && setopt clobber
+```
+
+This disables noclobber only in Claude Code shells, where `CLAUDECODE` is set. Your own terminal,
+without `CLAUDECODE`, keeps its existing setting. Claude should tell you about this option and
+only edit your shell configuration if you ask it to.
+
+Only sessions started after the change will pick it up: Claude Code snapshots shell options at
+session start. The current session stays unchanged, so keep using `>|` there. The conditional
+setting was tested in a separate zsh on macOS with zsh 5.9 and Claude Code 2.1.358 on 2027-01-01;
+it has not yet been verified in a newly started Claude Code session.
+
+To verify, start a new Claude Code session and ask Claude to run `echo x > existing-file` against
+an existing disposable file. If no noclobber reminder appears and the file's content changes to
+`x`, the setting has taken effect.
 
 ## Known Limitations
 
