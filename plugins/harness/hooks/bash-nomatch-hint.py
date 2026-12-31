@@ -13,14 +13,18 @@ zsh 會把沒加引號的 `--include=*.py` 當成檔名樣式。沒有符合的�
 在指令執行前拒絕重新導向，檔案仍是舊內容。2026 年 12 月本機 transcript 有 190 次，
 其中 172 次（91%）未被回報為失敗，容易把舊內容當成新結果。這也只提醒、不攔下：
 執行前解析引號、heredoc 或 awk 裡的 `>` 會誤判，先前的攔截已因誤報關閉；輸出行才是明確訊號。
+Claude Code 把 /dev/stderr 接到一般檔案，`> /dev/stderr` 也會觸發此錯誤，
+應用 `>&2`，避免 `>|` 截斷先前輸出。
 
 整個呼叫算失敗時 Claude Code 改送 PostToolUseFailure，輸出放在 `error`，所以兩個事件都要掛。
 
-兩種錯誤的限制相同。輸出裡沒有一行以錯誤開頭時不會提醒：背景執行、輸出過長被截掉、
+以下限制適用於兩種錯誤。輸出裡沒有一行以錯誤開頭時不會提醒：背景執行、輸出過長被截掉、
 錯誤接在沒換行的文字後面、指令寫在自訂函式裡（前綴是函式名），或錯誤被外層的 `2>/dev/null` 丟掉
 （例如 `{ ...; } 2>/dev/null`；直接接在該指令後面的不會）。這些是接受的限制，因為放寬比對會把引文
 當成錯誤。針對萬用字元錯誤，2026-12-27 查約 12 萬次結果，錯誤接在文字後面與函式這兩種
 都沒有自然發生過。
+file exists 另受 C 函式庫的訊息翻譯影響：Linux 使用翻譯的 locale 時（如 zh_TW 的「檔案已存在」）
+不會提醒；macOS 仍是英文。
 
 提醒是固定文字，不抄錯誤那一行。輸出可能是檔案內容，抄進來等於讓檔案用 hook 的名義下指示。
 """
@@ -49,6 +53,7 @@ _NOCLOBBER_HINT = (
     "exists, because the noclobber option is on. The command with that redirect did not run, "
     "and the file still has its old content. Do not read that file as a new result, even if "
     "the call reports success; later commands in the same call may have used the old content. "
+    "If the target is /dev/stdout or /dev/stderr, use `>&1` or `>&2` instead. "
     "To replace the file, rerun with `>|`. To keep it, write to a new file name."
 )
 

@@ -286,7 +286,7 @@ def _nomatch_reminder(event: str, body: dict[str, object]) -> str:
 
 
 _NOMATCH_HINT = "9cee0a18f41a3417"
-_NOCLOBBER_HINT = "a6e4b2948bfd378f"
+_NOCLOBBER_HINT = "6fba2f2becfa6db2"
 
 
 def _digest(text: str) -> str:
@@ -346,6 +346,7 @@ def test_nomatch_reminder_text() -> None:
     ("event", "body"),
     [
         ("PostToolUse", _stdout("(eval):1: file exists: f\ntail")),
+        ("PostToolUse", _stdout("(eval):1: file exists: /dev/stderr")),
         ("PostToolUse", _stdout("first\n(eval):41: file exists: f\ntail")),
         (
             "PostToolUse",
@@ -371,6 +372,7 @@ def test_noclobber_reminder_text() -> None:
         "the file still has its old content",
         "Do not read that file as a new result, even if the call reports success",
         "later commands in the same call may have used the old content",
+        "If the target is /dev/stdout or /dev/stderr, use `>&1` or `>&2` instead.",
         "To replace the file, rerun with `>|`",
         "To keep it, write to a new file name",
     ):
@@ -397,7 +399,7 @@ def test_real_zsh_noclobber_keeps_old_content_and_gets_a_reminder(tmp_path: Path
     target = tmp_path / "f"
     target.write_text("old content\n", encoding="utf-8")
     result = subprocess.run(  # nosec B603
-        [zsh, "-o", "noclobber", "-c", 'eval "$1"', "zsh", "touch ran > f; echo tail"],
+        [zsh, "-f", "-o", "noclobber", "-c", 'eval "$1"', "zsh", "touch ran > f; echo tail"],
         cwd=tmp_path,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
