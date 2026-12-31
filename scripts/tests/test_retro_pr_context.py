@@ -33,6 +33,8 @@ class Sandbox:
         self.env = {
             "HOME": str(root / "home"),
             "PATH": str(root / "bin"),
+            # 固定 git 診斷為英文，避免系統語言影響斷言。
+            "LC_ALL": "C",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,
         }
