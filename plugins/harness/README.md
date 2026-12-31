@@ -72,17 +72,28 @@ To let Claude Code overwrite existing files with `>`, add this line at the **end
 after loading anything that enables noclobber (prezto's `directory` module does):
 
 ```zsh
-[[ -n "$CLAUDECODE" ]] && setopt clobber
+if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi
 ```
 
 This disables noclobber only in Claude Code shells, where `CLAUDECODE` is set. Your own terminal,
-without `CLAUDECODE`, keeps its existing setting. Claude should tell you about this option and
-only edit your shell configuration if you ask it to.
+without `CLAUDECODE`, keeps its existing setting, and sourcing the file returns 0 in both cases.
+Claude should tell you about this option and only edit your shell configuration if you ask it to.
 
 Only sessions started after the change will pick it up: Claude Code snapshots shell options at
-session start. The current session stays unchanged, so keep using `>|` there. The conditional
-setting was tested in a separate zsh on macOS with zsh 5.9 and Claude Code 2.1.358 on 2027-01-01;
-it has not yet been verified in a newly started Claude Code session.
+session start. The current session stays unchanged, so keep using `>|` there.
+
+Measured on macOS with Claude Code 2.1.358 on 2027-01-01: its Bash tool used `/bin/zsh` 5.9
+(`ZSH_VERSION=5.9`) with `CLAUDECODE=1`; `zsh -ic` and the tests used zsh 5.9.3 on PATH.
+With the `if` line above at the end of `~/.zshrc`,
+`CLAUDECODE=1 zsh -ic 'setopt | grep -c noclobber'` printed `0`, and
+`env -u CLAUDECODE zsh -c 'source ~/.zshrc; echo $?'` printed `0` with noclobber still on.
+The earlier `&&` form returned 1 when sourcing the file without `CLAUDECODE`, so it is not used.
+
+All six shell snapshots created before the change contained `setopt noclobber`; all five
+created afterwards omitted it (four were created with the `&&` form, one with the `if` form).
+In a restarted Claude Code session whose snapshot was created with the `&&` form,
+`echo x > existing-file` succeeded, changed the content to `x`, and emitted no file exists error.
+These observations are specific to the date and versions above.
 
 To verify, start a new Claude Code session and ask Claude to run `echo x > existing-file` against
 an existing disposable file. If no noclobber reminder appears and the file's content changes to

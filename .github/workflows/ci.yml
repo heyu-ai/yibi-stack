@@ -93,6 +93,11 @@ jobs:
       - name: Lint, format, type check, security (pre-commit)
         run: uv run pre-commit run --all-files
 
+      - name: Install zsh for shell integration tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh
+
       - name: Test
         run: uv run pytest --tb=short
 

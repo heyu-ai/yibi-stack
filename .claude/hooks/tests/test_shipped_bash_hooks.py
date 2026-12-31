@@ -15,9 +15,12 @@ no matches found 提醒（2026-12-27，隔離副本）：37 個突變（訊息�
 拿掉 set -e 提醒，80 項變紅；未突變時 147 項全綠。
 file exists 提醒（2026-12-31，逐項修改 hook 後還原）：33 個突變（比對邊界、輸出欄位、事件、
 抄輸出、提醒順序與分隔、擋下指令、掃描指令本身、原提醒與新提醒的文字）各至少 1 項變紅。
-noclobber 預防設定（2027-01-01，zsh 5.9.3，逐項修改 hook 後還原）：刪除設定那行、
-把 `setopt clobber` 改成 `setopt noclobber`、把 `-n` 改成 `-z`，各 13 項變紅；
-刪除只影響之後開始的工作階段那句，11 項變紅。未突變時 204 項全綠。
+noclobber 預防設定（2027-01-01，逐項修改後還原）：刪除設定那行、把 `setopt clobber` 改成
+`setopt noclobber`、把 `-n` 改成 `-z`、只把提醒改回 `&&` 寫法，各 14 項變紅；提醒與測試常數
+一起改回 `&&` 寫法，12 項變紅；刪除只影響之後開始的工作階段那句，11 項變紅；CI 缺 zsh 時
+改回略過，1 項變紅；本機缺 zsh 時改成失敗，2 項變紅。未突變時 209 項全綠。
+量測環境是 macOS、Claude Code 2.1.358：Bash tool 使用 `/bin/zsh` 5.9
+（`ZSH_VERSION=5.9`）；另起的 `zsh -ic` 與本檔測試使用 PATH 上的 zsh 5.9.3。
 """
 
 import hashlib
@@ -289,8 +292,9 @@ def _nomatch_reminder(event: str, body: dict[str, object]) -> str:
 
 
 _NOMATCH_HINT = "9cee0a18f41a3417"
-_NOCLOBBER_HINT = "99f937bbc56a99cf"
-_NOCLOBBER_SETTING = '[[ -n "$CLAUDECODE" ]] && setopt clobber'
+_NOCLOBBER_HINT = "ecda817f4a70c9a0"
+_NOCLOBBER_PREFIX = "6fba2f2becfa6db2"
+_NOCLOBBER_SETTING = 'if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi'
 
 
 def _digest(text: str) -> str:
@@ -368,6 +372,10 @@ def test_noclobber_gets_a_reminder(event: str, body: dict[str, object]) -> None:
 
 def test_noclobber_reminder_text() -> None:
     text = _nomatch_reminder("PostToolUse", _stdout("(eval):1: file exists: f"))
+    # #746 的原提醒必須逐字保留成前綴，不能只在全文其他位置留下相同片段。
+    prefix, separator, _ = text.partition(" To prevent this")
+    assert separator
+    assert _digest(prefix) == _NOCLOBBER_PREFIX
     for fact in (
         "Compare that line with your command. If your command caused it",
         "zsh refused a `>` redirect to a file that already exists",
@@ -402,11 +410,33 @@ def test_both_zsh_errors_get_ordered_reminders(event: str, reverse: bool) -> Non
     assert [_digest(part) for part in text.split("\n\n")] == [_NOMATCH_HINT, _NOCLOBBER_HINT]
 
 
-def test_real_zsh_noclobber_keeps_old_content_and_gets_a_reminder(tmp_path: Path) -> None:
-    """用 Bash tool 的 eval 形式重現：指令未跑、舊檔未變，尾端成功卻讓呼叫回傳 0。"""
+def _require_zsh() -> str:
+    """CI 缺少 zsh 必須失敗，本機缺少時才略過實跑測試。"""
     zsh = shutil.which("zsh")
     if zsh is None:
+        if os.environ.get("CI"):
+            pytest.fail("CI 未安裝 zsh，無法驗證 shell 行為")
         pytest.skip("未安裝 zsh")
+    return zsh
+
+
+@pytest.mark.parametrize("ci", [None, "", "true"], ids=["unset", "empty", "ci"])
+def test_missing_zsh_fails_in_ci_only(monkeypatch: pytest.MonkeyPatch, ci: str | None) -> None:
+    """確認 CI 的實跑測試不會因為缺少 zsh 而悄悄略過。"""
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.delenv("CI", raising=False)
+    if ci is not None:
+        monkeypatch.setenv("CI", ci)
+    expected = pytest.fail.Exception if ci else pytest.skip.Exception
+    with pytest.raises((pytest.fail.Exception, pytest.skip.Exception)) as excinfo:
+        _require_zsh()
+    assert excinfo.type is expected
+    assert "未安裝 zsh" in str(excinfo.value)
+
+
+def test_real_zsh_noclobber_keeps_old_content_and_gets_a_reminder(tmp_path: Path) -> None:
+    """用 Bash tool 的 eval 形式重現：指令未跑、舊檔未變，尾端成功卻讓呼叫回傳 0。"""
+    zsh = _require_zsh()
     target = tmp_path / "f"
     target.write_text("old content\n", encoding="utf-8")
     result = subprocess.run(  # nosec B603
@@ -425,32 +455,23 @@ def test_real_zsh_noclobber_keeps_old_content_and_gets_a_reminder(tmp_path: Path
     assert _digest(_nomatch_reminder("PostToolUse", _stdout(result.stdout))) == _NOCLOBBER_HINT
 
 
-@pytest.mark.parametrize("claudecode", [True, False], ids=["claude-code", "own-terminal"])
-def test_real_zsh_noclobber_setting_only_affects_claude_code(
-    tmp_path: Path, claudecode: bool
-) -> None:
-    """逐字核對提醒中的設定，實跑確認有 CLAUDECODE 才能覆寫既有檔案。"""
-    zsh = shutil.which("zsh")
-    if zsh is None:
-        pytest.skip("未安裝 zsh")
-    text = _nomatch_reminder("PostToolUse", _stdout("(eval):1: file exists: f"))
-    assert f"`{_NOCLOBBER_SETTING}`" in text
-    target = tmp_path / "f"
-    target.write_text("old\n", encoding="utf-8")
+def _run_zsh_rc(tmp_path: Path, content: str, claudecode: bool) -> subprocess.CompletedProcess[str]:
+    """載入測試建立的 rc 檔，先記錄 source 的狀態，再嘗試覆寫。"""
+    zsh = _require_zsh()
+    rc = tmp_path / "test.zshrc"
+    rc.write_text(content, encoding="utf-8")
     env = {**os.environ, "LC_ALL": "C"}
     env.pop("CLAUDECODE", None)
     if claudecode:
         env["CLAUDECODE"] = "1"
-    result = subprocess.run(  # nosec B603
+    return subprocess.run(  # nosec B603
         [
             zsh,
             "-f",
-            "-o",
-            "noclobber",
             "-c",
-            'eval "$1"',
+            'source "$1"; print -r -- "status=$?"; echo new > f',
             "zsh",
-            f"{_NOCLOBBER_SETTING}; echo new > f",
+            str(rc),
         ],
         cwd=tmp_path,
         stdout=subprocess.PIPE,
@@ -459,14 +480,49 @@ def test_real_zsh_noclobber_setting_only_affects_claude_code(
         timeout=10,
         env=env,
     )
-    if claudecode:
+
+
+@pytest.mark.parametrize(
+    ("claudecode", "setting_last"),
+    [(True, True), (False, True), (True, False)],
+    ids=["claude-code", "own-terminal", "later-noclobber"],
+)
+def test_real_zsh_noclobber_setting_only_affects_claude_code(
+    tmp_path: Path, claudecode: bool, setting_last: bool
+) -> None:
+    """逐字核對設定，驗證 source 成功、使用者終端機不變，以及設定必須放最後。"""
+    text = _nomatch_reminder("PostToolUse", _stdout("(eval):1: file exists: f"))
+    assert f"`{_NOCLOBBER_SETTING}`" in text
+    target = tmp_path / "f"
+    target.write_text("old\n", encoding="utf-8")
+    lines = ["setopt noclobber", _NOCLOBBER_SETTING]
+    if not setting_last:
+        lines.reverse()
+    result = _run_zsh_rc(tmp_path, "\n".join(lines) + "\n", claudecode)
+    assert result.stdout.splitlines()[0] == "status=0"
+    if claudecode and setting_last:
         assert result.returncode == 0
         assert target.read_text(encoding="utf-8") == "new\n"
         assert "file exists" not in result.stdout
     else:
         assert result.returncode != 0
         assert target.read_text(encoding="utf-8") == "old\n"
-        assert result.stdout.splitlines() == ["(eval):1: file exists: f"]
+        assert "file exists: f" in result.stdout
+
+
+def test_real_zsh_and_setting_leaves_failed_source_status(tmp_path: Path) -> None:
+    """固定不用舊 && 寫法的事實：沒有 CLAUDECODE 時，rc 結尾會讓 source 回傳 1。"""
+    target = tmp_path / "f"
+    target.write_text("old\n", encoding="utf-8")
+    result = _run_zsh_rc(
+        tmp_path,
+        'setopt noclobber\n[[ -n "$CLAUDECODE" ]] && setopt clobber\n',
+        claudecode=False,
+    )
+    assert result.stdout.splitlines()[0] == "status=1"
+    assert result.returncode != 0
+    assert target.read_text(encoding="utf-8") == "old\n"
+    assert "file exists: f" in result.stdout
 
 
 @pytest.mark.parametrize("error_type", ["no matches found", "file exists"])
