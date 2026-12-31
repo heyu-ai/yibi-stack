@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PostToolUse 與 PostToolUseFailure hook：zsh 因萬用字元沒執行指令時，提醒空輸出不是「搜尋不到」。
+"""PostToolUse 與 PostToolUseFailure hook：提醒 zsh 因萬用字元或覆寫限制沒執行指令。
 
 zsh 會把沒加引號的 `--include=*.py` 當成檔名樣式。沒有符合的檔案時，它印出
 `(eval):1: no matches found: --include=*.py`，不執行那個指令。接了管線或後面還有指令時，
@@ -9,12 +9,18 @@ zsh 會把沒加引號的 `--include=*.py` 當成檔名樣式。沒有符合的�
 未加引號萬用字元的指令只有 385 個（24%）失敗；含有 `$` 或換行時容易失敗，但沒有能準確預測的
 特徵。路徑樣式（`ls docs/*.md`）則取決於檔案存不存在。看輸出才不會誤判。
 
+開啟 noclobber 時，`cmd > existing-file` 會印出 `(eval):N: file exists: NAME`，
+在指令執行前拒絕重新導向，檔案仍是舊內容。2026 年 12 月本機 transcript 有 190 次，
+其中 172 次（91%）未被回報為失敗，容易把舊內容當成新結果。這也只提醒、不攔下：
+執行前解析引號、heredoc 或 awk 裡的 `>` 會誤判，先前的攔截已因誤報關閉；輸出行才是明確訊號。
+
 整個呼叫算失敗時 Claude Code 改送 PostToolUseFailure，輸出放在 `error`，所以兩個事件都要掛。
 
-輸出裡沒有一行以這個錯誤開頭時不會提醒：背景執行、輸出過長被截掉、錯誤接在沒換行的文字後面、
-指令寫在自訂函式裡（前綴是函式名），或錯誤被外層的 `2>/dev/null` 丟掉（例如 `{ ...; } 2>/dev/null`；
-直接接在該指令後面的不會）。這些是接受的限制，因為放寬比對會把引文當成錯誤。2026-12-27 查約 12 萬次
-結果，錯誤接在文字後面與函式這兩種都沒有自然發生過。
+兩種錯誤的限制相同。輸出裡沒有一行以錯誤開頭時不會提醒：背景執行、輸出過長被截掉、
+錯誤接在沒換行的文字後面、指令寫在自訂函式裡（前綴是函式名），或錯誤被外層的 `2>/dev/null` 丟掉
+（例如 `{ ...; } 2>/dev/null`；直接接在該指令後面的不會）。這些是接受的限制，因為放寬比對會把引文
+當成錯誤。針對萬用字元錯誤，2026-12-27 查約 12 萬次結果，錯誤接在文字後面與函式這兩種
+都沒有自然發生過。
 
 提醒是固定文字，不抄錯誤那一行。輸出可能是檔案內容，抄進來等於讓檔案用 hook 的名義下指示。
 """
@@ -37,6 +43,20 @@ _HINT = (
     "and note that `*` skips dotfiles."
 )
 
+_NOCLOBBER_HINT = (
+    "The output has a line starting with `(eval):N: file exists:`. Compare that line with your "
+    "command. If your command caused it, zsh refused a `>` redirect to a file that already "
+    "exists, because the noclobber option is on. The command with that redirect did not run, "
+    "and the file still has its old content. Do not read that file as a new result, even if "
+    "the call reports success; later commands in the same call may have used the old content. "
+    "To replace the file, rerun with `>|`. To keep it, write to a new file name."
+)
+
+_REMINDERS = (
+    (_NOMATCH, _HINT),
+    (re.compile(r"^\(eval\):\d+: file exists: ", re.MULTILINE), _NOCLOBBER_HINT),
+)
+
 
 def _output_text(payload: dict[str, object]) -> str:
     response = payload.get("tool_response")
@@ -52,11 +72,15 @@ def main() -> None:
         payload = json.load(sys.stdin.buffer)
     except (ValueError, RecursionError):
         return
-    if not isinstance(payload, dict) or not _NOMATCH.search(_output_text(payload)):
+    if not isinstance(payload, dict):
+        return
+    text = _output_text(payload)
+    hints = [hint for pattern, hint in _REMINDERS if pattern.search(text)]
+    if not hints:
         return
     output = {
         "hookEventName": payload.get("hook_event_name", "PostToolUse"),
-        "additionalContext": _HINT,
+        "additionalContext": "\n\n".join(hints),
     }
     print(json.dumps({"hookSpecificOutput": output}))
 

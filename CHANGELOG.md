@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - harness plugin 新增 `bash-set-e-hint.py`：Bash 指令直接用 `set -e` 時提醒不會生效，只提醒、不擋。Claude Code 以 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這個位置忽略 errexit，失敗後面的步驟照跑，exit code 只反映最後一步。`bash -c`、heredoc，以及用 `bash` 執行（不是 `source`）的 script 檔裡，`set -e` 有效，不會觸發提醒。
 
 - harness plugin 新增 `bash-nomatch-hint.py`：Bash 輸出有一行以 `(eval):N: no matches found:` 開頭時，提醒 zsh 沒有執行那個指令，空輸出不是「搜尋不到」。例如 `ls no_*.zz | wc -l` 會印出 `0`。只在真的發生後提醒，不擋指令，因為同樣的寫法在新版 Claude Code 多半能執行。
+- `bash-nomatch-hint.py` 新增第二種提醒：zsh 開著 noclobber 時，`指令 > 既有檔案` 不會執行，檔案仍是舊內容，整個呼叫卻常常算成功。輸出有一行以 `(eval):N: file exists:` 開頭時提醒不要把舊內容當成新結果，並建議改用 `>|` 或新檔名。只提醒，不擋指令。
 
 ### Changed
 
