@@ -50,7 +50,10 @@
 
 set -euo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH="" cd "$(dirname "$0")" && pwd)
+# shellcheck source=review_outputs.sh
+source "$SCRIPT_DIR/review_outputs.sh"
+review_begin gemini stage1
 
 # 時間預算（issue #443）：agy 自 1.1.28 起 print timeout 到期時回傳半截輸出並 exit 0，
 # 預算與偵測的完整理由與實測見 agy_print_timeout.py。預算在碰 agy 之前驗證，不合法時 exit 2。
@@ -58,12 +61,6 @@ if ! AGY_PRINT_TIMEOUT_SECS=$(python3 "$SCRIPT_DIR/agy_print_timeout.py" budget)
     exit 2
 fi
 
-if ! WT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then
-    echo "[FAIL] 當前目錄不在 git repo 內（請在 worktree 目錄執行此 script）" >&2
-    exit 1
-fi
-REVIEW_DIR="$WT_ROOT/.pr-review"
-trap 'rm -f "$REVIEW_DIR/gemini-r1-input.md"' EXIT
 
 if [ ! -f "$REVIEW_DIR/prompt-r1.md" ]; then
     echo "[FAIL] prompt-r1.md 不存在；請確認 Write tool 已寫入 review prompt（Step 3.1）" >&2
@@ -80,7 +77,8 @@ if [ ! -f "$REVIEW_DIR/changed-files.txt" ]; then
     exit 1
 fi
 
-if ! cat "$REVIEW_DIR/prompt-r1.md" "$REVIEW_DIR/diff.patch" > "$REVIEW_DIR/gemini-r1-input.md"; then
+python3 "$SCRIPT_DIR/review_stamp.py" snapshot "$review_run"
+if ! cat "$review_run/prompt-r1.md" "$review_run/diff.patch" > "$review_run/gemini-r1-input.md"; then
     echo "[FAIL] cat 串接失敗" >&2
     exit 1
 fi
@@ -113,10 +111,10 @@ interrupt_agy() {
 trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
-    --prompt-file "$REVIEW_DIR/gemini-r1-input.md" \
+    --prompt-file "$review_run/gemini-r1-input.md" \
     --model 'gemini-4-neon-high' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r1.stage1.agy.log" \
-    > "$REVIEW_DIR/gemini-r1-raw.md" 2>"$REVIEW_DIR/gemini-r1.stage1.log" &
+    > "$review_run/gemini-r1-raw.md" 2>"$REVIEW_DIR/gemini-r1.stage1.log" &
 AGY_PID=$!
 if [ "$AGY_SIGNAL_EXIT" -ne 0 ]; then
     kill -"$((AGY_SIGNAL_EXIT - 128))" "$AGY_PID" 2>/dev/null || true
@@ -131,7 +129,7 @@ AGY_PID=
 trap - TERM INT
 AGY_ELAPSED=$((SECONDS - AGY_START))
 
-rm -f "$REVIEW_DIR/gemini-r1-input.md"
+rm -f "$review_run/gemini-r1-input.md"
 
 # 偵測 agy 是否在 review 階段越界編輯工作樹（PR #194 retro：agy R2 曾自主改 6 個檔）。
 # 不 hard-fail（review 文字仍有價值），但 loud [WARN] 要 lead 逐行稽核並 revert 非預期編輯。
@@ -152,7 +150,7 @@ fi
 # 輸出異常。逾時時 helper 已把半截輸出移出 gemini-r1-raw.md，Stage 2 讀不到它。
 TIMEOUT_CHECK_EXIT=0
 python3 "$SCRIPT_DIR/agy_print_timeout.py" check \
-    --raw "$REVIEW_DIR/gemini-r1-raw.md" \
+    --raw "$review_run/gemini-r1-raw.md" \
     --stderr-log "$REVIEW_DIR/gemini-r1.stage1.log" \
     --agy-log "$REVIEW_DIR/gemini-r1.stage1.agy.log" \
     --elapsed-secs "$AGY_ELAPSED" \
@@ -170,7 +168,7 @@ if [ "$AGY_EXIT" -ne 0 ]; then
     exit "$AGY_EXIT"
 fi
 
-if [ ! -s "$REVIEW_DIR/gemini-r1-raw.md" ]; then
+if [ ! -s "$review_run/gemini-r1-raw.md" ]; then
     echo "[FAIL] gemini-r1-raw.md 空白，Stage 1 輸出異常" >&2
     exit 1
 fi
@@ -180,7 +178,7 @@ fi
 # timeout / agentic narration / 缺 Verdict / changed-file content-sanity（issue #208：
 # 引用 repo 中存在但不在 diff 的檔案降級為 [WARN]，不存在的才 [FAIL]）。
 if ! python3 "$SCRIPT_DIR/agy_validate.py" \
-    --raw "$REVIEW_DIR/gemini-r1-raw.md" \
+    --raw "$review_run/gemini-r1-raw.md" \
     --changed-files "$REVIEW_DIR/changed-files.txt" \
     --repo-root "$WT_ROOT" \
     --require-verdict \
@@ -189,4 +187,4 @@ if ! python3 "$SCRIPT_DIR/agy_validate.py" \
     exit 1
 fi
 
-echo "agy R1 Stage 1 complete"
+review_complete "agy R1 Stage 1 complete"

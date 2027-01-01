@@ -10,7 +10,7 @@
 #   - gemini-r1.json 寫到 $WT_ROOT/.pr-review/
 #   - stderr log 寫到 $WT_ROOT/.pr-review/gemini-r1.extract.log；agy log 寫到 gemini-r1.extract.agy.log
 #   - print timeout 時半截輸出改名為 gemini-r1.json.timeout-partial.tmp（0600，issue #443）
-#   - 其他失敗不做 timeout quarantine；EXIT trap 刪除 gemini-r1.json.tmp，log 保留診斷
+#   - 其他失敗不做 timeout quarantine；EXIT trap 保留 gemini-r1.json.failed，log 保留診斷
 #   - 暫存 gemini-extract-input.md（完成後自動刪除）
 #
 # 退出碼：0 成功；124 agy print timeout（輸出不完整）；2 AGY_PRINT_TIMEOUT_SECS 不合法；
@@ -18,7 +18,10 @@
 
 set -euo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH="" cd "$(dirname "$0")" && pwd)
+# shellcheck source=review_outputs.sh
+source "$SCRIPT_DIR/review_outputs.sh"
+review_begin gemini stage2
 EXTRACT_PROMPT=~/.agents/skills/pr-cycle-deep/prompts/extract-r1.md
 
 # 時間預算（issue #443）：agy 自 1.1.28 起 print timeout 到期時回傳半截輸出並 exit 0，
@@ -31,39 +34,25 @@ fi
 # 不吞掉真實失敗（如權限錯誤）——清理失敗代表 stale-input 防線失效，須讓使用者看到 [WARN]。
 rm -f "$HOME"/.gemini/antigravity-cli/scratch/gemini-*-input.md || echo "[WARN] agy scratch cleanup failed; stale-input vector not cleared" >&2
 
-# Ensure temp files are cleaned even on unexpected exit (set -e early exit, signal, etc.)
-_STAGE2_CLEANUP() { rm -f "${REVIEW_DIR:-/dev/null}/gemini-extract-input.md" "${TMP_JSON:-/dev/null}"; }
-trap _STAGE2_CLEANUP EXIT
-
 if [ ! -f "$EXTRACT_PROMPT" ]; then
     echo "[FAIL] extract prompt 不存在；請執行 make install" >&2
     exit 1
 fi
 
-if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-    echo "[FAIL] 當前目錄不在 git repo 內（請在 worktree 目錄執行此 script）" >&2
-    exit 1
-fi
-
-WT_ROOT=$(git rev-parse --show-toplevel)
-REVIEW_DIR="$WT_ROOT/.pr-review"
-
-if [ ! -f "$REVIEW_DIR/gemini-r1-raw.md" ]; then
-    echo "[FAIL] gemini-r1-raw.md 不存在；請確認 Stage 1 已成功完成" >&2
-    exit 1
-fi
+python3 "$SCRIPT_DIR/review_stamp.py" verify "$review_run/gemini-r1-raw.md"
+review_require_text "$review_run/gemini-r1-raw.md"
 
 if [ ! -f "$REVIEW_DIR/changed-files.txt" ]; then
     echo "[FAIL] changed-files.txt 不存在，請重跑 Step 3.1 setup block（fail-loud 驗證需要）" >&2
     exit 1
 fi
 
-if ! cat "$EXTRACT_PROMPT" "$REVIEW_DIR/gemini-r1-raw.md" > "$REVIEW_DIR/gemini-extract-input.md"; then
+if ! cat "$EXTRACT_PROMPT" "$review_run/gemini-r1-raw.md" > "$review_run/gemini-extract-input.md"; then
     echo "[FAIL] cat 串接失敗" >&2
     exit 1
 fi
 
-printf '\n---END RAW OUTPUT---\n' >> "$REVIEW_DIR/gemini-extract-input.md"
+printf '\n---END RAW OUTPUT---\n' >> "$review_run/gemini-extract-input.md"
 
 # cd 到 worktree root。**這個 cd 在本檔已無已知的功能依賴**，保留是保守作法而非需求：
 #   - 不是為了產物路徑：本檔在 cd 之後的每一個路徑都是絕對的（$REVIEW_DIR、$TMP_JSON、
@@ -80,11 +69,11 @@ cd "$WT_ROOT"
 # issue #153：完整 prompt 經 NDJSON stdin 傳送，不使用 @file 或內容 argv，也不截斷內容。
 # 萃取只需 raw 文字，保留 --sandbox；模型若仍要求 command，可能 auto-deny，
 # 回傳缺少 result 或空 SUCCESS response，由 decoder fail closed，不為成功率放寬權限。
-TMP_JSON="$REVIEW_DIR/gemini-r1.json.tmp"
+TMP_JSON="$review_run/gemini-r1.json.tmp"
 AGY_START=$SECONDS
 AGY_EXIT=0
 {
-    python3 "$SCRIPT_DIR/agy_stream.py" encode "$REVIEW_DIR/gemini-extract-input.md" |
+    python3 "$SCRIPT_DIR/agy_stream.py" encode "$review_run/gemini-extract-input.md" |
         agy --input-format stream-json --output-format stream-json \
             --model 'gemini-4-neon-high' \
             --add-dir "$WT_ROOT" \
@@ -132,7 +121,6 @@ if ! python3 "$SCRIPT_DIR/agy_validate.py" \
     --repo-root "$WT_ROOT" \
     --label "agy R1 Stage 2"; then
     echo "[FAIL] agy R1 Stage 2 萃取輸出未通過 fail-loud 驗證（見上方 [FAIL] 訊息）" >&2
-    rm -f "$REVIEW_DIR/gemini-extract-input.md" "$TMP_JSON"
     exit 1
 fi
 
@@ -153,13 +141,9 @@ try:
 except Exception as e:
     print(f"[FAIL] JSON 萃取或驗證失敗: {e}", file=sys.stderr)
     sys.exit(1)
-' "$TMP_JSON" > "$REVIEW_DIR/gemini-r1.json"; then
+' "$TMP_JSON" > "$review_run/gemini-r1.json"; then
     echo "[FAIL] 從 agy 輸出中萃取 JSON 失敗" >&2
-    rm -f "$REVIEW_DIR/gemini-extract-input.md" "$TMP_JSON"
     exit 1
 fi
-rm -f "$TMP_JSON"
 
-rm -f "$REVIEW_DIR/gemini-extract-input.md"
-
-echo "agy R1 Stage 2 complete"
+review_complete "agy R1 Stage 2 complete"

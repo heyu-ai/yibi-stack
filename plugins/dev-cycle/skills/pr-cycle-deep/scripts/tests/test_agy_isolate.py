@@ -286,6 +286,9 @@ def test_real_os_contains_review_and_keeps_artifacts(
         assert not raw.exists()
         raw = raw.with_name(raw.stem + ".timeout-partial.md")
         assert raw.stat().st_mode & 0o777 == 0o600
+    elif mode == "failure":
+        assert not raw.exists()
+        raw = raw.with_name(raw.name + ".failed")
     text = raw.read_text()
     assert "seed.txt" in text
     assert report["workspace"] not in text
@@ -524,8 +527,11 @@ def test_descendants_signals_and_timeout_cleanup(
             assert not Path(report["scratch"]).exists()
             _, raw_name, log_name = STAGES[stage]
             assert json.loads((isolated_repo["review"] / log_name).read_text())["blocked"]
+            raw = isolated_repo["review"] / raw_name
+            if ending.startswith("sig"):
+                assert not raw.exists()
+                assert raw.with_name(raw.name + ".failed").is_file()
             if ending == "timeout":
-                raw = isolated_repo["review"] / raw_name
                 assert not raw.exists()
                 partial = raw.with_name(raw.stem + ".timeout-partial.md")
                 assert "seed.txt" in partial.read_text()
@@ -555,8 +561,13 @@ def test_dirty_or_unmerged_tree_fails_before_reviewer(
         (repo / "seed.txt").write_text("pending changes\n")
         if dirty == "staged":
             git(repo, "add", "seed.txt")
+    output = isolated_repo["review"] / STAGES[stage][1]
+    output.write_text("previous review")
     result = run_stage(isolated_repo, stage)
     assert result.returncode != 0
+    assert not output.exists()
+    assert output.with_name(output.name + ".prev").read_text() == "previous review"
+    assert output.with_name(output.name + ".failed").stat().st_size == 0
     stderr_name = "gemini-r1.stage1.log" if stage == "r1" else "gemini-r2.log"
     assert "dirty or unmerged" in (isolated_repo["review"] / stderr_name).read_text()
     assert not (isolated_repo["review"] / STAGES[stage][2]).exists()
