@@ -83,7 +83,9 @@ working when the versioned plugin cache changes. Run `install` again to preview 
 Both `install` and `remove` only show a diff by default. With `--apply`, each change creates
 a timestamped backup beside the real file and preserves symlinks and file permissions.
 
-Only Claude Code shells with a nonempty `CLAUDECODE` use these settings.
+Only non-interactive shells with a nonempty `CLAUDECODE` use these settings. Claude Code
+snapshots a non-interactive login shell (observed with 2.1.358). An interactive terminal that
+inherited `CLAUDECODE`, for example from a tmux server started by Claude Code, is unchanged.
 
 - `setopt no_nomatch` passes unmatched patterns literally to programs. This lets grep
   receive `--include=*.tf`. Matching globs still expand, so keep quoting patterns intended
@@ -91,13 +93,31 @@ Only Claude Code shells with a nonempty `CLAUDECODE` use these settings.
   and can report an error for the literal `*.tmp`. Previously zsh skipped the entire command.
   With no matches, `for f in *.x` runs once with the literal value `*.x`.
 - **`cp` and `mv` can overwrite files without asking.** The block removes the entire alias
-  if it includes `-i`, a group such as `-iv`, or `--interactive`. Other aliases, including
-  `rm`, stay in place. The separate noclobber setting below is unchanged.
+  if it runs `cp`/`mv` (or `gcp`/`gmv`) with `-i`, a group such as `-iv`, or `--interactive`.
+  Other aliases, including `rm` and `cp='rsync -ai'`, stay in place. The separate noclobber setting below is unchanged.
 
-`check` sources `~/.zshrc` in a `CLAUDECODE=1 zsh -lc` shell to verify the final options and aliases. Exit 0 means
-the current block is installed and effective. Exit 1 means it is missing, outdated or
-ineffective. Exit 2 means verification failed, for example because the markers are broken,
-the file is unreadable, or zsh is missing or timed out.
+`check` sources `~/.zshrc` in a `CLAUDECODE=1 zsh -lc` shell, then runs `cp` and `mv` over
+existing files in a temporary directory with no input, and reads the nomatch option. A shell
+function or an alias chain that still prompts therefore fails the check, although the block
+only removes direct aliases. Exit 0 means the current block is installed and effective. Exit 1
+means it is missing, edited, outdated or ineffective. Exit 2 means verification failed, for
+example because the markers are broken, the file is unreadable, or zsh is missing or timed out.
+
+`install` and `remove` refuse to touch a block whose content differs from what was installed.
+Move your own lines outside the markers, delete the whole block by hand, and run again.
+
+Limits:
+
+- A function or alias chain that adds `-i` is reported by `check`, not fixed.
+- A file converted to CRLF after installation counts as edited or broken; fix it by hand.
+- Writing replaces the file: hard links are split, extended attributes are lost, and a
+  read-only `~/.zshrc` is still rewritten (its mode is kept).
+- The concurrent-edit check leaves a very short window between the re-read and the rename.
+- A missing `~/.zshrc` is not created. An rc that returns early for non-interactive shells
+  never reaches the block; `check` then exits 1.
+- If `~/.zshrc` is a symlink into a dotfiles repository, the backup lands there too. Do not
+  commit it.
+- If you add lines after the block, `install` moves the block back to the end.
 
 To disable the settings, preview with `python3 scripts/zsh_agent_shell.py remove`, then run
 `python3 scripts/zsh_agent_shell.py remove --apply`. **Start a new Claude Code session after

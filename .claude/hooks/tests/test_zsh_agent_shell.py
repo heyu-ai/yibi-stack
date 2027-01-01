@@ -3,7 +3,10 @@
 快照與讀哪個 rc 檔的行為：verified on Claude Code 2.1.358。
 """
 
+import hashlib
+import importlib.util
 import os
+import resource
 import shutil
 import stat
 import subprocess  # nosec B404
@@ -219,7 +222,12 @@ def test_check(tmp_path: Path) -> None:
     for override in (b"alias cp='cp -i'", b"alias mv='mv -iv'", b"setopt nomatch"):
         rc.write_bytes(installed + override + b"\n")
         cli(tmp_path, "check", code=1)
-    rc.write_bytes(installed.replace(b"no_nomatch", b"nonomatch") + b"# later\n")
+    # 舊版的官方區塊：內容不同，但與標記上的雜湊相符，可以安全換新
+    head, rest = installed.split(b" sha256=", 1)
+    body = rest.split(b"\n", 1)[1].split(b"# <<<")[0].replace(b"no_nomatch", b"nonomatch")
+    old_hash = hashlib.sha256(b"\n" + body).hexdigest()[:16].encode()
+    end = b"# <<< yibi-stack claude-code-agent <<<\n"
+    rc.write_bytes(head + b" sha256=" + old_hash + b"\n" + body + end + b"# later\n")
     cli(tmp_path, "check", code=1)
     cli(tmp_path, "install", "--apply")
     assert rc.read_bytes() == installed.replace(b"printf noise\n", b"printf noise\n# later\n")
@@ -278,3 +286,102 @@ def test_unreadable(tmp_path: Path) -> None:
     finally:
         rc.chmod(0o600)
     assert rc.read_bytes() == b"# original" and list(tmp_path.iterdir()) == [rc]
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        'cp() { command cp -i "$@" }',
+        'mv() { command mv -i "$@" }',
+        "alias cpi='cp -i'; alias cp=cpi",
+        'mycp() { command cp -i "$@" }; alias cp=mycp',
+        "mv() { : }",
+    ],
+    ids=["cp-function", "mv-function", "alias-chain", "alias-to-function", "mv-noop"],
+)
+def test_check_follows_behavior(tmp_path: Path, override: str) -> None:
+    """ZAS-DT-003：函式或間接別名仍會詢問時，check 不可回報已生效。"""
+    require_zsh()
+    rc = tmp_path / ".zshrc"
+    # zsh 不允許在同名 alias 存在時定義函式，先移除
+    rc.write_text(PREZTO + "unalias cp mv\n" + override + "\n")
+    cli(tmp_path, "install", "--apply")
+    cli(tmp_path, "check", code=1)
+
+
+def test_edited_block_is_not_rewritten(tmp_path: Path) -> None:
+    """ZAS-EG-005：區塊內有使用者加的行時，拒絕改寫，不可默默刪掉。"""
+    require_zsh()
+    rc = tmp_path / ".zshrc"
+    rc.write_text(PREZTO)
+    cli(tmp_path, "install", "--apply")
+    edited = rc.read_bytes().replace(
+        b"  setopt no_nomatch\n", b"  setopt no_nomatch\n  export A=1\n"
+    )
+    rc.write_bytes(edited)
+    files = set(tmp_path.iterdir())
+    for action in ("install", "remove"):
+        for extra in ((), ("--apply",)):
+            result = run(tmp_path, sys.executable, str(SCRIPT), action, *extra)
+            assert result.returncode == 2 and "區塊內容".encode() in result.stderr
+            assert rc.read_bytes() == edited and set(tmp_path.iterdir()) == files
+    cli(tmp_path, "check", code=1)
+
+
+def test_interactive_shell_is_untouched(tmp_path: Path) -> None:
+    """ZAS-DT-004：繼承 CLAUDECODE 的互動終端不受影響。"""
+    (tmp_path / ".zshrc").write_text(PREZTO)
+    cli(tmp_path, "install", "--apply")
+    result = run(
+        tmp_path,
+        require_zsh(),
+        "-fic",
+        'source ./.zshrc; print -r -- "$options[nomatch]:$aliases[cp]:$aliases[mv]"',
+        CLAUDECODE="1",
+    )
+    assert result.stdout.decode().strip() == "on:nocorrect cp -i:nocorrect mv -i", result
+
+
+@pytest.mark.parametrize(
+    ("alias", "kept"),
+    [
+        ("rsync -ai", True),
+        ("sudo -i cp", True),
+        ("nocorrect /bin/cp -i", False),
+        ("command gcp -iv", False),
+    ],
+)
+def test_only_cp_itself_is_unaliased(tmp_path: Path, alias: str, kept: bool) -> None:
+    """ZAS-DT-005：-i 只有接在 cp/mv 本身時才代表詢問。"""
+    (tmp_path / ".zshrc").write_bytes(f"alias cp='{alias}'\n".encode() + SNIPPET.read_bytes())
+    result = shell(tmp_path, 'print -r -- "${aliases[cp]:-}"')
+    assert result.stdout.decode().strip() == (alias if kept else ""), result
+
+
+def test_failed_backup_leaves_no_partial_file(tmp_path: Path) -> None:
+    """ZAS-EG-006：備份寫到一半失敗時，不留下看似完整的 .bak。"""
+    rc = tmp_path / ".zshrc"
+    original = b"# padding\n" * 40
+    rc.write_bytes(original)
+    result = subprocess.run(  # nosec B603
+        [sys.executable, str(SCRIPT), "install", "--apply"],
+        capture_output=True,
+        timeout=10,
+        env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
+        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (100, 100)),
+    )
+    assert result.returncode == 2, result
+    assert rc.read_bytes() == original and list(tmp_path.iterdir()) == [rc]
+
+
+def test_concurrent_edit_is_not_overwritten(tmp_path: Path) -> None:
+    """ZAS-EG-007：讀取之後檔案被別人改過時不寫入。"""
+    spec = importlib.util.spec_from_file_location("zsh_agent_shell", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rc = tmp_path / ".zshrc"
+    rc.write_bytes(b"someone else's line\n")
+    with pytest.raises(ValueError):
+        module.replace(rc, b"what we read\n", b"updated\n", 0o600)
+    assert rc.read_bytes() == b"someone else's line\n"
