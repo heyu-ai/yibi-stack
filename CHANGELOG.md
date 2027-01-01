@@ -19,11 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- harness plugin 的 noclobber 事後提醒補上預防方式：使用者可在 `~/.zshrc` 最後加入 `if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi`，只在 Claude Code 的 shell 關掉 noclobber，新開的工作階段才套用；目前工作階段仍用 `>|`。
-  README 補上設定與驗證步驟，模型未經要求不得修改使用者的 shell 設定；維持只提醒、不擋指令。
-  2027-01-01 在 macOS、Claude Code 2.1.358 實測：Bash tool 是 `/bin/zsh` 5.9，另起的 `zsh -ic` 與測試用 PATH 上的 zsh 5.9.3。
-  `if` 寫法讓沒有 `CLAUDECODE` 的 `source` 回傳 0 且保留 noclobber；舊 `&&` 寫法會回傳 1。
-  修改後重新啟動的 Claude Code 工作階段已確認可用 `>` 覆寫既有檔，沒有 file exists 錯誤；該工作階段的快照建立時使用的是 `&&` 寫法。
+- harness plugin 的 noclobber 事後提醒補上預防方式：使用者可在 `~/.zshrc` 最後加入 `if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi`，只在 Claude Code 的 shell 關掉 noclobber，新開的工作階段才套用；目前工作階段仍用 `>|`。
+  採用此寫法是因為 `&&` 寫法在沒有 `CLAUDECODE` 時讓 `source` 回傳 1，沒有預設值的寫法則在 `nounset` 下報錯；量測細節見 [Prevent noclobber failures in Claude Code shells](plugins/harness/README.md#prevent-noclobber-failures-in-claude-code-shells)。
 - `pr-cycle-deep` 改用白話跟使用者確認 PR 範圍：只問做完會怎樣、這次不做、要接受的風險、怎樣算做完，內容直接引用 Review Contract 原句。新增給人看的 PR 說明範本；R1 reviewer 另外收到作者寫的問題與修法，並註明是未經查證的說法。
 - harness plugin 的 Bash hook 只保留兩項檢查：`rg 'a\|b'`（靜默回傳空結果）與零寬字元（肉眼看不到）。移除其餘格式檢查與 `bash-smart-fix.py`，因為被擋的指令都能正常執行；SessionStart 注入的規則縮成五條事實。repo 內 `.claude/hooks/` 的副本不變，`lint_skill_bash.py` 仍以它檢查出貨的 skill。
 - harness plugin 關閉上面保留的兩項檢查（`rg 'a\|b'` 與零寬字元）和 SessionStart 注入，進入 14 天觀察期。`rg` 檢查在實際使用中誤擋多於正確攔截（9 次對 4 次），零寬字元檢查沒有看到實際攔截。腳本留在 plugin 裡，重新註冊就能還原。`set -e` 與 zsh 萬用字元提醒不變。

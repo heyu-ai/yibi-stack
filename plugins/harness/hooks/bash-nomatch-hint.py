@@ -19,16 +19,27 @@ Claude Code 把 /dev/stderr 接到一般檔案，`> /dev/stderr` 也會觸發此
 根因是使用者的 zsh 設定；本機 prezto 的 directory 模組執行 `unsetopt CLOBBER`。
 2027-01-01 在 macOS、Claude Code 2.1.358 實測：Claude Code 的 shell 是
 `/bin/zsh` 5.9（Bash tool 裡 `ZSH_VERSION=5.9`），有 `CLAUDECODE=1`；
-`zsh -ic` 與測試跑的是 PATH 上的 zsh 5.9.3。
-`~/.zshrc` 以 `if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi` 結尾時，
+`zsh -ic`、`zsh -c` 與測試跑的是 PATH 上的 zsh 5.9.3。
+`~/.zshrc` 以 `if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi` 結尾時，
 `CLAUDECODE=1 zsh -ic 'setopt | grep -c noclobber'` 印出 `0`；
 `env -u CLAUDECODE zsh -c 'source ~/.zshrc; echo $?'` 印出 `0`，且 noclobber 仍開著。
 同一檔案若以 `[[ -n "$CLAUDECODE" ]] && setopt clobber` 結尾，沒有 `CLAUDECODE` 的
 `source` 會回傳 1，所以不採用。
+rc 檔依序放 `setopt nounset`、`setopt noclobber` 與上述有預設值的 `if` 設定，
+以 `/bin/zsh` 執行，參數為
+`-f -c 'source "$1"; print -r -- "status=$? noclobber=$(setopt | grep -c noclobber)"' zsh <rc>`。
+沒有 `CLAUDECODE` 印出 `status=0 noclobber=1`，`CLAUDECODE=1` 印出
+`status=0 noclobber=0`。同樣的 rc 若改用沒有預設值的
+`if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi`，沒有 `CLAUDECODE` 時印出
+`CLAUDECODE: parameter not set` 與 `status=126 noclobber=1`，所以不採用。
 Claude Code 在工作階段開始時保存 shell 選項快照
-（`~/.claude/shell-snapshots/snapshot-zsh-*.sh`）：修改 `~/.zshrc` 之前建立的 6 個快照
+（`~/.claude/shell-snapshots/snapshot-zsh-*.sh`）：2027-01-01 07:33 左右看到的狀態是，
+修改 `~/.zshrc` 之前建立的 6 個快照
 都有 `setopt noclobber`，之後建立的 5 個都沒有（其中 4 個建立時是 `&&` 的寫法，
-1 個是 `if` 的寫法）。修改後重新啟動的 Claude Code 工作階段裡，`echo x > 既有檔` 成功，
+1 個是沒有預設值的 `if` 寫法）。快照檔會隨工作階段結束而被移除，這些數量事後無法重查。
+`~/.zshrc` 在 08:11:46 改成 `${CLAUDECODE:-}` 的寫法後，08:16:38 建立的 1 個快照也沒有
+`setopt noclobber`。
+修改後重新啟動的 Claude Code 工作階段裡，`echo x > 既有檔` 成功，
 檔案內容變成 `x`，沒有 file exists 的錯誤；那個工作階段的快照建立時是 `&&` 的寫法。
 執行中的工作階段不會改變，仍要用 `>|`。提醒會請模型把做法告訴使用者，
 未經要求不得改使用者的 shell 設定。
@@ -73,7 +84,7 @@ _NOCLOBBER_HINT = (
     "If the target is /dev/stdout or /dev/stderr, use `>&1` or `>&2` instead. "
     "To replace the file, rerun with `>|`. To keep it, write to a new file name."
     " To prevent this in future sessions, tell the user they can add "
-    '`if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi` at the end of `~/.zshrc`. '
+    '`if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi` at the end of `~/.zshrc`. '
     "This disables noclobber only in Claude Code shells and leaves the user's own terminal "
     "unchanged. "
     "Only sessions started after this change will pick it up. "

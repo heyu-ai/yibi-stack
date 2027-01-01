@@ -16,9 +16,10 @@ no matches found 提醒（2026-12-27，隔離副本）：37 個突變（訊息�
 file exists 提醒（2026-12-31，逐項修改 hook 後還原）：33 個突變（比對邊界、輸出欄位、事件、
 抄輸出、提醒順序與分隔、擋下指令、掃描指令本身、原提醒與新提醒的文字）各至少 1 項變紅。
 noclobber 預防設定（2027-01-01，逐項修改後還原）：刪除設定那行、把 `setopt clobber` 改成
-`setopt noclobber`、把 `-n` 改成 `-z`、只把提醒改回 `&&` 寫法，各 14 項變紅；提醒與測試常數
-一起改回 `&&` 寫法，12 項變紅；刪除只影響之後開始的工作階段那句，11 項變紅；CI 缺 zsh 時
-改回略過，1 項變紅；本機缺 zsh 時改成失敗，2 項變紅。未突變時 209 項全綠。
+`setopt noclobber`、把 `-n` 改成 `-z`、只把提醒改回 `&&` 寫法、只把提醒改回沒有預設值的寫法，
+各 16 項變紅；提醒與測試常數一起改回 `&&` 寫法，13 項變紅；一起改回沒有預設值的寫法，12 項變紅；
+刪除只影響之後開始的工作階段那句，11 項變紅；CI 缺 zsh 時改回略過，1 項變紅；
+本機缺 zsh 時改成失敗，2 項變紅。未突變時 212 項全綠。
 量測環境是 macOS、Claude Code 2.1.358：Bash tool 使用 `/bin/zsh` 5.9
 （`ZSH_VERSION=5.9`）；另起的 `zsh -ic` 與本檔測試使用 PATH 上的 zsh 5.9.3。
 """
@@ -292,9 +293,9 @@ def _nomatch_reminder(event: str, body: dict[str, object]) -> str:
 
 
 _NOMATCH_HINT = "9cee0a18f41a3417"
-_NOCLOBBER_HINT = "ecda817f4a70c9a0"
+_NOCLOBBER_HINT = "004fd3d825764410"
 _NOCLOBBER_PREFIX = "6fba2f2becfa6db2"
-_NOCLOBBER_SETTING = 'if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi'
+_NOCLOBBER_SETTING = 'if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi'
 
 
 def _digest(text: str) -> str:
@@ -483,12 +484,24 @@ def _run_zsh_rc(tmp_path: Path, content: str, claudecode: bool) -> subprocess.Co
 
 
 @pytest.mark.parametrize(
-    ("claudecode", "setting_last"),
-    [(True, True), (False, True), (True, False)],
-    ids=["claude-code", "own-terminal", "later-noclobber"],
+    ("claudecode", "setting_last", "nounset"),
+    [
+        (True, True, False),
+        (False, True, False),
+        (True, False, False),
+        (True, True, True),
+        (False, True, True),
+    ],
+    ids=[
+        "claude-code",
+        "own-terminal",
+        "later-noclobber",
+        "nounset-claude-code",
+        "nounset-own-terminal",
+    ],
 )
 def test_real_zsh_noclobber_setting_only_affects_claude_code(
-    tmp_path: Path, claudecode: bool, setting_last: bool
+    tmp_path: Path, claudecode: bool, setting_last: bool, nounset: bool
 ) -> None:
     """逐字核對設定，驗證 source 成功、使用者終端機不變，以及設定必須放最後。"""
     text = _nomatch_reminder("PostToolUse", _stdout("(eval):1: file exists: f"))
@@ -498,8 +511,11 @@ def test_real_zsh_noclobber_setting_only_affects_claude_code(
     lines = ["setopt noclobber", _NOCLOBBER_SETTING]
     if not setting_last:
         lines.reverse()
+    if nounset:
+        lines.insert(0, "setopt nounset")
     result = _run_zsh_rc(tmp_path, "\n".join(lines) + "\n", claudecode)
     assert result.stdout.splitlines()[0] == "status=0"
+    assert "parameter not set" not in result.stdout
     if claudecode and setting_last:
         assert result.returncode == 0
         assert target.read_text(encoding="utf-8") == "new\n"
@@ -508,6 +524,25 @@ def test_real_zsh_noclobber_setting_only_affects_claude_code(
         assert result.returncode != 0
         assert target.read_text(encoding="utf-8") == "old\n"
         assert "file exists: f" in result.stdout
+
+
+def test_real_zsh_setting_without_default_fails_with_nounset(tmp_path: Path) -> None:
+    """固定不用無預設值寫法的事實：nounset 下沒有 CLAUDECODE，source 會報錯。"""
+    target = tmp_path / "f"
+    target.write_text("old\n", encoding="utf-8")
+    result = _run_zsh_rc(
+        tmp_path,
+        'setopt nounset\nsetopt noclobber\nif [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi\n',
+        claudecode=False,
+    )
+    # stderr 合併到 stdout：rc 的錯誤先印出，之後才是 source 狀態與覆寫錯誤。
+    assert result.stdout.splitlines() == [
+        f"{tmp_path / 'test.zshrc'}:3: CLAUDECODE: parameter not set",
+        "status=126",
+        "zsh:1: file exists: f",
+    ]
+    assert result.returncode != 0
+    assert target.read_text(encoding="utf-8") == "old\n"
 
 
 def test_real_zsh_and_setting_leaves_failed_source_status(tmp_path: Path) -> None:

@@ -72,25 +72,36 @@ To let Claude Code overwrite existing files with `>`, add this line at the **end
 after loading anything that enables noclobber (prezto's `directory` module does):
 
 ```zsh
-if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi
+if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi
 ```
 
 This disables noclobber only in Claude Code shells, where `CLAUDECODE` is set. Your own terminal,
-without `CLAUDECODE`, keeps its existing setting, and sourcing the file returns 0 in both cases.
+without `CLAUDECODE`, keeps its existing setting. The `${CLAUDECODE:-}` default lets sourcing
+the file return 0 in both cases even with nounset enabled.
 Claude should tell you about this option and only edit your shell configuration if you ask it to.
 
 Only sessions started after the change will pick it up: Claude Code snapshots shell options at
 session start. The current session stays unchanged, so keep using `>|` there.
 
 Measured on macOS with Claude Code 2.1.358 on 2027-01-01: its Bash tool used `/bin/zsh` 5.9
-(`ZSH_VERSION=5.9`) with `CLAUDECODE=1`; `zsh -ic` and the tests used zsh 5.9.3 on PATH.
+(`ZSH_VERSION=5.9`) with `CLAUDECODE=1`; `zsh -ic`, `zsh -c`, and the tests used zsh 5.9.3 on PATH.
 With the `if` line above at the end of `~/.zshrc`,
 `CLAUDECODE=1 zsh -ic 'setopt | grep -c noclobber'` printed `0`, and
 `env -u CLAUDECODE zsh -c 'source ~/.zshrc; echo $?'` printed `0` with noclobber still on.
-The earlier `&&` form returned 1 when sourcing the file without `CLAUDECODE`, so it is not used.
+With an rc file containing `setopt nounset`, `setopt noclobber`, and the line above, running
+`/bin/zsh -f -c 'source "$1"; print -r -- "status=$? noclobber=$(setopt | grep -c noclobber)"' zsh <rc>`
+printed `status=0 noclobber=1` without `CLAUDECODE` and `status=0 noclobber=0` with `CLAUDECODE=1`.
+Using `if [[ -n "$CLAUDECODE" ]]; then setopt clobber; fi` without a default in the same rc file
+printed `CLAUDECODE: parameter not set` and `status=126 noclobber=1` without `CLAUDECODE`, so
+that form is not used. The earlier `[[ -n "$CLAUDECODE" ]] && setopt clobber` form returned 1
+when sourcing the file without `CLAUDECODE`, so it is not used either.
 
-All six shell snapshots created before the change contained `setopt noclobber`; all five
-created afterwards omitted it (four were created with the `&&` form, one with the `if` form).
+At about 07:33 on 2027-01-01, all six shell snapshots created before the `~/.zshrc` change
+contained `setopt noclobber`; all five created afterwards omitted it (four were created with
+the `&&` form, one with the `if` form without a default). Snapshot files are removed when
+their sessions end, so these counts cannot be checked again afterwards.
+After `~/.zshrc` was changed to the `${CLAUDECODE:-}` form at 08:11:46, the one snapshot
+created afterwards (08:16:38) also omitted `setopt noclobber`.
 In a restarted Claude Code session whose snapshot was created with the `&&` form,
 `echo x > existing-file` succeeded, changed the content to `x`, and emitted no file exists error.
 These observations are specific to the date and versions above.
