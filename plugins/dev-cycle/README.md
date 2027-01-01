@@ -26,6 +26,30 @@ claude plugin install dev-cycle@yibi-stack
 > **Upgrade note:** `pr-flow@yibi-stack` has been renamed to `dev-cycle@yibi-stack`. Run
 > `claude plugin uninstall pr-flow@yibi-stack && claude plugin install dev-cycle@yibi-stack`.
 
+## 合併前檢查
+
+這項檢查是防手滑，不是防蓄意繞過。看得懂的寫法才比對版本；有合併跡象卻看不懂的一律請你確認。
+
+Claude Code 的 Bash 工具執行 `gh pr merge` 或 `gh api` 的 REST 合併請求（含 `merge-async`）前，
+dev-cycle 會用 `gh` 讀取 PR 留言與 review，找出最新可信的 `checkpoint-final`。
+下列情況 hook 會請你確認：
+
+- 審查版本之後有非文件變更（`CLAUDE.md`、`skills/`、`agents/`、`.github/` 等 agent 指令不算文件）。
+- 審查版本之後的合併提交與自動合併結果不同，或本機缺少物件而無法比對（需要 git 2.38 以上）。
+- 本機任一 worktree 的同一筆 PR 還沒到 Step 5c，或必修項目還沒通過複查。
+- 同一個指令在合併前有 `git commit`、`git push`、`gh pr update-branch` 等動作。
+- `--auto`、GraphQL 合併、分支合併 API，或指令內容無法判讀。
+- 無法完成檢查。
+
+pass 2 經 `human-review` 認證的版本不會再詢問。沒有可信紀錄且本機沒有未完成的審查時，只會提醒。
+從基底分支帶入的提交不列入比對。
+
+這項檢查需要 Python 3.9 以上和已登入的 `gh`。它只看 Bash 工具收到的指令，
+**擋不到**寫進 script 檔再執行的合併（含 `bash x.sh` 這類包裝腳本）、別名、終端機或網頁上的操作，也不會鎖住 PR 版本。
+可用 `--match-head-commit <SHA>` 指定確認過的版本。若自行維護 plugin，只要從
+[`hooks/hooks.json`](hooks/hooks.json) 移除 `merge_gate_hook.py` 的註冊即可停用這項檢查。
+若要停用整個 plugin，執行 `claude plugin disable dev-cycle@yibi-stack`。
+
 ## What you get
 
 | Component | Description |
