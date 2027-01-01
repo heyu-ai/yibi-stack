@@ -1,0 +1,87 @@
+{
+ "_source": "synthetic data",
+ "pr_view": {
+  "number": 42,
+  "url": "https://github.com/example-org/example-app/pull/42",
+  "state": "OPEN",
+  "headRefOid": "dddddddddddddddddddddddddddddddddddddddd"
+ },
+ "comments": [
+  {
+   "id": 1001,
+   "created_at": "2020-01-01T00:00:00Z",
+   "author_association": "MEMBER",
+   "user": {
+    "login": "maintainer",
+    "type": "User"
+   },
+   "body": "<!-- checkpoint-final:{\"pr_url\": \"https://github.com/example-org/example-app/pull/42\", \"head\": \"cccccccccccccccccccccccccccccccccccccccc\", \"review_round\": 1} -->\n# Final Aggregated Review\n"
+  }
+ ],
+ "reviews": [],
+ "compare": {
+  "status": "ahead",
+  "total_commits": 1,
+  "commits": [
+   {
+    "sha": "dddddddddddddddddddddddddddddddddddddddd",
+    "parents": [
+     {
+      "sha": "cccccccccccccccccccccccccccccccccccccccc"
+     }
+    ],
+    "commit": {
+     "message": "fix: synthetic change"
+    }
+   }
+  ]
+ },
+ "pr_commits": [
+  {
+   "sha": "cccccccccccccccccccccccccccccccccccccccc",
+   "parents": [
+    {
+     "sha": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    }
+   ],
+   "commit": {
+    "message": "fix: synthetic change"
+   }
+  },
+  {
+   "sha": "dddddddddddddddddddddddddddddddddddddddd",
+   "parents": [
+    {
+     "sha": "cccccccccccccccccccccccccccccccccccccccc"
+    }
+   ],
+   "commit": {
+    "message": "fix: synthetic change"
+   }
+  }
+ ],
+ "commit_files": {
+  "dddddddddddddddddddddddddddddddddddddddd": [
+   {
+    "filename": "src/alpha.h",
+    "status": "modified"
+   },
+   {
+    "filename": "src/beta.h",
+    "status": "modified"
+   },
+   {
+    "filename": "src/gamma.c",
+    "status": "modified"
+   },
+   {
+    "filename": "docs/notes.md",
+    "status": "modified"
+   },
+   {
+    "filename": "src/delta.c",
+    "status": "modified"
+   }
+  ]
+ }
+}
