@@ -66,6 +66,43 @@ claude plugin install harness@yibi-stack
 - Run `fleet-usage-guard` from a monitoring session to stop active peers when either the
   transcript-derived USD/hour rate or account quota reaches the configured boundary.
 
+### Prevent unmatched glob errors and overwrite prompts in Claude Code shells
+
+From the harness plugin directory, preview the change first. Run the second command only
+if you want the overwrite behavior described below.
+
+```sh
+python3 scripts/zsh_agent_shell.py install
+python3 scripts/zsh_agent_shell.py install --apply
+python3 scripts/zsh_agent_shell.py check
+```
+
+The installer copies a marked block to the end of `~/.zshrc`, the file Claude Code reads when
+it snapshots the shell (it ignores `$ZDOTDIR`; observed with 2.1.358). The block keeps
+working when the versioned plugin cache changes. Run `install` again to preview an update.
+Both `install` and `remove` only show a diff by default. With `--apply`, each change creates
+a timestamped backup beside the real file and preserves symlinks and file permissions.
+
+Only Claude Code shells with a nonempty `CLAUDECODE` use these settings.
+
+- `setopt no_nomatch` passes unmatched patterns literally to programs. This lets grep
+  receive `--include=*.tf`. Matching globs still expand, so keep quoting patterns intended
+  for a program. **If only `*.log` matches, `rm *.tmp *.log` now deletes the matching logs**
+  and can report an error for the literal `*.tmp`. Previously zsh skipped the entire command.
+  With no matches, `for f in *.x` runs once with the literal value `*.x`.
+- **`cp` and `mv` can overwrite files without asking.** The block removes the entire alias
+  if it includes `-i`, a group such as `-iv`, or `--interactive`. Other aliases, including
+  `rm`, stay in place. The separate noclobber setting below is unchanged.
+
+`check` sources `~/.zshrc` in a `CLAUDECODE=1 zsh -lc` shell to verify the final options and aliases. Exit 0 means
+the current block is installed and effective. Exit 1 means it is missing, outdated or
+ineffective. Exit 2 means verification failed, for example because the markers are broken,
+the file is unreadable, or zsh is missing or timed out.
+
+To disable the settings, preview with `python3 scripts/zsh_agent_shell.py remove`, then run
+`python3 scripts/zsh_agent_shell.py remove --apply`. **Start a new Claude Code session after
+installing, updating or removing the block.** Existing sessions keep their shell snapshot.
+
 ### Prevent noclobber failures in Claude Code shells
 
 To let Claude Code overwrite existing files with `>`, add this line at the **end of `~/.zshrc`**,
