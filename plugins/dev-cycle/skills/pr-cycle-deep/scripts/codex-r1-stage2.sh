@@ -13,6 +13,10 @@
 
 set -euo pipefail
 
+SCRIPT_DIR=$(CDPATH="" cd "$(dirname "$0")" && pwd)
+# shellcheck source=review_outputs.sh
+source "$SCRIPT_DIR/review_outputs.sh"
+review_begin codex stage2
 EXTRACT_PROMPT=~/.agents/skills/pr-cycle-deep/prompts/extract-r1.md
 
 if [ ! -f "$EXTRACT_PROMPT" ]; then
@@ -20,25 +24,15 @@ if [ ! -f "$EXTRACT_PROMPT" ]; then
     exit 1
 fi
 
-if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-    echo "[FAIL] 當前目錄不在 git repo 內（請在 worktree 目錄執行此 script）" >&2
-    exit 1
-fi
+python3 "$SCRIPT_DIR/review_stamp.py" verify "$review_run/codex-r1-raw.md"
+review_require_text "$review_run/codex-r1-raw.md"
 
-WT_ROOT=$(git rev-parse --show-toplevel)
-REVIEW_DIR="$WT_ROOT/.pr-review"
-
-if [ ! -f "$REVIEW_DIR/codex-r1-raw.md" ]; then
-    echo "[FAIL] codex-r1-raw.md 不存在；請確認 Stage 1 已成功完成" >&2
-    exit 1
-fi
-
-if ! cat "$EXTRACT_PROMPT" "$REVIEW_DIR/codex-r1-raw.md" > "$REVIEW_DIR/codex-extract-input.md"; then
+if ! cat "$EXTRACT_PROMPT" "$review_run/codex-r1-raw.md" > "$review_run/codex-extract-input.md"; then
     echo "[FAIL] cat 串接失敗" >&2
     exit 1
 fi
 
-printf '\n---END RAW OUTPUT---\n' >> "$REVIEW_DIR/codex-extract-input.md"
+printf '\n---END RAW OUTPUT---\n' >> "$review_run/codex-extract-input.md"
 
 # 模型固定為 gpt-5.6-luna 並帶 --ignore-user-config（issue #444）：
 #   - 萃取只是把 raw markdown 轉成 JSON，不需推理，故不用 stage1／R2 pin 的 frontier tier
@@ -56,19 +50,13 @@ printf '\n---END RAW OUTPUT---\n' >> "$REVIEW_DIR/codex-extract-input.md"
 # visibility 再更新這裡與測試常數。
 if ! codex exec --ignore-user-config -m gpt-5.6-luna \
     -C "$WT_ROOT" -s read-only -c 'model_reasoning_effort="low"' \
-    < "$REVIEW_DIR/codex-extract-input.md" \
+    < "$review_run/codex-extract-input.md" \
     2>"$REVIEW_DIR/codex-r1.extract.log" \
-    | tee "$REVIEW_DIR/codex-r1.json" > /dev/null; then
+    | tee "$review_run/codex-r1.json" > /dev/null; then
     echo "[FAIL] codex extract 失敗，請查看 $REVIEW_DIR/codex-r1.extract.log" >&2
-    rm -f "$REVIEW_DIR/codex-extract-input.md"
     exit 1
 fi
 
-rm -f "$REVIEW_DIR/codex-extract-input.md"
+review_require_text "$review_run/codex-r1.json"
 
-if [ ! -s "$REVIEW_DIR/codex-r1.json" ]; then
-    echo "[FAIL] codex-r1.json 空白，Extract 輸出異常" >&2
-    exit 1
-fi
-
-echo "Codex R1 Stage 2 complete"
+review_complete "Codex R1 Stage 2 complete"

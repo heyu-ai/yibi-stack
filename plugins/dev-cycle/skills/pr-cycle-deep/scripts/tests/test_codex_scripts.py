@@ -22,6 +22,7 @@ import subprocess  # nosec B404
 from pathlib import Path
 
 import pytest
+from reviewer_fixtures import stamp_raw
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 STAGE1 = SCRIPTS_DIR / "codex-r1-stage1.sh"
@@ -107,7 +108,7 @@ class TestCodexGuardContract:
         assert "printf '%s\\n\\n' \"$CODEX_GUARD\"" in src, (
             "guard must be printed as the leading line of the codex exec stdin prompt"
         )
-        assert '< "$REVIEW_DIR/codex-r1-input.md"' in src, (
+        assert '< "$review_run/codex-r1-input.md"' in src, (
             "codex exec must read the assembled guard+prompt+diff from stdin"
         )
 
@@ -137,14 +138,14 @@ class TestCodexGuardContract:
     def test_cdxs_dt_004_reviews_shared_diff_patch(self) -> None:
         """CDXS-DT-004: Stage 1 reviews the shared diff.patch (all voices see one diff)."""
         src = STAGE1.read_text(encoding="utf-8")
-        assert 'cat "$REVIEW_DIR/diff.patch"' in src, (
+        assert 'cat "$review_run/diff.patch"' in src, (
             "Stage 1 must feed the shared $REVIEW_DIR/diff.patch into the review prompt"
         )
 
     def test_cdxs_dt_005_writes_raw_md_for_stage2(self) -> None:
         """CDXS-DT-005: the review is captured to codex-r1-raw.md (consumed by Stage 2)."""
         src = STAGE1.read_text(encoding="utf-8")
-        assert '> "$REVIEW_DIR/codex-r1-raw.md"' in src, (
+        assert '> "$review_run/codex-r1-raw.md"' in src, (
             "codex exec stdout must be redirected to codex-r1-raw.md"
         )
 
@@ -521,6 +522,9 @@ def _run_stage2(
     review = repo / ".pr-review"
     review.mkdir()
     (review / "codex-r1-raw.md").write_text("## Summary\nok\n## Verdict\nLGTM\n", encoding="utf-8")
+    (review / "prompt-r1.md").write_text("input")
+    (review / "diff.patch").write_text("input")
+    stamp_raw(review / "codex-r1-raw.md")
 
     bindir = tmp_path / "bin"
     bindir.mkdir()

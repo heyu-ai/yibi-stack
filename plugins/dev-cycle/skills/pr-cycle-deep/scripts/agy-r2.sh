@@ -34,7 +34,10 @@
 
 set -euo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH="" cd "$(dirname "$0")" && pwd)
+# shellcheck source=review_outputs.sh
+source "$SCRIPT_DIR/review_outputs.sh"
+review_begin gemini r2
 
 # 時間預算（issue #443）：agy 自 1.1.28 起 print timeout 到期時回傳半截輸出並 exit 0，
 # 預算與偵測的完整理由與實測見 agy_print_timeout.py。預算在碰 agy 之前驗證，不合法時 exit 2。
@@ -42,12 +45,6 @@ if ! AGY_PRINT_TIMEOUT_SECS=$(python3 "$SCRIPT_DIR/agy_print_timeout.py" budget)
     exit 2
 fi
 
-if ! WT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null); then
-    echo "[FAIL] 當前目錄不在 git repo 內（請在 worktree 目錄執行此 script）" >&2
-    exit 1
-fi
-REVIEW_DIR="$WT_ROOT/.pr-review"
-trap 'rm -f "$REVIEW_DIR/gemini-r2-input.md"' EXIT
 
 for f in "$REVIEW_DIR/prompt-r2.md" "$REVIEW_DIR/r1-aggregate.md" "$REVIEW_DIR/changed-files.txt"; do
     if [ ! -f "$f" ]; then
@@ -56,7 +53,7 @@ for f in "$REVIEW_DIR/prompt-r2.md" "$REVIEW_DIR/r1-aggregate.md" "$REVIEW_DIR/c
     fi
 done
 
-if ! cat "$REVIEW_DIR/prompt-r2.md" "$REVIEW_DIR/r1-aggregate.md" > "$REVIEW_DIR/gemini-r2-input.md"; then
+if ! cat "$REVIEW_DIR/prompt-r2.md" "$REVIEW_DIR/r1-aggregate.md" > "$review_run/gemini-r2-input.md"; then
     echo "[FAIL] cat 串接失敗" >&2
     exit 1
 fi
@@ -88,10 +85,10 @@ interrupt_agy() {
 trap 'interrupt_agy 15' TERM
 trap 'interrupt_agy 2' INT
 python3 "$SCRIPT_DIR/agy_isolate.py" --repo-root "$WT_ROOT" \
-    --prompt-file "$REVIEW_DIR/gemini-r2-input.md" \
+    --prompt-file "$review_run/gemini-r2-input.md" \
     --model 'gemini-4-neon-high' --timeout-secs "$AGY_PRINT_TIMEOUT_SECS" \
     --agy-log "$REVIEW_DIR/gemini-r2.agy.log" \
-    > "$REVIEW_DIR/gemini-r2.md" 2>"$REVIEW_DIR/gemini-r2.log" &
+    > "$review_run/gemini-r2.md" 2>"$REVIEW_DIR/gemini-r2.log" &
 AGY_PID=$!
 if [ "$AGY_SIGNAL_EXIT" -ne 0 ]; then
     kill -"$((AGY_SIGNAL_EXIT - 128))" "$AGY_PID" 2>/dev/null || true
@@ -125,7 +122,7 @@ fi
 # 輸出異常。逾時時 helper 已把半截輸出移出 gemini-r2.md，聚合步驟讀不到它。
 TIMEOUT_CHECK_EXIT=0
 python3 "$SCRIPT_DIR/agy_print_timeout.py" check \
-    --raw "$REVIEW_DIR/gemini-r2.md" \
+    --raw "$review_run/gemini-r2.md" \
     --stderr-log "$REVIEW_DIR/gemini-r2.log" \
     --agy-log "$REVIEW_DIR/gemini-r2.agy.log" \
     --elapsed-secs "$AGY_ELAPSED" \
@@ -143,14 +140,14 @@ if [ "$AGY_EXIT" -ne 0 ]; then
     exit "$AGY_EXIT"
 fi
 
-if [ ! -s "$REVIEW_DIR/gemini-r2.md" ]; then
+if [ ! -s "$review_run/gemini-r2.md" ]; then
     echo "[FAIL] gemini-r2.md 空白，R2 輸出異常" >&2
     exit 1
 fi
 
 # issue #153 fix 3+4：brain-artifact rescue + fail-loud 驗證。
 if ! python3 "$SCRIPT_DIR/agy_validate.py" \
-    --raw "$REVIEW_DIR/gemini-r2.md" \
+    --raw "$review_run/gemini-r2.md" \
     --changed-files "$REVIEW_DIR/changed-files.txt" \
     --repo-root "$WT_ROOT" \
     --require-verdict \
@@ -159,4 +156,4 @@ if ! python3 "$SCRIPT_DIR/agy_validate.py" \
     exit 1
 fi
 
-echo "agy R2 complete"
+review_complete "agy R2 complete"
