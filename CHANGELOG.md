@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `pr-cycle-deep` 貼審查留言改用 `review_checkpoint.py post-summary`：還有必修項目時，留言第一個可見行是「修正尚未推送，先不要合併」。若有人直接用 `gh pr comment` 貼出沒有這句的版本，`advance --next "Step 5c"` 會擋下。先前的留言寫著「採納並修復」但修正還沒推送，PR 因此在修好前被合併（yibi-mvp #2449、yibi-story-engine #230）。
 - dev-cycle 在 Claude Code 執行 `gh pr merge` 或 REST 合併指令前，會比對最新可信的審查紀錄與 PR 目前的版本。若有尚未審查的程式碼（含合併提交裡自行加入的內容）、審查未完成、同一指令先推送再合併、`--auto`，或檢查失敗，會先請使用者確認。查無審查紀錄時只提醒。
 - `pr-cycle-deep` 與 `mob-code-review-only` 準備 diff 時，會列出內容看不到的二進位檔並提醒附上原始碼；沒看到內容的 LGTM 不採計。圖片、影音、字型、PDF 與刪除的檔案不提醒。
 - 新增 `scripts/lint_hook_stdin_text.py`：檢查 hook 有沒有用文字模式讀 stdin，先只警告。

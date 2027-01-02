@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""原子 PR 審查 checkpoint；exit 2 拒絕放行，exit 3 等待人類裁決。
+"""原子 PR 審查 checkpoint；exit 2 拒絕放行，exit 3 等待人類裁決，exit 4 審查留言貼不出去。
 
 state.md 使用 schema_version=1 JSON，不接受舊自由格式。唯讀審查只使用
 voice-attempt.json，不建立 lifecycle checkpoint。
@@ -42,6 +42,7 @@ STEPS = (
 )
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?\Z")
 NAMES = ("claude", "codex", "gemini")
+PENDING_NOTICE = "# 修正尚未推送，先不要合併"
 
 
 def command(root: Path, *args: str) -> str:
@@ -467,6 +468,45 @@ def final_report(root: Path, state: dict[str, Any]) -> str:
     return digest(raw)
 
 
+def summary_comment(state: dict[str, Any], final: str) -> str:
+    """審查留言的內容；還有必修項目時先寫警告。
+
+    留言會寫「採納並修復」，但此時修正還沒推送，讀的人會以為已經修好而合併
+    （yibi-mvp #2449、yibi-story-engine #230）。標記必須留在第一行，merge_gate 才認得；
+    它是 HTML 註解，所以讀者看到的第一行就是警告。
+    """
+    if not state["blocking"]:
+        return final
+    marker, _, body = final.partition("\n")
+    return (
+        f"{marker}\n{PENDING_NOTICE}\n\n"
+        f"這次審查的版本是 `{state['head'][:7]}`，裡面還沒有下列必修項目的修正。"
+        "下面寫「採納」或「修復」是指決定要修，不是已經修好。"
+        f"之後如果有更新的審查留言，以最新一則為準。\n\n{body}"
+    )
+
+
+def require_pending_notice(root: Path, state: dict[str, Any]) -> None:
+    """還有必修項目時，核對 PR 上本輪最新的審查留言確實先寫了警告。
+
+    讀線上留言而不是本機收據，才擋得到直接用 gh pr comment 貼出的版本。
+    """
+    data = json.loads(command(root, "gh", "pr", "view", state["pr_url"], "--json", "comments"))
+    marker = (root / ".pr-review/final.md").read_text(encoding="utf-8").partition("\n")[0]
+    posted = [
+        lines
+        for item in data["comments"]
+        if item["viewerDidAuthor"] and (lines := item["body"].splitlines()) and lines[0] == marker
+    ]
+    if not posted:
+        print("[WARN] PR 上沒有本輪審查留言；讀者看不到還有必修項目", file=sys.stderr)
+    elif next((line for line in posted[-1][1:] if line.strip()), "") != PENDING_NOTICE:
+        raise ValueError(
+            "還有必修項目，但最新的審查留言沒有先寫「修正尚未推送，先不要合併」；"
+            "請執行 post-summary 重貼"
+        )
+
+
 def voice_head(state: dict[str, Any]) -> str:
     """回傳本輪 voice decision／final.md 綁定的 HEAD（mob 實際審過的那個）。
 
@@ -574,6 +614,7 @@ def main() -> int:
             "new-pass",
             "human-review",
             "ci",
+            "post-summary",
         ),
     )
     parser.add_argument("--pr", required=True, type=int)
@@ -654,6 +695,22 @@ def main() -> int:
         elif action == "verify-voices":
             require_voices(root, state, debate=state.get("debate_required", False))
             result = voice_status(state)
+        elif action == "post-summary":
+            if state["next"] != "Step 5b" or validate(root, state)["next"] != "Step 5b":
+                raise ValueError("post-summary 只能在 Step 5b，且 final／裁決在 Step 5a 後未改變")
+            final = (directory / "final.md").read_text(encoding="utf-8")
+            draft = directory / "summary-comment.md"
+            draft.write_text(summary_comment(state, final), encoding="utf-8")
+            post = ("gh", "pr", "comment", state["pr_url"], "--body-file", str(draft))
+            try:
+                result = {"url": command(root, *post), "pending_fixes": state["blocking"]}
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                print(
+                    f"[WARN] 無法貼 review summary 到 PR：{exc}\n"
+                    f"可手動執行：gh pr comment {args.pr} --body-file .pr-review/{draft.name}",
+                    file=sys.stderr,
+                )
+                return 4
         elif action == "begin-attempt":
             if args.read_only and args.phase == "r2" and state["next"] == "Step 3":
                 state["next"] = "Step 4"
@@ -726,6 +783,8 @@ def main() -> int:
                     state["debate_required"] = target == "Step 4"
                 if current == "Step 4":
                     require_voices(root, state, debate=True)
+                if current == "Step 5b" and state["blocking"]:
+                    require_pending_notice(root, state)
                 if current == "Step 5c" and ((target == "Step 6") != state["blocking"]):
                     raise ValueError("next 與本輪 blocking set 不符")
                 if current == "Step 8" and not args.ship_approved:
