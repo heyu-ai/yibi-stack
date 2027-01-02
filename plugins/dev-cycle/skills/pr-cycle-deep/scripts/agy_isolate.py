@@ -39,6 +39,11 @@ SOFT_DENY_MARKER = b"soft-denying tool confirmation"
 # 呼叫端應直接把 voice 標成 unavailable，不要再整段重跑。第一次的 shell 被拒必然重現，整段重跑
 # 只是多花兩次呼叫，賭模型這次會遵守 guard。回這個碼時 helper 一定已經呼叫 agy 兩次。
 ADMIN_POLICY_EXIT = 3
+# --list-models 專用的退出碼，讓 detect_voices.py 不必從文字猜是誰失敗。agy 自己的非零退出碼
+# 一律換成前者；後者優先於其他結果。其餘非零代表 agy 沒跑完（沙箱不可用、私有 HOME 建不起來、
+# 逾時、訊號）。
+LIST_AGY_FAILED_EXIT = 10
+CLEANUP_FAILED_EXIT = 11
 # 重跑預算額外扣掉的安全邊際（秒）。wrapper 的 AGY_ELAPSED 從啟動 helper 之前開始算，涵蓋
 # 直譯器啟動、import 與結束時的工作目錄清理；這些時間不在 helper 自己的計時內，不扣就可能讓
 # 重跑的有效結果被外層判成逾時（exit 124）。
@@ -201,6 +206,29 @@ def private_home(scratch: Path) -> Path:
         if original.exists():
             (gemini / relative).symlink_to(original, target_is_directory=original.is_dir())
     return home
+
+
+def writable_temp_parent(protected: list[Path]) -> Path:
+    """Never place writable scratch (it holds login copies) under a checkout or its metadata.
+
+    TMPDIR is caller-controlled, and --list-models has no --repo-root, so any `.git` entry
+    above the directory counts as a checkout (lexists: a file or a dangling link also does).
+    """
+
+    def unsafe(parent: Path) -> bool:
+        ancestors = (parent, *parent.parents)
+        return any(path in ancestors for path in protected) or any(
+            os.path.lexists(path / ".git") for path in ancestors
+        )
+
+    parent = Path(tempfile.gettempdir()).resolve()
+    if unsafe(parent):
+        parent = Path("/tmp").resolve()  # nosec B108 -- mkdtemp creates a private 0700 directory
+    if unsafe(parent):
+        raise ValueError(
+            "temporary directory is inside a git checkout or its metadata; set TMPDIR outside it"
+        )
+    return parent
 
 
 def isolated_env(scratch: Path) -> dict[str, str]:
@@ -423,15 +451,8 @@ def main() -> int:
         if repo:
             common = os.fsdecode(git(repo, "rev-parse", "--git-common-dir")).strip()
             protected.append((repo / common).resolve())
-        # Never place writable scratch under the checkout/common-dir, even with a
-        # caller-controlled TMPDIR. A source rooted at /tmp must use another host.
-        temp_parent = Path(tempfile.gettempdir()).resolve()
-        if any(temp_parent == path or path in temp_parent.parents for path in protected):
-            temp_parent = Path("/tmp").resolve()  # nosec B108 -- mkdtemp creates a private 0700 directory
-        if any(temp_parent == path or path in temp_parent.parents for path in protected):
-            raise ValueError(
-                "temporary directory is inside protected repository metadata; set TMPDIR outside it"
-            )
+        # A source rooted at /tmp must use another host.
+        temp_parent = writable_temp_parent(protected)
         root = Path(tempfile.mkdtemp(prefix="agy-review-", dir=temp_parent)).resolve()
         scratch = root / "scratch"
         scratch.mkdir()
@@ -453,7 +474,8 @@ def main() -> int:
             sys.stdout.flush()
             sys.stderr.buffer.write(stderr)
             sys.stderr.flush()
-            return code
+            # 124 是 run_child 的逾時，128 以上是訊號：都不是 agy 自己的結論，原樣回報。
+            return code if code in (0, 124) or code >= 128 else LIST_AGY_FAILED_EXIT
         # prompt 檔由父行程讀取，不交給模型解析 @file；大 diff 也不進任何 argv。
         guard = (
             "[REVIEWER CONSTRAINT — 最高優先] 你是唯讀 code reviewer。"
@@ -577,8 +599,9 @@ def main() -> int:
             if root is not None:
                 cleanup_workspace(root)
         except (OSError, NotImplementedError) as exc:
+            # detect_voices.py 從 stderr 最後一行取出這個路徑；改措辭要一起改。
             print(f"[FAIL] 無法清除隔離工作目錄 {root}；仍有暫存狀態需處理：{exc}", file=sys.stderr)
-            raise SystemExit(1) from exc
+            raise SystemExit(CLEANUP_FAILED_EXIT if args.list_models else 1) from exc
         finally:
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)
