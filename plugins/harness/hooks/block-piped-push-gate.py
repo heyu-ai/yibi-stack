@@ -15,12 +15,17 @@ push（heyu-ai/yibi-story-engine PR #230、heyu-ai/yibi-firmware PR #323）。
 - `preflight-pr-push.sh`：任何讓 exit status 失效的寫法都擋。
 - `make ci`、`pre-commit run`：只擋「接了管線、又用 `&&` 串 push／commit」。
 
-讀 `$?` 的當下它仍帶著 gate 的失敗，或緊接在含失敗指令的管線後讀 `PIPESTATUS`／`pipestatus`
-（`echo`、`printf` 不算），視為作者自己處理 exit status，放行。
+`[ ... ]`／`test` 讀 gate 的 status 並接 `&&`／`||` 時，視為作者自己處理，放行。status 指
+仍帶著 gate 失敗的 `$?`、存下它的變數，或緊接著的 `pipestatus`。只存起來、印出來、或
+`[ $? -eq 0 ]; git push` 不算。`PIPESTATUS` 在 zsh 是空的，不算。
 
-子 shell、`{ }`、迴圈、`if`／`case`、function、`bash -c`、`eval`、餵給 shell 的 stdin、命令替換、
-解析不了的寫法**一律不擋**。指令裡有 gate 名稱與 push／commit 時，用 additionalContext 告訴
-模型這條沒有檢查。這是刻意的取捨：要看懂這些構造得寫一個 shell 直譯器，而事故只有平面寫法。
+條件式的 `exit`／`return` 不算一定執行。`set -e` 沒有作用：Claude Code 以
+`eval '...' && ...` 執行指令，zsh 與 bash 5 在這裡忽略 errexit。
+
+子 shell、`{ }`、迴圈、`if`／`case`、function、`bash -c`、`eval`、餵給 shell 的 stdin、反引號、
+裡面有 gate 或 push 的 `$( )`、解析不了的寫法**一律不擋**。
+指令裡有 gate 名稱與 push／commit 時，用 additionalContext 告訴模型這條沒有檢查。
+這是刻意的取捨：要看懂這些構造得寫一個 shell 直譯器，而事故只有平面寫法。
 
 停用：環境變數 `YIBI_PIPED_PUSH_GATE=off`（寫在 settings.json 的 `env`；指令前綴無效，
 因為 hook 不繼承指令裡的賦值）。
@@ -38,9 +43,9 @@ GATE_SCRIPT = "preflight-pr-push.sh"
 PREFLIGHT, GENERIC = "preflight", "generic"
 UNCHECKED = "unchecked"
 
-_GATE_TEXT = re.compile(
-    r"preflight-pr-push\.sh|\bmake\b[^\n;&|]*(?<![\w-])ci(?![\w-])|\bpre-commit\s+run\b"
-)
+_PRE_COMMIT = re.compile(r"\bpre-commit\s+run\b")
+_SEGMENT = re.compile(r"[\n;&|()`]+")
+_MAX_GATES = 20  # 每支 gate 模擬一次，太多就不檢查，免得拖慢每次呼叫
 _OPERATOR = re.compile(r"&>>|<<<|<<-|&&|\|\||\|&|;;|;&|&>|<<|>>|>\||>&|<&|<>|[|&;()<>\n]")
 _PLAIN = re.compile(r"[^ \t\r\n;&|<>()'\"\\$`]+")
 _QUOTED = re.compile(r"'([^']*)'|\$'((?:\\.|[^'\\])*)'", re.DOTALL)
@@ -50,7 +55,8 @@ _KEYWORDS = {
     "do", "done", "case", "esac", "function", "coproc", "eval",
 }  # fmt: skip
 _SHELLS = {"bash", "sh", "zsh"}
-_PIPE_STATUS = re.compile(r"\$\{?[#!]?(PIPESTATUS|pipestatus)")
+# 只認 zsh 的小寫寫法：Bash 工具用 zsh 時 `$PIPESTATUS` 是空的，拿它判斷照樣會 push
+_PIPE_STATUS = re.compile(r"\$\{?[#!]?pipestatus")
 _DQ_ESCAPES = ("$", "`", '"', "\\", "\n")  # 雙引號內會去掉反斜線的字元
 
 
@@ -61,16 +67,18 @@ class Unchecked(Exception):
 class Command(NamedTuple):
     argv: list[str]
     exit_ref: bool  # 讀了 $?
-    pipe_ref: bool  # 讀了 PIPESTATUS／pipestatus
+    pipe_ref: bool  # 讀了 pipestatus
     gate: str | None
+    assigns: list[str]  # 這個指令賦值的變數名稱
 
 
 class Lexer:
     """把指令切成 `(negated, [Command])` 管線與它後面的運算子。"""
 
-    def __init__(self, source: str) -> None:
+    def __init__(self, source: str, pos: int = 0, nested: bool = False) -> None:
         self.src = source
-        self.pos = 0
+        self.pos = pos
+        self.nested = nested  # 在 `$( )` 裡，遇到落單的 `)` 就結束
         self.items: list[tuple[bool, list[Command], str]] = []
         self.pipeline: list[Command] = []
         self.words: list[str] = []
@@ -90,11 +98,17 @@ class Lexer:
             elif src[self.pos] == "#" and self.word is None:
                 end = src.find("\n", self.pos)
                 self.pos = len(src) if end < 0 else end
+            elif self.nested and src[self.pos] == ")":
+                self.pos += 1
+                self._operator(";")
+                return self.items
             elif match := _OPERATOR.match(src, self.pos):
                 self.pos = match.end()
                 self._operator(match[0])
             else:
                 self.word = (self.word or "") + self._piece()
+        if self.nested:
+            raise Unchecked  # `$(` 沒有結尾
         self._operator(";")
         return self.items
 
@@ -144,7 +158,12 @@ class Lexer:
                 raise Unchecked
             self.pos = end + 2
         elif src.startswith("$(", start):
-            raise Unchecked
+            # 引數裡的 `$( )` 當成看不透的字；裡面有 gate 或 push 才放棄整條
+            inner = Lexer(src, start + 2, nested=True)
+            for _, commands, _ in inner.lex():
+                if any(c.gate or _is_push_or_commit(c.argv) for c in commands):
+                    raise Unchecked
+            self.pos = inner.pos
         elif src.startswith("${", start):
             end = src.find("}", start)
             if end < 0 or "$(" in src[start:end] or "`" in src[start:end]:
@@ -153,7 +172,9 @@ class Lexer:
         else:
             self.pos += 2 if src.startswith("$?", start) else 1
         self.exit_ref |= src.startswith(("$?", "${?"), start)
-        self.pipe_ref |= _PIPE_STATUS.match(src, start) is not None
+        # `$name` 這一支只吃掉 `$`，`${...}` 裡則可能在預設值才寫到，兩種都要看
+        found = _PIPE_STATUS.match(src, start) or _PIPE_STATUS.search(src[start : self.pos])
+        self.pipe_ref |= found is not None
         return src[start : self.pos]
 
     def _end_word(self) -> None:
@@ -182,9 +203,11 @@ class Lexer:
         if op in ("(", ")", ";;", ";&"):
             raise Unchecked
         self._end_word()
+        # 管線符號後的換行是接續，不是指令結束
+        continues = op == "\n" and not self.words
         if self.words:
             self.pipeline.append(self._command())
-        if op not in ("|", "|&") and self.pipeline:
+        if op not in ("|", "|&") and not continues and self.pipeline:
             negated = self.pipeline[0].argv[:1] == ["!"]
             if negated:
                 del self.pipeline[0].argv[0]
@@ -215,7 +238,10 @@ class Lexer:
         gate = _gate_kind(argv, stdin)
         if words[:1] == ["!"]:
             argv = ["!", *argv]
-        command = Command(argv, self.exit_ref, self.pipe_ref, gate)
+        assigns = []
+        if not argv or argv[0] in ("export", "local", "declare", "typeset", "readonly"):
+            assigns = [w.split("=")[0] for w in words if _ASSIGNMENT.match(w)]
+        command = Command(argv, self.exit_ref, self.pipe_ref, gate, assigns)
         self.words, self.exit_ref, self.pipe_ref = [], False, False
         return command
 
@@ -235,7 +261,7 @@ def _unwrap(argv: list[str]) -> list[str]:
                 i += 2 if argv[i] in ("-n", "-k", "-s", "-u") else 1
             if name.endswith("timeout"):
                 i += 1
-        elif name == "uv" and argv[i + 1 : i + 2] == ["run"]:
+        elif name in ("uv", "poetry") and argv[i + 1 : i + 2] == ["run"]:
             i += 2
             while i < len(argv) and argv[i].startswith("-"):
                 takes_value = ("--with", "--directory", "--project", "--extra", "--group", "-p")
@@ -302,13 +328,45 @@ def _is_push_or_commit(argv: list[str]) -> bool:
     return "--dry-run" not in rest and not (argv[i] == "push" and "-n" in rest)
 
 
+def _pipefail_after(argv: list[str], current: bool) -> bool:
+    name, args = argv[0], argv[1:]
+    if name != "set":
+        named = any(a.lower().replace("_", "") == "pipefail" for a in args)
+        return name == "setopt" if named else current
+    for i, arg in enumerate(args):
+        if arg[:1] in ("-", "+") and arg.endswith("o") and args[i + 1 : i + 2] == ["pipefail"]:
+            current = arg[0] == "-"
+    return current
+
+
+def _mentions(argv: list[str], var: str) -> bool:
+    pattern = re.compile(rf"\$\{{?{var}(?!\w)")
+    return any(pattern.search(word) for word in argv)
+
+
+def _names_gate(flat: str) -> bool:
+    """指令文字裡有沒有提到 gate。刻意不用單一 regex：長指令會變成二次方。"""
+    if GATE_SCRIPT in flat or _PRE_COMMIT.search(flat):
+        return True
+    for segment in _SEGMENT.split(flat):
+        words = segment.split()
+        if "make" in words and "ci" in words[words.index("make") + 1 :]:
+            return True
+    return False
+
+
 def _reaches_push(items: list, failing: Command) -> str | None:
     """假設 `failing` 失敗、其他指令成功；走得到 push／commit 時回傳 gate 種類。"""
     failed: set[str] = set()
     ok, pipefail, pipe_failed, previous = True, False, False, ";"
+    from_gate = False  # 上一個執行的管線就是失敗的 gate，而且結果取決於它
+    saved: set[str] = set()  # 存了 gate exit status 的變數
     for negated, commands, op in items:
-        run = previous not in ("&&", "||") or (previous == "&&") == ok
-        if previous not in ("&&", "||"):
+        chained = previous in ("&&", "||")
+        run = not chained or (previous == "&&") == ok
+        # 其他指令「成功」只是假設，所以條件式的 exit 不算一定執行
+        certain = not chained or from_gate
+        if not chained:
             failed.discard(GENERIC)
         previous = op
         if not run:
@@ -317,21 +375,26 @@ def _reaches_push(items: list, failing: Command) -> str | None:
         for index, command in enumerate(commands):
             name = command.argv[0] if command.argv else ""
             reads = (command.exit_ref and not ok) or (command.pipe_ref and pipe_failed)
-            if failed and reads and name not in ("echo", "printf"):
-                return None  # 作者自己處理 exit status
+            if failed and reads:
+                saved.update(command.assigns)
+            # 只有拿 status 做 `[ ... ] &&`／`||` 才算作者自己決定要不要繼續
+            decides = failed and name in ("[", "test") and op in ("&&", "||")
+            if decides and (reads or any(_mentions(command.argv, var) for var in saved)):
+                return None
             if command is failing or name == "false":
                 broken.append(index)
                 continue
             if failed and _is_push_or_commit(command.argv):
                 return sorted(failed)[-1]
-            if name in ("exit", "return") and len(commands) == 1:
+            if name in ("exit", "return") and len(commands) == 1 and certain:
                 return None
-            if name in ("set", "setopt") and "pipefail" in command.argv:
-                pipefail = True
+            if name in ("set", "setopt", "unsetopt"):
+                pipefail = _pipefail_after(command.argv, pipefail)
         ok = not (broken if pipefail else len(commands) - 1 in broken)
         gate_failed = any(c is failing for c in commands)
         if gate_failed and (failing.gate == PREFLIGHT or (ok and len(commands) > 1)):
             failed.add(failing.gate)
+        from_gate = gate_failed and (bool(broken) and (negated or not ok)) and op != "&"
         ok = (ok != negated) or op == "&"
         pipe_failed = bool(broken)
     return None
@@ -341,16 +404,18 @@ def check(command: str) -> str | None:
     """回傳 gate 種類（擋）、UNCHECKED（只提醒）或 None（放行）。"""
     # 快速過濾。先拿掉引號、反斜線與續行，免得被切開的名稱在這裡就放行
     flat = re.sub(r"""\\\n|[\\'"]""", "", command)
-    if not (_GATE_TEXT.search(flat) and "git" in flat and re.search(r"push|commit", flat)):
+    if not ("git" in flat and ("push" in flat or "commit" in flat) and _names_gate(flat)):
         return None
     try:
         items = Lexer(command).lex()
-    except Unchecked:
+    except (Unchecked, RecursionError):
         return UNCHECKED
-    for _, commands, _ in items:
-        for gate in commands:
-            if gate.gate and (kind := _reaches_push(items, gate)):
-                return kind
+    gates = [c for _, commands, _ in items for c in commands if c.gate]
+    if len(gates) > _MAX_GATES:
+        return UNCHECKED
+    for gate in gates:
+        if kind := _reaches_push(items, gate):
+            return kind
     return None
 
 
@@ -372,7 +437,8 @@ MESSAGES = {
     UNCHECKED: (
         "piped-push gate did not check this command: it only reads flat commands joined by "
         "&&, ||, ;, newlines and pipes, and this one uses something else (subshell, loop, "
-        "if/case, function, bash -c, eval, command substitution, or text it cannot parse). "
+        "if/case, function, bash -c, eval, backquotes, a substitution that runs the gate or "
+        "git, or text it cannot parse). "
         "Confirm yourself that git push/commit cannot run when the gate fails. The safe form "
         "is `gate && git push`, with nothing piped or nested around the gate."
     ),
@@ -388,7 +454,7 @@ def main() -> int:
         if payload["tool_name"] != "Bash":
             return 0
         command = payload["tool_input"]["command"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return 0
     if not isinstance(command, str):
         return 0

@@ -58,8 +58,15 @@ claude plugin install harness@yibi-stack
 | `make ci`、`pre-commit run` | 只擋「接了管線、又用 `&&` 串 push／commit」 |
 
 只檢查**平面寫法**：簡單指令以 `&&`、`||`、`;`、換行、`&`、管線串起來。放行：別段指令的管線、
-引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`，以及 `$?`／`PIPESTATUS` 仍帶著
-gate 結果時讀它。
+引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`，以及用 `[ ]`／`test` 讀 gate 的
+status 再接 `&&`／`||`（`$?`、存下它的變數，或 zsh 的 `pipestatus`）。
+
+下列寫法**仍會擋**，因為 push 照樣執行：
+
+- `[ $? -eq 0 ]; git push`、`rc=$?; git push`：讀了 status 但沒拿來決定
+- `rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] && git push`：zsh 的 `PIPESTATUS` 是空的
+- `gate | tail; [ -f x ] && exit 1; git push`：條件式 `exit` 不保證執行
+- `set -e` 換行接 gate 再 push：Claude Code 以 `eval '...' && ...` 執行，errexit 沒有作用
 
 ### 只提醒、不擋的寫法
 
@@ -69,7 +76,7 @@ gate 結果時讀它。
 - 子 shell `( )`、群組 `{ }`、陣列與其他帶括號的寫法
 - `for`、`while`、`until`、`if`、`case`、`[[ ]]`、function
 - `bash -c`、`eval`、由 stdin 或 heredoc 讀指令的 shell
-- 命令替換 `$( )` 與反引號，**包括常見的 `git commit -m "$(cat <<'EOF' ...)"`**
+- 反引號，以及裡面執行 gate 或 `git push`／`commit` 的 `$( )`（其他 `$( )` 照常檢查）
 - 沒有結尾的引號等解析不了的寫法
 
 限制：不追變數裡的指令（`bash "$GATE"`）。`make ci | tee log && grep -q passed log && git push`

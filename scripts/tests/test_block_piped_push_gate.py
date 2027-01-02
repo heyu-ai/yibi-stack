@@ -67,6 +67,36 @@ BLOCK = {
     "bash-c": f"bash -c '{GATE} | tail -1 && {PUSH}'",
     "noclobber-redirect": f"{GATE} >| gate.log; {PUSH}",
     "echo-status-is-not-a-check": f'{GATE} | tail -1; echo "rc=$?"; {PUSH}',
+    # Claude Code 以 `eval '...' && ...` 執行指令，errexit 在這裡沒有作用
+    "errexit-ignored": f"set -e\n{GATE}\n{PUSH}",
+    "errexit-euo-ignored": f"set -euo pipefail; {GATE}; {PUSH}",
+    # PIPESTATUS 在 zsh 是空的
+    "bash-pipestatus-var": f'{GATE} | tail -3; rc=${{PIPESTATUS[0]}}; [ "$rc" -eq 0 ] && {PUSH}',
+    "bash-pipestatus-inline": f"{GATE} | tail -3; [ ${{PIPESTATUS[0]:-0}} -eq 0 ] && {PUSH}",
+    # 讀了 `$?`，但沒有拿來決定要不要繼續
+    "status-saved-unused": f"{GATE}; rc=$?; {PUSH}",
+    "test-not-chained": f"{GATE}; [ $? -eq 0 ]; {PUSH}",
+    "test-builtin-not-chained": f"{GATE}\ntest $? -eq 0\n{PUSH}",
+    "status-in-commit-message": f'{GATE}; git commit -m "handle $? properly"',
+    # 引數與賦值裡的 $( )
+    "subst-argument": f"{GATE} $(git rev-parse HEAD) | tail -5 && {PUSH}",
+    "subst-quoted-argument": f'{GATE} "$(git rev-parse HEAD)" 2>&1 | tail -5 && {PUSH}',
+    "subst-cd": f'cd "$(pwd)" && {GATE} | tail && {PUSH}',
+    "subst-assignment": f"BR=$(echo feat)\n{GATE} | tail -3\n{PUSH} origin $BR",
+    "heredoc-commit-message": (
+        "make ci 2>&1 | tail -20 && git commit -m \"$(cat <<'EOF'\nfix: x (a) | b\nEOF\n)\""
+    ),
+    "poetry-run": f"poetry run pre-commit run -a | tail && {PUSH}",
+    # 條件式 exit／return 不一定執行
+    "conditional-exit": f"{GATE} | tail -1; [ -f missing ] && exit 1; {PUSH}",
+    "conditional-return": f"{GATE} | tail -1; [ -f missing ] && return 1; {PUSH}",
+    # pipefail 關掉了
+    "pipefail-turned-off": f"set -o pipefail; set +o pipefail; {GATE} | tail -1 && {PUSH}",
+    "pipefail-plus-o": f"set +o pipefail; {GATE} | tail -1 && {PUSH}",
+    "unsetopt-pipefail": f"unsetopt pipefail; {GATE} | tail -1 && {PUSH}",
+    # 管線符號後換行
+    "make-ci-multiline-pipe": f"make ci |\n  tail -20 && {PUSH}",
+    "pre-commit-multiline-pipe": f"pre-commit run -a 2>&1 |  # 過濾\n\n  tail -5 && {PUSH}",
     # 迴圈：break 之後會走到 push
     "retry-break": f"i=0; while ! {GATE}; do i=$((i+1)); [ $i -ge 2 ] && break; done; {PUSH}",
     "if-break": f"while ! {GATE}; do if true; then break; fi; done; {PUSH}",
@@ -139,6 +169,10 @@ ALLOW = {
     "while-true-gate-break": f"while true; do {GATE} && break; exit 1; done; {PUSH}",
     "status-after-pipefail": (f"set -o pipefail; {GATE} | tail -1; rc=$?; [ $rc -eq 0 ] && {PUSH}"),
     "status-after-substitution": f"out=$({GATE}); [ $? -eq 0 ] && {PUSH}",
+    "status-saved-then-exit": f"{GATE}; rc=$?; [ $rc -eq 0 ] || exit $rc; {PUSH}",
+    "not-gate-and-exit": f"! {GATE} && exit 1; {PUSH}",
+    "pipefail-or-exit": f"set -o pipefail; {GATE} | tail -1 || exit 1; {PUSH}",
+    "pipefail-multiline-pipe": f"set -o pipefail; {GATE} 2>&1 |\n  tail -5 && {PUSH}",
     # heredoc 內文是資料
     "python-heredoc": (
         "python3 - <<'PY'\n"
@@ -203,7 +237,6 @@ UNCHECKED_SAFE = {
         "until-ok",
         "or-function",
         "arithmetic-and-case",
-        "commit-message-heredoc",
         "retry-then-exit",
         "while-gate-body",
         "for-or-exit",
@@ -281,6 +314,26 @@ def test_no_reminder_without_gate_and_push(command: str) -> None:
     assert run_hook(command) == (0, "")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push; pre-commit run; " + "make " * 40000,
+        "git push\n" + "make ci\n" * 8000,
+        "git push; make ci; echo " + "$(" * 5000,
+    ],
+    ids=["long-line", "many-gates", "deep-substitution"],
+)
+def test_large_input_is_fast_and_never_crashes(command: str) -> None:
+    assert run_hook(command)[0] in (0, 2)  # run_hook 有 30 秒逾時
+
+
+def test_deeply_nested_payload_is_allowed() -> None:
+    result = subprocess.run(
+        [sys.executable, str(HOOK)], input=b"[" * 200000, capture_output=True, check=False
+    )
+    assert result.returncode == 0
+
+
 @pytest.mark.parametrize("locale", ["C", "zh_TW.UTF-8"])
 def test_locale_and_cwd_do_not_change_verdict(locale: str, tmp_path: Path) -> None:
     env = {"LC_ALL": locale, "HOME": str(tmp_path), "PYTHONUTF8": "0"}
@@ -349,6 +402,10 @@ def test_verdict_matches_real_shell(group: str, case: str, shell: str, tmp_path:
     command = GROUPS[group][case]
     if case == "pipe-stderr" and shell == "/bin/bash":
         pytest.skip("bash 3.2 沒有 |&")
+    if case.startswith("bash-pipestatus-") and shell == "/bin/bash":
+        pytest.skip("bash 有 PIPESTATUS，只有 zsh 會 push")
+    if case.startswith("errexit-") and shell == "/bin/bash":
+        pytest.skip("macOS 的 bash 3.2 在 eval 裡仍套用 errexit")
     if case == "pipestatus" and "zsh" in shell:
         pytest.skip("${PIPESTATUS[0]:-...} 的寫法只在 bash 驗證")
     if case == "commit-message-heredoc" and shell == "/bin/bash":
@@ -366,7 +423,8 @@ def test_verdict_matches_real_shell(group: str, case: str, shell: str, tmp_path:
     )
     for tool in ("make", "pre-commit"):
         _write_stub(bin_dir / tool, "echo '[STOP]'; exit 1")
-    _write_stub(bin_dir / "uv", 'shift; exec "$@"')
+    for tool in ("uv", "poetry"):
+        _write_stub(bin_dir / tool, 'shift; exec "$@"')
     _write_stub(work / "preflight-pr-push.sh", "echo '[STOP] PR is MERGED'; exit 3")
     (work / "notes.txt").write_text("a\n", encoding="utf-8")
 
@@ -379,7 +437,8 @@ def test_verdict_matches_real_shell(group: str, case: str, shell: str, tmp_path:
     flags = ["-f"] if "zsh" in shell else ["--norc", "--noprofile"]
     # `wait` 讓 `&` 的背景工作在檢查前結束
     subprocess.run(
-        [shell, *flags, "-c", f"{command}\nwait"],
+        # 和 Claude Code 一樣以 `eval '...' && ...` 執行
+        [shell, *flags, "-c", 'eval "$1" < /dev/null && true', "sh", f"{command}\nwait"],
         cwd=work,
         env=env,
         capture_output=True,
