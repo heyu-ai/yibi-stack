@@ -47,6 +47,83 @@ claude plugin install harness@yibi-stack
 | `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
 | zsh skipped-command PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call, that zsh did not run a command, in two cases. A line starting with `(eval):N: no matches found:` means a glob matched no file, so empty output does not mean zero results. A line starting with `(eval):N: file exists:` means noclobber refused a `>` redirect, so the file still has its old content. The reminder also explains how to disable noclobber only in Claude Code shells |
 
+## piped-push gate（opt-in，會擋指令）
+
+`hooks/block-piped-push-gate.py` 是 PreToolUse(Bash) hook：gate 失敗時 `git push`／`git commit`
+仍會執行的指令，以 exit 2 擋下。它**沒有註冊在 `hooks/hooks.json`**，安裝 plugin 不會啟用。
+
+| gate | 擋什麼 |
+|------|--------|
+| `preflight-pr-push.sh` | 接管線，或用 `;`、換行、`\|\|`、`&` 丟掉 exit status 之後 push／commit |
+| `make ci`、`pre-commit run` | 只擋「接了管線、又用 `&&` 串 push／commit」 |
+
+只檢查**平面寫法**：簡單指令以 `&&`、`||`、`;`、換行、`&`、管線串起來。放行：別段指令的管線、
+引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`，以及用 `[ ]`／`test` 讀 gate 的
+status 再接 `&&`／`||`（`$?`、存下它的變數，或 zsh 的 `pipestatus`），只放行同一條串接裡的
+push。串接裡有 `exit`／`return`（例如 `[ $? -eq 0 ] || exit 1; git push`）時只提醒。測試式本身
+不解讀，`[ $? -eq 0 ] || git push` 這種反向寫法抓不到。
+
+下列寫法**仍會擋**，因為 push 照樣執行：
+
+- `[ $? -eq 0 ]; git push`、`rc=$?; git push`：讀了 status 但沒拿來決定
+- `[ $? -eq 0 ] && echo ok; git push`：測試只決定 `echo`
+- `rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] && git push`：zsh 的 `PIPESTATUS` 是空的
+- `gate | tail; [ -f x ] && exit 1; git push`：條件式 `exit` 不保證執行
+- `set -e` 換行接 gate 再 push：Claude Code 以 `eval '...' && ...` 執行，errexit 沒有作用
+
+### 只提醒、不擋的寫法
+
+指令裡有 gate 名稱與 push／commit，但用了下列構造時，hook 不判斷，只用 `additionalContext`
+告訴模型這條沒有檢查。這些寫法即使會在 gate 失敗時 push，也**不會被擋**：
+
+- 子 shell `( )`、群組 `{ }`、陣列與其他帶括號的寫法
+- `for`、`while`、`until`、`if`、`case`、`[[ ]]`、function
+- `bash -c`、`eval`、由 stdin 或 heredoc 讀指令的 shell
+- 反引號，以及裡面執行 gate 或 `git push`／`commit` 的 `$( )`（其他 `$( )` 照常檢查）
+- 沒有結尾的引號等解析不了的寫法
+
+限制：不追變數裡的指令（`bash "$GATE"`）。`make ci | tee log && grep -q passed log && git push`
+這種改用文字判斷的寫法會被擋。
+
+### 安裝到 `~/.claude`
+
+在 yibi-stack 的 checkout 裡執行。已經有同名檔案時，第二行會留下備份。
+
+```bash
+mkdir -p ~/.claude/hooks
+cp -p ~/.claude/hooks/block-piped-push-gate.py ~/.claude/hooks/block-piped-push-gate.py.bak
+cp plugins/harness/hooks/block-piped-push-gate.py ~/.claude/hooks/
+```
+
+再確認 `~/.claude/settings.json` 有下面這筆（已經有指向同一檔名的項目就不用加）：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/hooks/block-piped-push-gate.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+安裝的是副本，之後 repo 更新要重新複製。
+
+### 停用
+
+- 暫時停用：`settings.json` 的 `env` 加 `"YIBI_PIPED_PUSH_GATE": "off"`。寫在指令前面的賦值無效，
+  因為 hook 不會繼承它。
+- 移除：刪掉 `settings.json` 的那筆項目與 `~/.claude/hooks/block-piped-push-gate.py`。
+
 ## Use cases
 
 - Run `harness-eval` for an 11-dimension readiness assessment, then use
