@@ -19,15 +19,17 @@ GEMINI_MODEL 以 `agy models` 確認釘選的模型代號（AGY_MODEL）存在�
 模型清單會因帳號與時間而不同，不查的話要到 R1 才失敗（issue #706）。查不出結論是 UNKNOWN
 （[WARN]），不是 MISSING：不能因為查詢失敗就丟掉可用的 voice。
 
-onboarding.json 在登出後仍是完成狀態，API key 也不能代替登入（agy 1.6.7 實測：沒有登入時，
-`agy models` 與 `agy -p` 都不使用 GEMINI_API_KEY／GOOGLE_API_KEY），所以一般環境的 `agy models`
-要求登入時一律改回報 NOT_AUTHED。
+onboarding.json 在登出後仍是完成狀態，有設 API key 也不代表能用（agy 1.6.7 實測：沒有登入時，
+設了假的 GEMINI_API_KEY／GOOGLE_API_KEY，`agy models` 與 `agy -p` 仍要求登入），所以一般環境的
+`agy models` 要求登入時一律改回報 NOT_AUTHED。
 
 一般環境沒有否決時，再以 agy_isolate.py --list-models 在 R1 的隔離環境查一次：
-一般環境登入正常，不代表 R1 的私有 HOME 也讀得到登入（issue #754）。隔離環境要求登入時回報
-GEMINI_AUTH: ISOLATION_NO_LOGIN 與 GEMINI_MODEL: NOT_CHECKED；不用 NOT_AUTHED，因為那個狀態的處理是
-重新登入，在這裡沒有用。隔離環境的清單沒有釘選的模型回報 MISSING，查不出結論回報 UNKNOWN；AVAILABLE
-代表兩邊都確認過。這個檢查看不到額度，額度用完仍要到 R1 才知道。
+一般環境登入正常，不代表 R1 的私有 HOME 也讀得到登入（issue #754）。隔離環境的結果：
+  要求登入：GEMINI_AUTH: ISOLATION_NO_LOGIN 與 GEMINI_MODEL: NOT_CHECKED。不用 NOT_AUTHED，因為
+    那個狀態的處理是重新登入，一般環境已確認可用時沒有用；一般環境沒查出結論時，警告會請使用者
+    先查清楚。
+  清單沒有釘選的模型：MISSING。查不出結論：UNKNOWN。AVAILABLE 代表兩邊都確認過。
+這個檢查看不到額度，額度用完仍要到 R1 才知道。
 
 用法：
   python3 detect_voices.py              # Step 0b：完整偵測（6 行）
@@ -54,7 +56,11 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 
-from agy_isolate import CLEANUP_FAILED_EXIT, LIST_AGY_FAILED_EXIT
+from agy_isolate import (
+    CLEANUP_FAILED_EXIT,
+    CLEANUP_FAILED_UNFINISHED_EXIT,
+    LIST_AGY_FAILED_EXIT,
+)
 
 CODEX_KEYS = ("CODEX_API_KEY", "OPENAI_API_KEY")
 GEMINI_KEYS = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
@@ -175,7 +181,7 @@ def _listed_slugs(stdout: str) -> list[str]:
 def gemini_model(env: Mapping[str, str], auth: str) -> str:
     """釘選的模型代號是否在 `agy models` 左欄。auth 不正常時不呼叫 agy（可能觸發登入流程）。
 
-    多一個只給 detect() 用的 NO_LOGIN：agy 自己要求登入（已登出，或只設了它不使用的 API key）。
+    多一個只給 detect() 用的 NO_LOGIN：agy 自己要求登入（例如已登出；有設 API key 也一樣）。
     """
     agy = shutil.which("agy", path=env.get("PATH"))
     if agy is None or auth not in ("ONBOARDED", "KEY_SET"):
@@ -196,8 +202,10 @@ def gemini_model(env: Mapping[str, str], auth: str) -> str:
         return "UNKNOWN"
     slugs = _listed_slugs(proc.stdout)
     if proc.returncode != 0 or not slugs:
-        if _SIGN_IN_RE.search(proc.stdout + "\n" + proc.stderr):
-            _warn("agy 要求登入；請執行 `agy` 登入後重跑 Step 0（只設 API key 不能代替登入）")
+        # 被訊號中止（負值，或經 shell 轉成 128 以上）就不是結論，和隔離檢查一致
+        finished = 0 <= proc.returncode < 128
+        if finished and _SIGN_IN_RE.search(proc.stdout + "\n" + proc.stderr):
+            _warn("agy 要求登入；請執行 `agy` 登入後重跑 Step 0（有設 API key 也一樣）")
             return "NO_LOGIN"
         _warn(
             f"`agy models` 失敗或輸出無法解析（exit {proc.returncode}），"
@@ -239,7 +247,7 @@ def _stop_helper(proc: subprocess.Popen[str]) -> None:
         if not isinstance(e, subprocess.TimeoutExpired):
             raise
         return
-    if proc.returncode == CLEANUP_FAILED_EXIT:
+    if proc.returncode in (CLEANUP_FAILED_EXIT, CLEANUP_FAILED_UNFINISHED_EXIT):
         _warn_leftover(stderr)
 
 
@@ -283,7 +291,8 @@ def isolated_state(env: Mapping[str, str], *, normal_ok: bool) -> str:
     except (OSError, subprocess.TimeoutExpired) as e:
         _warn(f"無法在 R1 的隔離環境確認 agy 登入（{type(e).__name__}），R1 可能失敗")
         return "UNKNOWN"
-    if code == CLEANUP_FAILED_EXIT:  # 不採信這次的清單：R1 用同一套清理，也會失敗
+    # 刪不掉副本時不採信這次的清單：R1 用同一套清理，也會失敗
+    if code in (CLEANUP_FAILED_EXIT, CLEANUP_FAILED_UNFINISHED_EXIT):
         _warn_leftover(stderr)
     slugs = _listed_slugs(stdout)
     if code == 0 and AGY_MODEL in slugs:

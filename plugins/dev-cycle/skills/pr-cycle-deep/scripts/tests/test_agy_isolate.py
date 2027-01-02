@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from agy_isolate import (
     CLEANUP_FAILED_EXIT,
+    CLEANUP_FAILED_UNFINISHED_EXIT,
     LIST_AGY_FAILED_EXIT,
     cleanup_workspace,
     private_home,
@@ -890,6 +891,27 @@ def test_list_models_cleanup_failure_has_its_own_exit_code(tmp_path: Path) -> No
         assert result.returncode == CLEANUP_FAILED_EXIT
         expected = f"[FAIL] 無法清除隔離工作目錄 {leftovers[0].resolve()}；仍有暫存狀態需處理："
         assert result.stderr.splitlines()[-1].startswith(expected)
+    finally:
+        for leftover in (tmp_path / "tmp").glob("agy-review-*"):
+            os.chflags(leftover / "scratch/home/.gemini/oauth_creds.json", 0)
+            cleanup_workspace(leftover)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="immutable-file regression uses macOS flags")
+def test_list_models_cleanup_failure_keeps_the_timeout_result(tmp_path: Path) -> None:
+    """逾時又刪不掉副本：清除失敗不可蓋掉「查詢沒有完成」，否則半截的登入提示會被當成結論。"""
+    require_isolation()
+    (tmp_path / "home/.gemini").mkdir(parents=True)
+    (tmp_path / "home/.gemini/oauth_creds.json").write_text("fake-auth")
+    try:
+        result = run_list_models(
+            tmp_path,
+            '#!/bin/sh\nchflags uchg "$HOME/.gemini/oauth_creds.json"\n'
+            "echo 'Error: Please sign in'\nsleep 30\n",
+            timeout_secs="2",
+        )
+        assert result.returncode == CLEANUP_FAILED_UNFINISHED_EXIT, result.stderr
+        assert "無法清除隔離工作目錄" in result.stderr.splitlines()[-1]
     finally:
         for leftover in (tmp_path / "tmp").glob("agy-review-*"):
             os.chflags(leftover / "scratch/home/.gemini/oauth_creds.json", 0)
