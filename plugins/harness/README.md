@@ -66,6 +66,63 @@ claude plugin install harness@yibi-stack
 - Run `fleet-usage-guard` from a monitoring session to stop active peers when either the
   transcript-derived USD/hour rate or account quota reaches the configured boundary.
 
+### Prevent unmatched glob errors and overwrite prompts in Claude Code shells
+
+From the harness plugin directory, preview the change first. Run the second command only
+if you want the overwrite behavior described below.
+
+```sh
+python3 scripts/zsh_agent_shell.py install
+python3 scripts/zsh_agent_shell.py install --apply
+python3 scripts/zsh_agent_shell.py check
+```
+
+The installer copies a marked block to the end of `~/.zshrc`, the file Claude Code reads when
+it snapshots the shell (it ignores `$ZDOTDIR`; observed with 2.1.358). The block keeps
+working when the versioned plugin cache changes. Run `install` again to preview an update.
+Both `install` and `remove` only show a diff by default. With `--apply`, each change creates
+a timestamped backup beside the real file and preserves symlinks and file permissions.
+
+Only non-interactive shells with a nonempty `CLAUDECODE` use these settings. Claude Code
+snapshots a non-interactive login shell (observed with 2.1.358). An interactive terminal that
+inherited `CLAUDECODE`, for example from a tmux server started by Claude Code, is unchanged.
+
+- `setopt no_nomatch` passes unmatched patterns literally to programs. This lets grep
+  receive `--include=*.tf`. Matching globs still expand, so keep quoting patterns intended
+  for a program. **If only `*.log` matches, `rm *.tmp *.log` now deletes the matching logs**
+  and can report an error for the literal `*.tmp`. Previously zsh skipped the entire command.
+  With no matches, `for f in *.x` runs once with the literal value `*.x`.
+- **`cp` and `mv` can overwrite files without asking.** The block removes the entire alias
+  if it runs `cp`/`mv` (or `gcp`/`gmv`) with `-i`, a group such as `-iv`, or `--interactive`.
+  Other aliases, including `rm` and `cp='rsync -ai'`, stay in place. The separate noclobber setting below is unchanged.
+
+`check` sources `~/.zshrc` in a `CLAUDECODE=1 zsh -lc` shell, then runs `cp` and `mv` over
+existing files in a temporary directory with no input, and reads the nomatch option. A shell
+function or an alias chain that still prompts therefore fails the check, although the block
+only removes direct aliases. Exit 0 means the current block is installed and effective. Exit 1
+means it is missing, edited, outdated or ineffective. Exit 2 means verification failed, for
+example because the markers are broken, the file is unreadable, or zsh is missing or timed out.
+
+`install` and `remove` refuse to touch a block whose content differs from what was installed.
+Move your own lines outside the markers, delete the whole block by hand, and run again.
+
+Limits:
+
+- A function or alias chain that adds `-i` is reported by `check`, not fixed.
+- A file converted to CRLF after installation counts as edited or broken; fix it by hand.
+- Writing replaces the file: hard links are split, extended attributes are lost, and a
+  read-only `~/.zshrc` is still rewritten (its mode is kept).
+- The concurrent-edit check leaves a very short window between the re-read and the rename.
+- A missing `~/.zshrc` is not created. An rc that returns early for non-interactive shells
+  never reaches the block; `check` then exits 1.
+- If `~/.zshrc` is a symlink into a dotfiles repository, the backup lands there too. Do not
+  commit it.
+- If you add lines after the block, `install` moves the block back to the end.
+
+To disable the settings, preview with `python3 scripts/zsh_agent_shell.py remove`, then run
+`python3 scripts/zsh_agent_shell.py remove --apply`. **Start a new Claude Code session after
+installing, updating or removing the block.** Existing sessions keep their shell snapshot.
+
 ### Prevent noclobber failures in Claude Code shells
 
 To let Claude Code overwrite existing files with `>`, add this line at the **end of `~/.zshrc`**,

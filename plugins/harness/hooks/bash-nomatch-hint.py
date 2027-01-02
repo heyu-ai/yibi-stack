@@ -59,12 +59,16 @@ file exists 另受 C 函式庫的訊息翻譯影響：Linux 使用翻譯的 loca
 
 import json
 import re
+import shlex
 import sys
+from pathlib import Path
 
 # 只認行首的 `(eval):N:`，也就是 Bash tool 的 eval 會印的前綴；`zsh -c` 與 script 檔的前綴不同。
 # 印出來的舊紀錄若整行相同也會符合，是接受的誤報
 _NOMATCH = re.compile(r"^\(eval\):\d+: no matches found:", re.MULTILINE)
 
+_PLUGIN = Path(__file__).resolve().parents[1]
+_INSTALLER = shlex.quote(str(_PLUGIN / "scripts" / "zsh_agent_shell.py"))
 _HINT = (
     "The output has a line starting with `(eval):N: no matches found:`. Compare that line with "
     "your command. If your command caused it, zsh did not run the command that contains the "
@@ -73,6 +77,12 @@ _HINT = (
     "quote it, for example --include='*.py', and rerun. If the glob is a path, the file may "
     "still exist: quote a path whose real name contains `[ ]`, `( )` or other glob characters, "
     "and note that `*` skips dotfiles."
+    " To turn off nomatch at the source, tell the user they can run "
+    f"`python3 {_INSTALLER} install` (dry run, add `--apply` to write). "
+    "This affects only Claude Code shells. It also removes the `cp` and `mv` aliases if they "
+    "use `-i`, so they overwrite without asking. "
+    "Only sessions started after this change will pick it up. "
+    "Do not run it with `--apply` or edit the user's shell configuration unless they ask you to."
 )
 
 _NOCLOBBER_HINT = (

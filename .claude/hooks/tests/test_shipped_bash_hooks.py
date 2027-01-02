@@ -27,6 +27,7 @@ noclobber 預防設定（2027-01-01，逐項修改後還原）：刪除設定那
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -292,13 +293,15 @@ def _nomatch_reminder(event: str, body: dict[str, object]) -> str:
     return text
 
 
-_NOMATCH_HINT = "9cee0a18f41a3417"
+_INSTALLER = shlex.quote(str(_PLUGIN / "scripts" / "zsh_agent_shell.py"))
+_NOMATCH_HINT = "6bb0b26dde9cfad0"
 _NOCLOBBER_HINT = "004fd3d825764410"
 _NOCLOBBER_PREFIX = "6fba2f2becfa6db2"
 _NOCLOBBER_SETTING = 'if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi'
 
 
 def _digest(text: str) -> str:
+    text = text.replace(_INSTALLER, "<installer>")
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -345,6 +348,12 @@ def test_nomatch_reminder_text() -> None:
         "later commands in the same call may not have run",
         "quote it, for example --include='*.py', and rerun",
         "If the glob is a path, the file may still exist",
+        "To turn off nomatch at the source, tell the user",
+        f"`python3 {_INSTALLER} install` (dry run, add `--apply` to write)",
+        "This affects only Claude Code shells",
+        "removes the `cp` and `mv` aliases if they use `-i`, so they overwrite without asking",
+        "Only sessions started after this change will pick it up",
+        "Do not run it with `--apply` or edit the user's shell configuration unless they ask you to",
     ):
         assert fact in text
     # 片段都在，整段意思仍可能相反；改寫提醒後要重讀全文，再更新這個值
@@ -447,7 +456,7 @@ def test_real_zsh_noclobber_keeps_old_content_and_gets_a_reminder(tmp_path: Path
         stderr=subprocess.STDOUT,
         text=True,
         timeout=10,
-        env={**os.environ, "LC_ALL": "C"},
+        env={**os.environ, "LC_ALL": "C", "HOME": str(tmp_path), "ZDOTDIR": str(tmp_path)},
     )
     assert result.returncode == 0
     assert not (tmp_path / "ran").exists()
@@ -461,7 +470,7 @@ def _run_zsh_rc(tmp_path: Path, content: str, claudecode: bool) -> subprocess.Co
     zsh = _require_zsh()
     rc = tmp_path / "test.zshrc"
     rc.write_text(content, encoding="utf-8")
-    env = {**os.environ, "LC_ALL": "C"}
+    env = {**os.environ, "LC_ALL": "C", "HOME": str(tmp_path), "ZDOTDIR": str(tmp_path)}
     env.pop("CLAUDECODE", None)
     if claudecode:
         env["CLAUDECODE"] = "1"

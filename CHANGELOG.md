@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- harness plugin 新增 `scripts/zsh_agent_shell.py`，可預覽、安裝、檢查或移除 Claude Code 專用的 zsh 設定。安裝與移除要加上 `--apply` 才會備份並寫入。新開的工作階段會把沒有符合檔案的萬用字元原樣傳給程式，並移除帶有互動旗標的 `cp`、`mv` 別名，覆寫時不再詢問。`no matches found` 提醒也會列出預覽指令。
 - dev-cycle 在 Claude Code 執行 `gh pr merge` 或 REST 合併指令前，會比對最新可信的審查紀錄與 PR 目前的版本。若有尚未審查的程式碼（含合併提交裡自行加入的內容）、審查未完成、同一指令先推送再合併、`--auto`，或檢查失敗，會先請使用者確認。查無審查紀錄時只提醒。
 - `pr-cycle-deep` 與 `mob-code-review-only` 準備 diff 時，會列出內容看不到的二進位檔並提醒附上原始碼；沒看到內容的 LGTM 不採計。圖片、影音、字型、PDF 與刪除的檔案不提醒。
 - 新增 `scripts/lint_hook_stdin_text.py`：檢查 hook 有沒有用文字模式讀 stdin，先只警告。
