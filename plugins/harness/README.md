@@ -47,6 +47,61 @@ claude plugin install harness@yibi-stack
 | `set -e` PreToolUse hook | Reminds, without blocking, that `set -e` typed directly in a Bash command has no effect: the Bash tool runs `eval '...' && ...`, where zsh and bash 5 ignore errexit |
 | zsh skipped-command PostToolUse and PostToolUseFailure hook | Reminds, after a Bash call, that zsh did not run a command, in two cases. A line starting with `(eval):N: no matches found:` means a glob matched no file, so empty output does not mean zero results. A line starting with `(eval):N: file exists:` means noclobber refused a `>` redirect, so the file still has its old content. The reminder also explains how to disable noclobber only in Claude Code shells |
 
+## piped-push gate（opt-in，會擋指令）
+
+`hooks/block-piped-push-gate.py` 是 PreToolUse(Bash) hook：gate 失敗時 `git push`／`git commit`
+仍會執行的指令，以 exit 2 擋下。它**沒有註冊在 `hooks/hooks.json`**，安裝 plugin 不會啟用。
+
+| gate | 擋什麼 |
+|------|--------|
+| `preflight-pr-push.sh` | 接管線，或用 `;`、換行、`\|\|`、`&` 丟掉 exit status 之後 push／commit |
+| `make ci`、`pre-commit run` | 只擋「接了管線、又用 `&&` 或 `if` 串 push／commit」 |
+
+放行：別段指令的管線、引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`、`if gate; then`、
+`$?`／`PIPESTATUS` 仍帶著 gate 結果時讀它。解析失敗一律放行。
+
+限制：不追變數裡的指令（`bash "$GATE"`）、function 內容、餵給 shell 的 heredoc、`eval`，`case`
+區塊整段略過，迴圈 body 只模擬一次。`make ci | tee log && grep -q passed log && git push` 這種改用文字判斷的寫法會被擋。
+
+### 安裝到 `~/.claude`
+
+在 yibi-stack 的 checkout 裡執行。已經有同名檔案時，第二行會留下備份。
+
+```bash
+mkdir -p ~/.claude/hooks
+cp -p ~/.claude/hooks/block-piped-push-gate.py ~/.claude/hooks/block-piped-push-gate.py.bak
+cp plugins/harness/hooks/block-piped-push-gate.py ~/.claude/hooks/
+```
+
+再確認 `~/.claude/settings.json` 有下面這筆（已經有指向同一檔名的項目就不用加）：
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$HOME/.claude/hooks/block-piped-push-gate.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+安裝的是副本，之後 repo 更新要重新複製。
+
+### 停用
+
+- 暫時停用：`settings.json` 的 `env` 加 `"YIBI_PIPED_PUSH_GATE": "off"`。寫在指令前面的賦值無效，
+  因為 hook 不會繼承它。
+- 移除：刪掉 `settings.json` 的那筆項目與 `~/.claude/hooks/block-piped-push-gate.py`。
+
 ## Use cases
 
 - Run `harness-eval` for an 11-dimension readiness assessment, then use
