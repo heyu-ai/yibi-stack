@@ -40,8 +40,8 @@ SOFT_DENY_MARKER = b"soft-denying tool confirmation"
 # 只是多花兩次呼叫，賭模型這次會遵守 guard。回這個碼時 helper 一定已經呼叫 agy 兩次。
 ADMIN_POLICY_EXIT = 3
 # --list-models 專用的退出碼，讓 detect_voices.py 不必從文字猜是誰失敗。agy 自己的非零退出碼
-# 一律換成前者；後者優先於其他結果。其餘非零代表 agy 沒跑完（沙箱不可用、私有 HOME 建不起來、
-# 逾時、訊號）。
+# 換成前者（124 與 128 以上除外：和逾時、訊號分不開，原樣回報）；後者優先於其他結果。其餘非零
+# 代表 agy 沒有跑完（沙箱不可用、私有 HOME 建不起來、逾時、訊號）。
 LIST_AGY_FAILED_EXIT = 10
 CLEANUP_FAILED_EXIT = 11
 # 重跑預算額外扣掉的安全邊際（秒）。wrapper 的 AGY_ELAPSED 從啟動 helper 之前開始算，涵蓋
@@ -599,8 +599,11 @@ def main() -> int:
             if root is not None:
                 cleanup_workspace(root)
         except (OSError, NotImplementedError) as exc:
-            # detect_voices.py 從 stderr 最後一行取出這個路徑；改措辭要一起改。
-            print(f"[FAIL] 無法清除隔離工作目錄 {root}；仍有暫存狀態需處理：{exc}", file=sys.stderr)
+            # detect_voices.py 從 stderr 最後一行取出這個路徑；改措辭要一起改。先換行：agy 的輸出
+            # 可能沒有換行，接在同一行就分不出哪一段是 agy 的內容。
+            print(
+                f"\n[FAIL] 無法清除隔離工作目錄 {root}；仍有暫存狀態需處理：{exc}", file=sys.stderr
+            )
             raise SystemExit(CLEANUP_FAILED_EXIT if args.list_models else 1) from exc
         finally:
             for sig, handler in old_handlers.items():

@@ -498,16 +498,21 @@ class TestIsolatedAuth:
         assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: UNKNOWN"]
         assert "[WARN]" in capsys.readouterr().err
 
-    def test_dv_dt_063_api_key_auth_skips_isolated_login_check(
+    def test_dv_dt_063_api_key_does_not_skip_the_isolated_check(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """DV-DT-063: KEY_SET 靠環境變數（會帶進隔離環境），不以登入檢查否決。"""
-        called = tmp_path / "called"
-        self._helper(tmp_path, monkeypatch, f"open({str(called)!r}, 'w')")
+        """DV-DT-063: 只設 API key 也要查隔離環境。
+
+        agy 1.6.7 沒有登入時不使用 GEMINI_API_KEY／GOOGLE_API_KEY（實測），不能當成免檢查的理由。
+        """
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            f"import sys; print('Error: Please sign in'); sys.exit({LIST_AGY_FAILED_EXIT})",
+        )
         env = {**_agy_printing(tmp_path, _MODELS), "GEMINI_API_KEY": "k"}
         lines = dv.detect(env, tmp_path, auth_only=True)
-        assert lines[1:] == ["GEMINI_AUTH: KEY_SET", "GEMINI_MODEL: AVAILABLE"]
-        assert not called.exists()
+        assert lines[1:] == ["GEMINI_AUTH: ISOLATION_NO_LOGIN", "GEMINI_MODEL: NOT_CHECKED"]
 
     def test_dv_dt_064_isolated_list_without_pinned_model_is_missing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
@@ -526,7 +531,7 @@ class TestIsolatedAuth:
             (1, "", "UNKNOWN"),
             (0, "gemini-4-hydrogen-high\tG", "MISSING"),
             (LIST_AGY_FAILED_EXIT, "Error: Please sign in", "NOT_CHECKED"),
-            (CLEANUP_FAILED_EXIT, "[FAIL] 無法清除隔離工作目錄 /tmp/agy-review-x；原因", "UNKNOWN"),
+            (CLEANUP_FAILED_EXIT, "", "UNKNOWN"),
         ],
     )
     def test_dv_dt_065_never_repeats_agy_output(
@@ -679,15 +684,21 @@ class TestIsolatedAuth:
         capsys: pytest.CaptureFixture[str],
         times_out: bool,
     ) -> None:
-        """DV-DT-071: helper 回報刪不掉私有 HOME → 正常與逾時兩條路徑都要說明殘留在哪裡。"""
+        """DV-DT-071: helper 回報刪不掉私有 HOME → 正常與逾時兩條路徑都要說明殘留在哪裡。
+
+        路徑含空白與訊息用的分隔符號「；」時也要完整，否則會叫人刪錯目錄。同時要說明登入檢查
+        沒有結論，不能只叫人刪檔。
+        """
+        leftover = tmp_path / "x；y z" / "agy-review-ab12"
+        leftover.mkdir(parents=True)
+        message = f"[FAIL] 無法清除隔離工作目錄 {leftover}；仍有暫存狀態需處理：原因"
         wait = "signal.signal(signal.SIGTERM, stop)\ntime.sleep(30)\n" if times_out else "stop()\n"
         self._helper(
             tmp_path,
             monkeypatch,
             "import signal, sys, time\n"
             "def stop(*_):\n"
-            "    print('agy noise', file=sys.stderr)\n"
-            "    print('[FAIL] 無法清除隔離工作目錄 /t p/agy-rev-1；原因', file=sys.stderr)\n"
+            f"    print('agy noise', {message!r}, sep='\\n', file=sys.stderr)\n"
             f"    sys.exit({CLEANUP_FAILED_EXIT})\n" + wait,
         )
         monkeypatch.setattr(dv, "ISOLATION_TIMEOUT_SECS", 2.0)
@@ -695,48 +706,158 @@ class TestIsolatedAuth:
         lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
         assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: UNKNOWN"]
         err = capsys.readouterr().err
-        assert "/t p/agy-rev-1" in err and "登入檔副本" in err
+        assert f"{leftover}\n" in err and "登入檔副本" in err
+        assert "R1 可能失敗" in err
         assert "agy noise" not in err
 
+    @pytest.mark.parametrize("code", [0, 1])
+    @pytest.mark.parametrize("redirect", ["", " >&2"])
+    @pytest.mark.parametrize("auth", ["onboarded", "key", "both"])
     def test_dv_dt_072_signed_out_everywhere_is_not_authed(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        code: int,
+        redirect: str,
+        auth: str,
     ) -> None:
         """DV-DT-072: onboardingComplete 登出後仍是 true；一般環境就要求登入 → NOT_AUTHED。
 
-        這時重新登入有效，不可回 ISOLATION_NO_LOGIN，也不必再跑隔離檢查。
+        這時重新登入有效，不可回 ISOLATION_NO_LOGIN，也不必再跑隔離檢查。設了 API key 也一樣：
+        agy 自己說要登入，就代表它沒有用那把 key。
         """
         called = tmp_path / "called"
         self._helper(tmp_path, monkeypatch, f"open({str(called)!r}, 'w')")
-        _write_onboarding(tmp_path, {"onboardingComplete": True})
-        body = "echo 'Error: Please sign in to view available models.' >&2; exit 1"
-        env = _fake_agy(tmp_path, body)
+        secret = "sk-SECRET-VALUE-456"
+        env = _fake_agy(
+            tmp_path,
+            f"echo 'Get https://x.invalid?key={secret}'{redirect}\n"
+            f"echo 'Error: Please sign in to view available models.'{redirect}\nexit {code}",
+        )
+        if auth != "key":
+            _write_onboarding(tmp_path, {"onboardingComplete": True})
+        if auth != "onboarded":
+            env["GEMINI_API_KEY"] = secret
         lines = dv.detect(env, tmp_path, auth_only=True)
         assert lines[1:] == ["GEMINI_AUTH: NOT_AUTHED", "GEMINI_MODEL: NOT_CHECKED"]
-        assert "登入" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "登入" in err and secret not in err
         assert not called.exists()
-        # 有 API key 時不靠登入：維持查不出結論，不可否決
-        assert dv.gemini_model(env, "KEY_SET") == "UNKNOWN"
+
+    def test_dv_dt_073_isolated_success_does_not_upgrade_an_inconclusive_normal_query(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """DV-DT-073: 一般環境查不出結論時仍要查隔離環境；隔離環境正常時維持 UNKNOWN。"""
+        self._helper(tmp_path, monkeypatch, r"print('gemini-4-neon-high\tG')")
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        lines = dv.detect(_fake_agy(tmp_path, "exit 1"), tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: UNKNOWN"]
+
+    @pytest.mark.parametrize("normal_ok", [True, False])
+    def test_dv_dt_074_isolated_sign_in_only_claims_what_was_checked(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        normal_ok: bool,
+    ) -> None:
+        """DV-DT-074: 一般環境沒查出結論時，不可說「一般環境沒有要求登入」或「重新登入沒用」。
+
+        兩種情況都要停下來（R1 一定讀不到登入），但沒查出結論時可能是完全登出，要先查清楚。
+        """
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            f"import sys; print('Error: Please sign in'); sys.exit({LIST_AGY_FAILED_EXIT})",
+        )
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        env = _agy_printing(tmp_path, _MODELS) if normal_ok else _fake_agy(tmp_path, "exit 1")
+        lines = dv.detect(env, tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ISOLATION_NO_LOGIN", "GEMINI_MODEL: NOT_CHECKED"]
+        err = capsys.readouterr().err
+        assert ("重新登入多半無效" in err) is normal_ok
+        assert ("請先執行 `agy models`" in err) is not normal_ok
+        assert "private_home()" in err
 
     @pytest.mark.parametrize(
-        ("helper", "expected"),
+        "last",
         [
-            (
-                f"import sys; print('Error: Please sign in'); sys.exit({LIST_AGY_FAILED_EXIT})",
-                ["GEMINI_AUTH: ISOLATION_NO_LOGIN", "GEMINI_MODEL: NOT_CHECKED"],
-            ),
-            (
-                r"print('gemini-4-neon-high\tG')",
-                ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: UNKNOWN"],
-            ),
+            # agy 的輸出沒有換行，和 helper 的訊息接在同一行，還剛好含有同一句話
+            "無法清除隔離工作目錄 {secret}；[FAIL] 無法清除隔離工作目錄 /x；仍有暫存狀態需處理：e",
+            "{secret}",
+            # 格式完全符合，但那個目錄不存在：不是 helper 說的殘留
+            "[FAIL] 無法清除隔離工作目錄 /nowhere/agy-review-{secret}；仍有暫存狀態需處理：e",
         ],
     )
-    def test_dv_dt_073_inconclusive_normal_query_still_checks_isolation(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, helper: str, expected: list[str]
+    def test_dv_dt_075_leftover_warning_never_repeats_agy_output(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        last: str,
     ) -> None:
-        """DV-DT-073: 一般環境查不出結論時仍要查隔離環境，不可默默略過。"""
-        self._helper(tmp_path, monkeypatch, helper)
+        """DV-DT-075: 只有格式完全符合、且真的存在的目錄才印出來；其他一律用固定說明。"""
+        secret = "sk-SECRET-VALUE-456"
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            f"import sys; print({last.format(secret=secret)!r}, file=sys.stderr)\n"
+            f"sys.exit({CLEANUP_FAILED_EXIT})\n",
+        )
         _write_onboarding(tmp_path, {"onboardingComplete": True})
-        assert dv.detect(_fake_agy(tmp_path, "exit 1"), tmp_path, auth_only=True)[1:] == expected
+        dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        err = capsys.readouterr().err
+        assert secret not in err
+        assert "agy-review-*/scratch/home" in err and "/tmp" in err
+
+    def test_dv_dt_076_cleanup_failure_does_not_hide_a_missing_login(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-076: 刪不掉副本、而且 agy 要求登入：兩件事都要回報，不可只叫人刪檔。"""
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            "import sys\nprint('Error: Please sign in', '[FAIL] x', sep='\\n', file=sys.stderr)\n"
+            f"sys.exit({CLEANUP_FAILED_EXIT})\n",
+        )
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ISOLATION_NO_LOGIN", "GEMINI_MODEL: NOT_CHECKED"]
+        assert "登入檔副本" in capsys.readouterr().err
+
+    def test_dv_dt_077_normal_missing_model_stays_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """DV-DT-077: 一般環境就沒有釘選的模型 → 維持 MISSING（要停），不被隔離檢查改成 UNKNOWN。"""
+        self._helper(tmp_path, monkeypatch, "raise SystemExit(1)")
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        env = _agy_printing(tmp_path, "gemini-4-hydrogen-high\tGemini Hydrogen (High)\n")
+        lines = dv.detect(env, tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: MISSING"]
+
+    def test_dv_dt_078_ctrl_c_during_grace_still_kills_and_warns(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-078: 寬限期間再按一次 Ctrl-C：終止 helper、說明殘留，而且不吞掉中斷。"""
+        calls: list[str] = []
+
+        class Interrupted:
+            returncode = None
+
+            def terminate(self) -> None:
+                calls.append("terminate")
+
+            def kill(self) -> None:
+                calls.append("kill")
+
+            def communicate(self, timeout: float) -> tuple[str, str]:
+                raise KeyboardInterrupt
+
+        with pytest.raises(KeyboardInterrupt):
+            dv._stop_helper(Interrupted())
+        assert calls == ["terminate", "kill"]
+        assert "agy-review-*/scratch/home" in capsys.readouterr().err
 
 
 # --------------------------------------------------------------------------- #
@@ -821,6 +942,8 @@ class TestCli:
         self, tmp_path: Path, body: str, expected: str, args: tuple[str, ...]
     ) -> None:
         """DV-DT-039: 完整模式與 --auth-only 都回報實際模型狀態，且一律 exit 0。"""
+        if expected == "AVAILABLE":
+            require_isolation()  # AVAILABLE 代表隔離環境也確認過，需要真的沙箱
         path = _fake_agy(tmp_path, body)["PATH"]
         result = _run(tmp_path, path, *args, extra_env={"GEMINI_API_KEY": "k"})
         assert result.returncode == 0, result.stderr

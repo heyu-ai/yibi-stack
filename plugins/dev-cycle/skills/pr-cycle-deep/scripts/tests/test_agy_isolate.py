@@ -793,7 +793,9 @@ def test_private_home_carries_unified_login_marker(
     assert not marker.is_symlink()
 
 
-def run_list_models(tmp_path: Path, agy: str, **extra: str) -> subprocess.CompletedProcess[str]:
+def run_list_models(
+    tmp_path: Path, agy: str, timeout_secs: str = "20", **extra: str
+) -> subprocess.CompletedProcess[str]:
     """以假的 HOME 與假的 agy 執行真的 `agy_isolate.py --list-models`。"""
     home = tmp_path / "home"
     (home / ".gemini").mkdir(parents=True, exist_ok=True)
@@ -803,7 +805,7 @@ def run_list_models(tmp_path: Path, agy: str, **extra: str) -> subprocess.Comple
     (bin_dir / "agy").chmod(0o755)
     (tmp_path / "tmp").mkdir()
     return subprocess.run(  # nosec B603
-        [sys.executable, str(HELPER), "--list-models", "--timeout-secs", "20"],
+        [sys.executable, str(HELPER), "--list-models", "--timeout-secs", timeout_secs],
         env={
             **os.environ,
             "HOME": str(home),
@@ -839,10 +841,20 @@ def test_list_models_runs_inside_review_isolation(tmp_path: Path, logged_in: boo
 
 @pytest.mark.parametrize("native", [1, 3, CLEANUP_FAILED_EXIT])
 def test_list_models_maps_native_agy_exit_codes(tmp_path: Path, native: int) -> None:
-    """agy 自己的非零退出碼一律換成 LIST_AGY_FAILED_EXIT，不會被當成清除失敗或隔離失敗。"""
+    """agy 自己的非零退出碼換成 LIST_AGY_FAILED_EXIT，不會被當成清除失敗或隔離失敗。"""
     require_isolation()
     result = run_list_models(tmp_path, f"#!/bin/sh\nexit {native}\n")
     assert result.returncode == LIST_AGY_FAILED_EXIT, result.stderr
+
+
+def test_list_models_timeout_is_not_an_agy_failure(tmp_path: Path) -> None:
+    """agy 印了登入提示後卡住：逾時原樣回報 124，不可說成「agy 跑完並要求登入」。"""
+    require_isolation()
+    agy = "#!/bin/sh\necho 'Error: Please sign in'\nsleep 30\n"
+    result = run_list_models(tmp_path, agy, timeout_secs="2")
+    assert result.returncode == 124, result.stderr
+    assert "Please sign in" in result.stdout
+    assert not list((tmp_path / "tmp").iterdir())
 
 
 def test_list_models_setup_failure_is_not_an_agy_failure(tmp_path: Path) -> None:
@@ -859,7 +871,10 @@ def test_list_models_setup_failure_is_not_an_agy_failure(tmp_path: Path) -> None
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="immutable-file regression uses macOS flags")
 def test_list_models_cleanup_failure_has_its_own_exit_code(tmp_path: Path) -> None:
-    """登入檔副本刪不掉：即使 agy 成功也要用專用退出碼，最後一行說明殘留路徑。"""
+    """登入檔副本刪不掉：即使 agy 成功也要用專用退出碼，最後一行說明殘留路徑。
+
+    agy 的 stderr 沒有換行時，helper 的訊息仍要自成一行，讀取端才不會把 agy 的內容當成路徑。
+    """
     require_isolation()
     (tmp_path / "home/.gemini").mkdir(parents=True)
     (tmp_path / "home/.gemini/oauth_creds.json").write_text("fake-auth")
@@ -867,12 +882,14 @@ def test_list_models_cleanup_failure_has_its_own_exit_code(tmp_path: Path) -> No
         result = run_list_models(
             tmp_path,
             '#!/bin/sh\nchflags uchg "$HOME/.gemini/oauth_creds.json"\n'
-            "printf 'gemini-4-neon-high\\tG\\n'\n",
+            "printf 'gemini-4-neon-high\\tG\\n'\n"
+            "printf '無法清除隔離工作目錄 sk-SECRET；' >&2\n",
         )
         leftovers = list((tmp_path / "tmp").glob("agy-review-*"))
         assert len(leftovers) == 1
         assert result.returncode == CLEANUP_FAILED_EXIT
-        assert f"無法清除隔離工作目錄 {leftovers[0].resolve()}；" in result.stderr.splitlines()[-1]
+        expected = f"[FAIL] 無法清除隔離工作目錄 {leftovers[0].resolve()}；仍有暫存狀態需處理："
+        assert result.stderr.splitlines()[-1].startswith(expected)
     finally:
         for leftover in (tmp_path / "tmp").glob("agy-review-*"):
             os.chflags(leftover / "scratch/home/.gemini/oauth_creds.json", 0)
@@ -903,6 +920,9 @@ def test_temp_parent_never_lands_in_a_checkout(
     monkeypatch.setattr(tempfile, "tempdir", str(outside))
     assert writable_temp_parent([]) == outside.resolve()
     assert writable_temp_parent([outside.resolve()]) == Path("/tmp").resolve()
+    # 連 /tmp 都不安全時必須拒絕，不可硬把登入檔副本放進去
+    with pytest.raises(ValueError, match="set TMPDIR outside it"):
+        writable_temp_parent([outside.resolve(), Path("/tmp").resolve()])
 
 
 def test_list_models_keeps_login_copy_out_of_the_checkout(tmp_path: Path) -> None:

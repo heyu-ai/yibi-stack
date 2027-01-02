@@ -120,12 +120,13 @@ It prints six lines, always in this order, and exits 0 whatever the detection re
 | `CODEX:` | `BINARY_OK` / `NOT_FOUND` | `codex` on `PATH` |
 | `CODEX_AUTH:` | `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `FILE_EXISTS` / `NOT_AUTHED` | `CODEX_API_KEY` or `OPENAI_API_KEY`, else non-empty `~/.codex/auth.json` |
 | `GEMINI:` | `BINARY_OK` / `NOT_FOUND` | `agy` on `PATH` (the `GEMINI` prefix is kept for the cache's `GEMINI_OK` key) |
-| `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `ISOLATION_NO_LOGIN` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY`. `ISOLATION_NO_LOGIN` = onboarded, but agy asks for sign-in only inside R1's isolation; `NOT_AUTHED` also covers onboarded but signed out (plain `agy models` asks for sign-in) |
-| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models` (`ONBOARDED`: also inside R1's isolation); `UNKNOWN` = either query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
+| `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `ISOLATION_NO_LOGIN` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY`. `ISOLATION_NO_LOGIN` = agy asks for sign-in inside R1's isolation, but not in the normal environment; `NOT_AUTHED` also whenever plain `agy models` asks for sign-in (signed out, or only an API key set) |
+| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models`, also inside R1's isolation; `UNKNOWN` = either query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
 | `GEMINI_ALLOW_LIST:` | `OK` / `MISSING` | all 3 agy script paths are allow-listed in `~/.claude/settings.json` |
 
 A `[WARN]` on stderr means `~/.codex/auth.json`, agy `onboarding.json` or `settings.json` could not be checked,
-read or parsed, or has the wrong shape (treated as absent), or the pinned model or isolated login is missing or unconfirmed — relay the `[WARN]` text to the user. It never prints a key's value.
+read or parsed, or has the wrong shape (treated as absent), or the pinned model or isolated login is missing or unconfirmed,
+or a login copy could not be deleted — relay the `[WARN]` text to the user. It never prints a key's value.
 **Script failure (Step 0a and 0b)**: any non-zero exit (2 = bad argument, or python could not find the script),
 or a line count other than 6 (3 with `--auth-only`), is `[FAIL]` — stop and show stderr verbatim.
 stderr containing `can't open file`, or a wrong line count with exit 0, means the installed copy is missing or
@@ -147,6 +148,7 @@ silently count it as one fewer voice (the user would then assume it is uninstall
 **stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (it adds 0 below); never switch models.
 `GEMINI_AUTH: ISOLATION_NO_LOGIN` → also **stop**, but never ask for re-login (agy does not ask for sign-in outside the isolation):
 the user picks fixing the file list in `agy_isolate.py` `private_home()`, or no Gemini this run (it adds 0 below).
+If its `[WARN]` says the normal environment was inconclusive, the user runs `agy models` first: agy may be signed out everywhere.
 
 | Available external reviewers | Action |
 | ---: | --- |
@@ -161,7 +163,7 @@ Detection results:
 - Claude  ✓ (pr-review-toolkit; if that plugin is not installed → /code-review fallback)
 - Codex   ✓ / ✗ / ✗ (auth failed; run codex login then re-run Step 0)
 - Gemini (agy) ✓ / ✗ / ✗ (auth failed: ONBOARDED or KEY_SET either works;
-                run agy to complete browser OAuth (onboardingComplete → true), or set GEMINI_API_KEY env var;
+                run agy to complete browser OAuth (onboardingComplete → true); an API key does not replace the login;
                 ISOLATION_NO_LOGIN: do not log in again; fix private_home() or skip Gemini this run)
 - Gemini model: AVAILABLE / MISSING / UNKNOWN / NOT_CHECKED
 - Allow list: OK / MISSING (MISSING only adds a prompt per agy call; fix: make patch-agy-allow-list)
@@ -2088,10 +2090,10 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Want to force full re-detection (new voice configured, cache predates it) | Delete `~/.claude/mob-detection-cache` and re-run — Step 0a falls through to full Step 0b detection |
 | Step 0 zero available (all NOT_FOUND or auth failed) | This skill terminates; run `/pr-review-cycle` instead (Claude-only is sufficient) |
 | Step 0 detects `KEY_WHITESPACE_PREFIX` | Key has a leading space (e.g. copied from terminal); run `export CODEX_API_KEY="${CODEX_API_KEY# }"` or the corresponding key name to strip leading space, then re-run Step 0 |
-| `GEMINI_AUTH: NOT_AUTHED` (agy not configured, or signed out) | Run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true; or `export GEMINI_API_KEY=...` |
-| `GEMINI_AUTH: ISOLATION_NO_LOGIN` | agy asks for sign-in only inside R1's private HOME, so logging in again will not help. agy probably added a login file: add it to the list in `agy_isolate.py` `private_home()` (issue #754), or skip Gemini this run |
+| `GEMINI_AUTH: NOT_AUTHED` (agy not configured, or signed out) | Run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true. Setting `GEMINI_API_KEY` / `GOOGLE_API_KEY` does not help: without a login, agy 1.6.7 does not use them (probed 2027-01-02) |
+| `GEMINI_AUTH: ISOLATION_NO_LOGIN` | If the `[WARN]` says the normal environment was inconclusive, run `agy models` first and log in if it asks. Otherwise agy asks for sign-in only inside R1's private HOME, so logging in again will not help. agy probably added a login file: add it to the list in `agy_isolate.py` `private_home()` (issue #754), or skip Gemini this run |
 | Step 0 detects only one external voice (Codex or agy, not both) | Enter 2-voice mob (Claude + that voice); normal workflow |
-| Codex or agy detected but auth failed | Codex: `codex login`, or `export OPENAI_API_KEY=...`; agy: run `agy` to complete OAuth, or `export GEMINI_API_KEY=...` |
+| Codex or agy detected but auth failed | Codex: `codex login`, or `export OPENAI_API_KEY=...`; agy: run `agy` to complete OAuth |
 | `GEMINI_MODEL: MISSING` / `UNKNOWN` | Run `agy models` to see the cause. If the `[WARN]` names R1's isolation, that command shows nothing wrong: the user runs `python3 ~/.agents/skills/pr-cycle-deep/scripts/agy_isolate.py --list-models --timeout-secs 30` in their own terminal (the output may contain a key). `MISSING`: skip Gemini this run, or change the pin in all five places together: the three `agy-*.sh` scripts, `agy_isolate.py`, and `AGY_MODEL` in `detect_voices.py` (DV-DT-056 fails on drift). `UNKNOWN`: continue; R1 decides |
 | agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非逾時失敗的 R1／R2 診斷片段會移到 `.failed`，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
 | agy R1／R2 失敗，stderr 含 `no output produced` 字樣（agy 的確切措辭不固定）與 `終端 result 回答為空`，但 script 已帶 permission-bypass 旗標 | 查 `*.agy.log` 有沒有 `Enforcing ToolPermission = request-review (admin policy`：有的話代表 agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`），組織 policy 把 bypass 蓋回需人工核准。helper 會自動用無 shell 模式重跑一次；重跑後仍有工具被擋（shell，或讀取 workspace 以外的檔案）時回 exit 3，這次已呼叫 agy 兩次，直接標 unavailable。不要拿掉 `gcp.project` 來繞過組織 policy；要恢復 shell 探索請找該 GCP project 的管理員調整 terminal command 的 auto-execution policy。 |
