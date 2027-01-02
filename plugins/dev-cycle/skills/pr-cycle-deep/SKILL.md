@@ -1491,10 +1491,15 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/preflight-pr-push.sh "{{pr_number}}"
 
 `preflight-pr-push.sh` requires `git`, `gh` and `jq` on PATH. It is read-only: only live `OPEN`, the expected PR head, a matching local
 branch, and a local fast-forward pass. Exit `2` means `MERGED`/`CLOSED`; exit `3` means the
-branch/head moved or local history is not a fast-forward; exit `1` means invalid input,
+branch/head moved or local history is not a fast-forward; exit `5` means the checkpoint step cannot record the pushed HEAD; exit `1` means invalid input,
 unavailable tools/API, malformed metadata, or invalid local state. **Every nonzero blocks
 the push**; preserve local fix commits and report the reason. Never refresh the expected SHA
 blindly, force-push, or retry an unguarded push to bypass the gate.
+
+**Exit `5`（checkpoint 推送檢查）**：目前 worktree 的 `.pr-review/state.md`（沒有記錄本 PR head 時，改看其他 worktree 中 head 相同者）停在 `post-fix` 收不下新 HEAD 的步驟，推下去 checkpoint 就沒有合法出口。
+照 stderr 的「下一步」做（常見：mob 審過的 Step 8 先重做 Step 5 checkpoint；pass 2 的 Step 7 先 `human-review`），再重跑同一行指令。
+helper 要求本機停在 PR head：照抄 stderr 印出的 `git switch` 指令（已加引號，不要自己重組分支名）；未推送的 commit 留在分支上，不要 reset。
+pass 1 的 Step 1.5～1.7 推送不受限（之後重新 `start`）。只有人類決定放棄這份 checkpoint 時，才可用 `PR_CHECKPOINT_PUSH_GATE=0` 停用，agent 不得自行加。
 
 This applies to each existing-PR fix push, including CI fixes and conflict/base-update fixes.
 The initial branch publication in Step 1 has no PR yet and is outside this gate. A successful
