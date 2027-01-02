@@ -30,7 +30,7 @@ else
   fi
 fi
 
-for f in protect-push.sh parse_git_dir.py; do
+for f in protect-push.sh parse_git_dir.py push_pr_state.py; do
   if [ ! -f "$SKILL_DIR/$f" ]; then
     echo "[FAIL] $SKILL_DIR/$f 不存在 -- 請先在 yibi-stack 執行 make install-one SKILL=protect-push" >&2
     exit 1
@@ -47,9 +47,11 @@ fi
 mkdir -p "$REPO_ROOT/.claude/hooks"
 cp "$SKILL_DIR/protect-push.sh" "$HOOK_TARGET"
 cp "$SKILL_DIR/parse_git_dir.py" "$REPO_ROOT/.claude/hooks/parse_git_dir.py"
+cp "$SKILL_DIR/push_pr_state.py" "$REPO_ROOT/.claude/hooks/push_pr_state.py"
 chmod +x "$HOOK_TARGET"
 echo "[OK] hook 腳本已安裝：.claude/hooks/protect-push.sh"
 echo "[OK] 路徑解析器已安裝：.claude/hooks/parse_git_dir.py"
+echo "[OK] PR 狀態檢查已安裝：.claude/hooks/push_pr_state.py"
 
 # settings.json 不存在時先建立空骨架，統一走 merge 路徑
 # （hook JSON 只定義在 merge-settings.py 一處，避免雙源漂移）
@@ -71,4 +73,4 @@ if ! ( cd "$REPO_ROOT" && python3 "$SCRIPT_DIR/verify-install.py" ); then
   exit 1
 fi
 
-echo "[DONE] 安裝完成！下次 Claude 在此專案執行 git push 時將自動檢查 branch tracking。"
+echo "[DONE] 安裝完成！下次 Claude 在此專案執行 git push 時將自動檢查 branch tracking 與目標分支的 PR 狀態。"

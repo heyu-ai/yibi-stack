@@ -16,6 +16,11 @@ except (subprocess.CalledProcessError, FileNotFoundError):
 
 settings_path = Path(repo_root) / ".claude" / "settings.json"
 
+for name in ("protect-push.sh", "parse_git_dir.py", "push_pr_state.py"):
+    if not (Path(repo_root) / ".claude" / "hooks" / name).is_file():
+        print(f"[FAIL] .claude/hooks/{name} 不存在")
+        sys.exit(1)
+
 try:
     text = settings_path.read_text(encoding="utf-8")
 except FileNotFoundError:

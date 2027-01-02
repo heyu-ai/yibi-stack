@@ -10,6 +10,7 @@
 # 1. git -C <worktree-path> push ... — 解析 -C 路徑，檢查該 worktree 的 branch
 # 2. WT=... && git -C "$WT" push ... — 解析 shell variable 後同上
 # 3. git push (bare) — 檢查 CWD 的 branch tracking
+# 4. 推到 PR 已 merged/closed 的分支 — 見 push_pr_state.py
 #
 # 安裝方式：參考 skills/protect-push/SKILL.md
 
@@ -35,6 +36,22 @@ except (json.JSONDecodeError, ValueError, KeyError, TypeError, AttributeError):
     echo "protect-push: 警告：JSON 解析失敗，略過安全檢查" >&2
     exit 0
 }
+
+# PR 已 merged/closed 的分支（細節見 push_pr_state.py）。放在下面的快篩之前：它自己解析
+# cd、subshell 與任意全域選項。它的 stdout（檢查沒做時的 additionalContext）先存起來，只在最後
+# 放行時印出：exit 2 時 stdout 不會送達 model。
+PR_NOTICE=""
+trap 'rc=$?; if [ "$rc" -eq 0 ] && [ -n "$PR_NOTICE" ]; then printf "%s\n" "$PR_NOTICE"; fi; exit "$rc"' EXIT
+if [[ "$CMD" == *git*push* ]]; then
+    if [[ -f "$SCRIPT_DIR/push_pr_state.py" ]]; then
+        PR_STATE_EXIT=0
+        PR_NOTICE=$(python3 "$SCRIPT_DIR/push_pr_state.py" <<< "$STDIN_DATA") || PR_STATE_EXIT=$?
+        [ "$PR_STATE_EXIT" -eq 2 ] && exit 2
+    else
+        MISSING="[WARN] protect-push: push_pr_state.py is missing; PR state not checked. Re-run install-hook.sh."
+        PR_NOTICE="{\"systemMessage\": \"$MISSING\", \"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": \"$MISSING\"}}"
+    fi
+fi
 
 # 只攔截包含 git push 的指令
 [[ "$CMD" != *"git push"* && "$CMD" != *"git -C"*"push"* ]] && exit 0

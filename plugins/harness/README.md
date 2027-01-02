@@ -40,7 +40,7 @@ claude plugin install harness@yibi-stack
 | `harness-weekly-review` skill | 每週用執行期資料（hook-events 紀錄、transcript、CI failed step、rules 必載字元）量測 rule／hook／gate 的觸發率、錯誤率與耗時，產出可機械化的 rule、該退役或修正的 hook／gate，並與上週快照比對形成閉環；可選擇寫入 Mycelium 與 Hindsight。`weekly` 子命令可接本機 scheduler 每週無人值守量測 |
 | `bash-hygiene-audit` skill | 管理 hook audit log：啟用／停用記錄、查看攔截事件、統計違規比例與熱點 pattern |
 | `bash-anti-patterns` skill | Full methodology guide for AP1/AP2/AP3 detection and shell quoting hygiene |
-| `protect-push` skill | Git pre-push hook installer: blocks direct push to main/master from worktree branches |
+| `protect-push` skill | Git pre-push hook installer: blocks direct push to main/master from worktree branches, and pushes to a branch whose PR is already merged or closed |
 | `plugin-migration-check` skill | Detects installed yibi-stack packs that were renamed/merged/split/removed and prints the exact `claude plugin uninstall`/`install` commands to fix them; also notes skills removed from a still-installed pack (with the replacement) and dangling skill symlinks |
 | `plugin-cache-prune` skill | Scans `~/.claude/plugins/cache/` across all marketplaces for stale plugin version directories no longer referenced by `installed_plugins.json`, and removes them on request |
 | `fleet-usage-guard` skill | Estimates recent fleet-wide transcript cost in USD/hour, deduplicates repeated request rows, and broadcasts a reason-specific stop when the user-owned threshold is exceeded |

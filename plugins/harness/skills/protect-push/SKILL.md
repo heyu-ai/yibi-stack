@@ -29,6 +29,34 @@ The hook automatically checks branch tracking before Claude executes any `git pu
 - Checks the upstream using `git config branch.X.remote` + `.merge`
   (no dependency on `@{upstream}` syntax)
 - Blocks and displays a fix command if tracking points to `origin/main` or `origin/master`
+- Blocks a push whose destination branch has a MERGED or CLOSED PR and no open PR
+  (`push_pr_state.py`, needs an authenticated `gh`). It checks the **remote destination** branch
+  (`local:remote` checks `remote`) in the repo where the push runs (`cd`, subshells, `git -C`,
+  `env` / `nice` / `timeout` / `sudo` / `exec` and similar wrappers). It follows a branch switch made
+  earlier in the same `&&` chain, and queries the GitHub repo of the push destination (plus
+  `upstream` / `gh repo set-default` for fork workflows). `git -c push.*|branch.*|remote.*|url.*`
+  overrides are applied; `--config-env` and `GIT_CONFIG*` / `GIT_DIR` overrides are reported
+- Blocks a push that `push.default=upstream` would silently send to `main`/`master`,
+  including `cd <worktree> && git push`
+
+The PR state check skips `main`, `master`, `dev`, `develop`, the remote's default branch, and any
+branch named in `PROTECT_PUSH_LONG_LIVED_BRANCHES` (space or comma separated).
+When it cannot tell (no `gh`, offline, unresolvable path or refspec, a `cd` that may not have run,
+an unrecognized `git push` long option or wrapper, a branch switch joined by `;`, a destination that
+is not a GitHub repo) it allows the push and says so. The PR state check only adds
+blocks: the branch checks above behave as before, including judging the session directory
+(yibi-stack#677 is not fixed here).
+
+Not covered: `bash -c`, `$(git push)`, aliases and scripts that push (or switch branches); GitHub
+Enterprise hosts; a branch created from `origin/main` in the same command that then pushes with
+`push.default=upstream`; `--all` / `--mirror`;
+`remote.<name>.push` and `push.default=matching`; a merge that happens after the check.
+A branch name reused after its old PR was merged is blocked until the new PR is open.
+
+### Turning it off
+
+- One push: `PROTECT_PUSH_SKIP_PR_STATE=1 git push ...` (disables only the PR state check)
+- Whole session: set `PROTECT_PUSH_SKIP_PR_STATE=1` in the environment of Claude Code
 
 ## Execution Steps
 
@@ -84,4 +112,5 @@ settings-merge logic here):
 | `protect-push skill 未安裝` | Run `make install-one SKILL=protect-push` in the yibi-stack repo |
 | Hook blocked a legitimate push | Run `git branch --unset-upstream && git push -u origin HEAD` to create a dedicated remote branch |
 | settings.json format corrupted | Validate with `python3 -m json.tool .claude/settings.json` |
-| Want to remove the hook | Delete the hook object from settings.json and remove `.claude/hooks/protect-push.sh` |
+| PR state check blocked a push you want | Prefix the command with `PROTECT_PUSH_SKIP_PR_STATE=1` |
+| Want to remove the hook | Delete the hook object from settings.json and remove `protect-push.sh`, `parse_git_dir.py`, `push_pr_state.py` from `.claude/hooks/` |
