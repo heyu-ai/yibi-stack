@@ -408,6 +408,81 @@ class TestGeminiModel:
         assert pins == [dv.AGY_MODEL]
 
 
+class TestIsolatedAuth:
+    """#754：一般環境登入正常，不代表 R1 的私有 HOME 讀得到登入。"""
+
+    @staticmethod
+    def _helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+        helper = tmp_path / "helper.py"
+        helper.write_text(body, encoding="utf-8")
+        monkeypatch.setattr(dv, "ISOLATION_HELPER", helper)
+
+    @pytest.mark.parametrize("auth_only", [True, False])
+    def test_dv_dt_060_isolated_sign_in_failure_is_not_authed(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        auth_only: bool,
+    ) -> None:
+        """DV-DT-060: 一般環境可用、隔離環境要求登入 → NOT_AUTHED，warm path 也要抓到。"""
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            "import sys\nassert sys.argv[1] == '--list-models'\n"
+            "sys.exit('Error: Please sign in to view available models.')\n",
+        )
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=auth_only)
+        assert "GEMINI_AUTH: NOT_AUTHED" in lines
+        assert "GEMINI_MODEL: NOT_CHECKED" in lines
+        err = capsys.readouterr().err
+        assert "[WARN]" in err and "agy_isolate.py" in err
+
+    def test_dv_dt_061_isolated_success_is_silent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-061: 隔離環境也列得出模型 → 結果不變，不警告。"""
+        self._helper(tmp_path, monkeypatch, "print('gemini-4-neon-high\\tG')\n")
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: AVAILABLE"]
+        assert capsys.readouterr().err == ""
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "import sys; sys.exit('[FAIL] reviewer isolation: bwrap is required on Linux')",
+            "import time; time.sleep(5)",
+        ],
+    )
+    def test_dv_dt_062_inconclusive_isolation_keeps_voice_and_warns(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        body: str,
+    ) -> None:
+        """DV-DT-062: 沙箱不可用或逾時不是認證失敗 → 不丟掉 voice，但要 [WARN]。"""
+        self._helper(tmp_path, monkeypatch, body)
+        monkeypatch.setattr(dv, "ISOLATION_TIMEOUT_SECS", 1.0)
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: AVAILABLE"]
+        assert "[WARN]" in capsys.readouterr().err
+
+    def test_dv_dt_063_api_key_auth_skips_isolated_login_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """DV-DT-063: KEY_SET 靠環境變數（會帶進隔離環境），不以登入檢查否決。"""
+        called = tmp_path / "called"
+        self._helper(tmp_path, monkeypatch, f"open({str(called)!r}, 'w')")
+        env = {**_agy_printing(tmp_path, _MODELS), "GEMINI_API_KEY": "k"}
+        lines = dv.detect(env, tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: KEY_SET", "GEMINI_MODEL: AVAILABLE"]
+        assert not called.exists()
+
+
 # --------------------------------------------------------------------------- #
 # End-to-end CLI
 # --------------------------------------------------------------------------- #

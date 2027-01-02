@@ -19,6 +19,10 @@ GEMINI_MODEL 以 `agy models` 確認釘選的模型代號（AGY_MODEL）存在�
 模型清單會因帳號與時間而不同，不查的話要到 R1 才失敗（issue #706）。查不出結論是 UNKNOWN
 （[WARN]），不是 MISSING：不能因為查詢失敗就丟掉可用的 voice。
 
+模型可用且 auth 為 ONBOARDED 時，再以 agy_isolate.py --list-models 在 R1 的隔離環境查一次登入：
+一般環境登入正常，不代表 R1 的私有 HOME 也讀得到登入（issue #754）。隔離環境要求登入時回報
+GEMINI_AUTH: NOT_AUTHED 與 GEMINI_MODEL: NOT_CHECKED。這個檢查看不到額度，額度用完仍要到 R1 才知道。
+
 用法：
   python3 detect_voices.py              # Step 0b：完整偵測（6 行）
   python3 detect_voices.py --auth-only  # Step 0a warm path：只重驗 auth 與模型（3 行）
@@ -51,6 +55,13 @@ AGY_SCRIPTS = ("agy-r1-stage1.sh", "agy-r1-stage2.sh", "agy-r2.sh")
 # agy 1.6.1 把顯示名 `Gemini 4 Neon (High)` 改成 `Gemini Neon (High)`，代號沒變。
 AGY_MODEL = "gemini-4-neon-high"
 AGY_MODELS_TIMEOUT_SECS = 30.0
+ISOLATION_HELPER = Path(__file__).resolve().parent / "agy_isolate.py"
+# 後備上限。helper 自己會先逾時並清掉私有 HOME（沙箱探測 15 秒＋`agy models` 30 秒）；
+# 這裡要比兩者相加更長，因為外層逾時是 SIGKILL，helper 來不及清理。
+ISOLATION_TIMEOUT_SECS = 60.0
+# agy 1.6.7 實測：`agy models` 印 `Please sign in to view available models`，review 印
+# `authentication required`。措辭不是 API；改掉時落到「無法確認」並警告，不會誤判成沒登入。
+_SIGN_IN_RE = re.compile(r"sign[\s-]+in|authentication\s+required", re.IGNORECASE)
 # 「讀不到檔案」與「JSON 內容是 null」要分開：前者是正常的沒安裝，後者是形狀錯誤要警告
 _ABSENT = object()
 
@@ -171,6 +182,43 @@ def gemini_model(env: Mapping[str, str], auth: str) -> str:
     return "MISSING"
 
 
+def isolated_login_missing(env: Mapping[str, str]) -> bool:
+    """R1 的隔離環境是否讀不到 agy 登入。只有 agy 明確要求登入才回 True；查不出結論只警告。"""
+    try:
+        proc = subprocess.run(  # nosec B603
+            [
+                sys.executable,
+                str(ISOLATION_HELPER),
+                "--list-models",
+                "--timeout-secs",
+                str(int(AGY_MODELS_TIMEOUT_SECS)),
+            ],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env=dict(env),
+            timeout=ISOLATION_TIMEOUT_SECS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        _warn(f"無法在 R1 的隔離環境確認 agy 登入（{type(e).__name__}），R1 可能失敗")
+        return False
+    if proc.returncode == 0:
+        return False
+    if _SIGN_IN_RE.search(proc.stderr):
+        _warn(
+            "agy 在一般環境已登入，但在 R1 的隔離環境要求登入；重新登入多半無效。"
+            "請檢查 agy_isolate.py 的 private_home() 是否漏帶 agy 新增的登入檔（issue #754）"
+        )
+        return True
+    detail = (proc.stderr.strip().splitlines() or ["沒有錯誤訊息"])[-1]
+    _warn(
+        f"無法在 R1 的隔離環境確認 agy 登入（exit {proc.returncode}），R1 可能失敗：{detail[:300]}"
+    )
+    return False
+
+
 def agy_allow_list(home: Path) -> str:
     """三支 agy script 的 `Bash(bash <abs path>)` entry 是否都在 ~/.claude/settings.json。
 
@@ -210,6 +258,9 @@ def detect(env: Mapping[str, str], home: Path, *, auth_only: bool) -> list[str]:
     codex = codex_auth(env, home)
     gemini = gemini_auth(env, home)
     model = gemini_model(env, gemini)
+    # KEY_SET 靠環境變數，隔離環境照樣繼承，不以登入檢查否決
+    if gemini == "ONBOARDED" and model == "AVAILABLE" and isolated_login_missing(env):
+        gemini, model = "NOT_AUTHED", "NOT_CHECKED"
     if auth_only:
         return [f"CODEX_AUTH: {codex}", f"GEMINI_AUTH: {gemini}", f"GEMINI_MODEL: {model}"]
     return [

@@ -170,6 +170,9 @@ def private_home(scratch: Path) -> Path:
     state = gemini / "antigravity-cli"
     (state / "cache").mkdir(parents=True)
     for relative in (
+        # 0 byte 標記檔：agy 看到它才從 keyring 讀 unified login 的 token。少了它，agy 會回
+        # `authentication required`，也不退回 oauth_creds.json（agy 1.6.7 實測，issue #754）。
+        "antigravity-unified-session",
         "oauth_creds.json",
         "google_accounts.json",
         "settings.json",
@@ -198,6 +201,19 @@ def private_home(scratch: Path) -> Path:
         if original.exists():
             (gemini / relative).symlink_to(original, target_is_directory=original.is_dir())
     return home
+
+
+def isolated_env(scratch: Path) -> dict[str, str]:
+    """review 與 --list-models 共用的環境；兩者必須相同，Step 0 的檢查才代表 R1。"""
+    return {
+        **os.environ,
+        "HOME": str(private_home(scratch)),
+        "TMPDIR": str(scratch),
+        "TMP": str(scratch),
+        "TEMP": str(scratch),
+        "XDG_CACHE_HOME": str(scratch / "cache"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
 
 
 def sandbox_prefix(root: Path, scratch: Path) -> list[str]:
@@ -380,13 +396,18 @@ def cleanup_workspace(root: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-backend", action="store_true")
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="在與 review 相同的隔離環境執行 `agy models`（不送模型請求），供 Step 0 確認登入",
+    )
     parser.add_argument("--repo-root", type=Path)
     parser.add_argument("--agy-log", type=Path)
     parser.add_argument("--timeout-secs", default=os.environ.get("AGY_PRINT_TIMEOUT_SECS"))
     parser.add_argument("--model", default="gemini-4-neon-high")
     parser.add_argument("--prompt-file", type=Path)
     args = parser.parse_args()
-    if not args.check_backend and any(
+    if not (args.check_backend or args.list_models) and any(
         value is None for value in (args.repo_root, args.agy_log, args.prompt_file)
     ):
         parser.error("--repo-root, --agy-log and --prompt-file are required")
@@ -415,10 +436,24 @@ def main() -> int:
         scratch = root / "scratch"
         scratch.mkdir()
         prefix = sandbox_prefix(root, scratch)
-        env = dict(os.environ)
-        check_backend(prefix, root, scratch, env)
+        check_backend(prefix, root, scratch, dict(os.environ))
         if args.check_backend:
             return 0
+        executable = shutil.which("agy")
+        if executable is None:
+            raise ValueError("agy not found on PATH")
+        if args.list_models:
+            code, stdout, stderr = run_child(
+                [*prefix, executable, "models"],
+                cwd=scratch,
+                env=isolated_env(scratch),
+                timeout=budget,
+            )
+            sys.stdout.buffer.write(stdout)
+            sys.stdout.flush()
+            sys.stderr.buffer.write(stderr)
+            sys.stderr.flush()
+            return code
         # prompt 檔由父行程讀取，不交給模型解析 @file；大 diff 也不進任何 argv。
         guard = (
             "[REVIEWER CONSTRAINT — 最高優先] 你是唯讀 code reviewer。"
@@ -431,18 +466,8 @@ def main() -> int:
         snapshot = root / "snapshot"
         snapshot.mkdir()
         snapshot_head(repo, snapshot, head)
-        home = private_home(scratch)
-        env.update(
-            HOME=str(home),
-            TMPDIR=str(scratch),
-            TMP=str(scratch),
-            TEMP=str(scratch),
-            XDG_CACHE_HOME=str(scratch / "cache"),
-            PYTHONDONTWRITEBYTECODE="1",
-        )
-        executable = shutil.which("agy")
-        if executable is None:
-            raise ValueError("agy not found on PATH")
+        env = isolated_env(scratch)
+        home = Path(env["HOME"])
 
         def invoke(text: str, log: Path, seconds: int) -> tuple[int, bytes, bytes, bytes]:
             code, stdout, stderr = run_child(

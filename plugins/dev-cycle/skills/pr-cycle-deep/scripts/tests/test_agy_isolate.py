@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from agy_isolate import cleanup_workspace, sandbox_prefix, snapshot_head
+from agy_isolate import cleanup_workspace, private_home, sandbox_prefix, snapshot_head
 from test_agy_scripts import require_isolation
 
 SCRIPTS = Path(__file__).resolve().parent.parent
@@ -751,3 +751,70 @@ print(json.dumps({{'event': 'result', 'result': {{
                 os.chflags(credential, 0, follow_symlinks=False)
             cleanup_workspace(leftover)
     assert_preserved(isolated_repo)
+
+
+# 模擬 agy 1.6.7 的 `agy models`：HOME 沒有 unified login 標記檔時不讀 keyring、要求登入。
+MODELS_STAND_IN = """#!/bin/sh
+[ "$1" = models ] && [ "$#" -eq 1 ] || exit 9
+if echo unsafe > "$REAL_HOME/written-by-agy"; then exit 8; fi
+if [ ! -f "$HOME/.gemini/antigravity-unified-session" ]; then
+  echo 'Error: Please sign in to view available models.' >&2
+  exit 1
+fi
+printf 'gemini-4-neon-high\\tGemini Neon (High)\\n'
+"""
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_private_home_carries_unified_login_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: bool
+) -> None:
+    """#754：標記檔（0 byte）要帶進私有 HOME，agy 才會讀 keyring；來源沒有就不憑空建立。"""
+    source = tmp_path / "source"
+    (source / ".gemini").mkdir(parents=True)
+    if present:
+        (source / ".gemini/antigravity-unified-session").touch()
+    monkeypatch.setenv("HOME", str(source))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    marker = private_home(scratch) / ".gemini/antigravity-unified-session"
+    assert marker.is_file() is present
+    assert not marker.is_symlink()
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_list_models_runs_inside_review_isolation(tmp_path: Path, logged_in: bool) -> None:
+    """#754：--list-models 走和 R1 相同的私有 HOME 與寫入沙箱，認證失敗原樣回報。"""
+    require_isolation()
+    home = tmp_path / "home"
+    (home / ".gemini").mkdir(parents=True)
+    if logged_in:
+        (home / ".gemini/antigravity-unified-session").touch()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "agy").write_text(MODELS_STAND_IN)
+    (bin_dir / "agy").chmod(0o755)
+    scratch_parent = tmp_path / "tmp"
+    scratch_parent.mkdir()
+    result = subprocess.run(  # nosec B603
+        [sys.executable, str(HELPER), "--list-models", "--timeout-secs", "20"],
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "REAL_HOME": str(home),
+            "TMPDIR": str(scratch_parent),
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        },
+        capture_output=True,
+        text=True,
+        timeout=40,
+    )
+    assert not (home / "written-by-agy").exists()
+    assert not list(scratch_parent.iterdir())
+    if logged_in:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "gemini-4-neon-high\tGemini Neon (High)\n"
+    else:
+        assert result.returncode == 1
+        assert result.stdout == ""
+        assert "Please sign in" in result.stderr
