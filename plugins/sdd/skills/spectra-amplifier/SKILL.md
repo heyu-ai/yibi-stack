@@ -379,7 +379,8 @@ python3 "$SDD_ROOT/scripts/check_testplan_trace.py" --report --change "<name>"
 ```
 
 - exit 0，且每個 auto TC 都列出（此時狀態都是 `missing`，因為測試尚未寫）→ 繼續 Step 2c
-- exit 2（例如找不到 TC 表）→ testplan 格式錯誤：把 stderr 交給 subagent 重寫一次；再失敗就 Stop 回報
+- exit 1（`unparsable`／`unread-table`：有 TC 沒被讀到）或 exit 2（例如 enforced testplan 找不到 TC 表）
+  → testplan 格式錯誤：把 stderr 交給 subagent 重寫一次；再失敗就 Stop 回報
 - 摘要中的 coverage gaps > 0 → 在最終回報列出，由人決定是否補 TC
 
 Coverage Analysis 的判定（✓ covered／△ partial／✗ missing／redundant）由 subagent 寫在檔案內，lead 不重做。

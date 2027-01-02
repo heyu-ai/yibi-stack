@@ -2021,7 +2021,7 @@ python3 "$SDD_ROOT/scripts/check_testplan_trace.py" --strict --change "{{change_
 ```
 
 Exit 1 → stop and report the FAIL lines (unbound auto TC, orphan, mismatch, collision, open MV
-item); exit 2 → configuration error, stop and report stderr. Next, check for unfinished tasks:
+item, or `unparsable` / `unread-table`: the testplan was not fully read, so fix its TC table headers); exit 2 → configuration error, stop and report stderr. Next, check for unfinished tasks:
 
 ```bash
 grep -En '^[[:space:]]*-[[:space:]]+\[ \]' "openspec/changes/{{change_name}}/tasks.md"

@@ -1153,7 +1153,7 @@ def test_main_still_verifies_a_parsable_testplan_for_a_type_that_does_not_requir
     repo = _make_repo(tmp_path, active=["sync-prd"], testplans=["sync-prd"])
     _write_proposal(repo, "sync-prd", "---\ntype: docs\n---\n")
     (repo / "openspec/changes/sync-prd/testplan.md").write_text(
-        "| TC-ID |\n|---|\n| TC-001 |\n", encoding="utf-8"
+        "| TC-ID | Expected Result |\n|---|---|\n| TC-001 | ok |\n", encoding="utf-8"
     )
     _stub_run(monkeypatch, _single_change_diff("sync-prd"), repo)
     with pytest.raises(SystemExit) as exc:
@@ -2083,3 +2083,34 @@ def test_change_flag_skips_structured_discovery_but_still_fetches_diff(
     assert exc.value.code == 2
     assert ["gh", "pr", "diff", "1"] in calls
     assert "testplan.md not found" in capsys.readouterr().err
+
+
+def test_parse_coverage_table_reads_the_covered_column_the_sdd_template_ships():
+    """yibi-mvp PR #3264：欄名 `Covered` 解析成 0 列，partial 永遠不會進 SHOULD gate。
+
+    直接讀 sdd 的 testplan 範本，範本改欄名而 parser 沒跟上時這裡會轉紅。
+    """
+    template = (
+        Path(__file__).resolve().parents[6] / "plugins/sdd/references/testplan-template.md"
+    ).read_text(encoding="utf-8")
+    rows = amplifier_verify.parse_coverage_table(template)
+    assert [r.status for r in rows] == ["", "partial", "missing"]
+
+
+def test_main_blocks_an_optional_type_whose_testplan_only_amplifier_can_read(
+    tmp_path, monkeypatch, capsys
+):
+    """docs change 的表只有 amplifier-verify 讀得到（沒有 Expected Result 欄）：checker 回報 MUST。
+
+    豁免 type 只涵蓋缺檔與 amplifier 自己解析不出 TC 的情況，不涵蓋 checker 讀不到的表。
+    """
+    repo = _make_repo(tmp_path, active=["sync-prd"], testplans=["sync-prd"])
+    _write_proposal(repo, "sync-prd", "---\ntype: docs\n---\n")
+    (repo / "openspec/changes/sync-prd/testplan.md").write_text(
+        "| TC-ID |\n|---|\n| TC-001 |\n", encoding="utf-8"
+    )
+    _stub_run(monkeypatch, _single_change_diff("sync-prd"), repo)
+    with pytest.raises(SystemExit) as exc:
+        amplifier_verify.main()
+    assert exc.value.code == 1
+    assert "[MUST]   testplan trace [FAIL] unparsable: sync-prd" in capsys.readouterr().out

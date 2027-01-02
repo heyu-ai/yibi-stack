@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `check_testplan_trace.py` 不再把「沒檢查到」當成通過：本次分支或 `--change` 指定的 change，若 testplan 讀不到任何 TC（`unparsable`），或有 TC 表／TC 列沒被讀進來（新的 `unread-table`），一律 FAIL；`--report --change` 也回傳 1。沒改到的 change 維持 WARN。「改到」指 `testplan.md`、`specs/` 或綁定其 TC 的測試檔有改動（只改 tasks.md 或改目錄名不算）；本分支新增或改過的 `archive/` testplan 也檢查有沒有讀完整。TC 表中間空一行、沒有前導 `|`、表頭加粗、未閉合 fence 等造成的漏讀現在會回報。設了 `CI` 卻找不到 base ref 時，所有 active change 都當成改到。每次執行在 stderr 印出檢查了幾項。只有 Manual Verification、沒有 TC 表的 testplan 也算讀不到。停用：`TESTPLAN_TRACE_ALLOW_UNCHECKED=1`。事故：yibi-mvp PR #3702。
+- `amplifier-verify.py` 的覆蓋表除了 `Status`，也認得 `Covered`（sdd testplan 範本的欄名）與 `Coverage`；原本整張表解析成 0 列（yibi-mvp PR #3264），現在 `partial`／`missing` 會列為 SHOULD。
+
 ### Added
 
 - dev-cycle 在 Claude Code 執行 `gh pr merge` 或 REST 合併指令前，會比對最新可信的審查紀錄與 PR 目前的版本。若有尚未審查的程式碼（含合併提交裡自行加入的內容）、審查未完成、同一指令先推送再合併、`--auto`，或檢查失敗，會先請使用者確認。查無審查紀錄時只提醒。
