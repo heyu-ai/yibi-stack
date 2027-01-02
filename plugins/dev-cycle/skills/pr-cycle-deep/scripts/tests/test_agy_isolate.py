@@ -9,10 +9,19 @@ import signal
 import socket
 import subprocess  # nosec B404
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
-from agy_isolate import cleanup_workspace, sandbox_prefix, snapshot_head
+from agy_isolate import (
+    CLEANUP_FAILED_EXIT,
+    LIST_AGY_FAILED_EXIT,
+    cleanup_workspace,
+    private_home,
+    sandbox_prefix,
+    snapshot_head,
+    writable_temp_parent,
+)
 from test_agy_scripts import require_isolation
 
 SCRIPTS = Path(__file__).resolve().parent.parent
@@ -751,3 +760,180 @@ print(json.dumps({{'event': 'result', 'result': {{
                 os.chflags(credential, 0, follow_symlinks=False)
             cleanup_workspace(leftover)
     assert_preserved(isolated_repo)
+
+
+# 模擬 agy 1.6.7 的 `agy models`：HOME 沒有 unified login 標記檔時不讀 keyring、要求登入。
+MODELS_STAND_IN = """#!/bin/sh
+[ "$1" = models ] && [ "$#" -eq 1 ] || exit 9
+# 一定要在私有 HOME 執行：在真正的 HOME 查登入，結果不能代表 R1
+[ "$HOME" != "$REAL_HOME" ] || exit 7
+if echo unsafe > "$REAL_HOME/written-by-agy"; then exit 8; fi
+if [ ! -f "$HOME/.gemini/antigravity-unified-session" ]; then
+  echo 'Error: Please sign in to view available models.' >&2
+  exit 1
+fi
+printf 'gemini-4-neon-high\\tGemini Neon (High)\\n'
+"""
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_private_home_carries_unified_login_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, present: bool
+) -> None:
+    """#754：標記檔（0 byte）要帶進私有 HOME，agy 才會讀 keyring；來源沒有就不憑空建立。"""
+    source = tmp_path / "source"
+    (source / ".gemini").mkdir(parents=True)
+    if present:
+        (source / ".gemini/antigravity-unified-session").touch()
+    monkeypatch.setenv("HOME", str(source))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    marker = private_home(scratch) / ".gemini/antigravity-unified-session"
+    assert marker.is_file() is present
+    assert not marker.is_symlink()
+
+
+def run_list_models(
+    tmp_path: Path, agy: str, timeout_secs: str = "20", **extra: str
+) -> subprocess.CompletedProcess[str]:
+    """以假的 HOME 與假的 agy 執行真的 `agy_isolate.py --list-models`。"""
+    home = tmp_path / "home"
+    (home / ".gemini").mkdir(parents=True, exist_ok=True)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "agy").write_text(agy)
+    (bin_dir / "agy").chmod(0o755)
+    (tmp_path / "tmp").mkdir()
+    return subprocess.run(  # nosec B603
+        [sys.executable, str(HELPER), "--list-models", "--timeout-secs", timeout_secs],
+        env={
+            **os.environ,
+            "HOME": str(home),
+            "REAL_HOME": str(home),
+            "TMPDIR": str(tmp_path / "tmp"),
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            **extra,
+        },
+        capture_output=True,
+        text=True,
+        timeout=40,
+    )
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_list_models_runs_inside_review_isolation(tmp_path: Path, logged_in: bool) -> None:
+    """#754：--list-models 走和 R1 相同的私有 HOME 與寫入沙箱；agy 失敗用專用退出碼回報。"""
+    require_isolation()
+    (tmp_path / "home/.gemini").mkdir(parents=True)
+    if logged_in:
+        (tmp_path / "home/.gemini/antigravity-unified-session").touch()
+    result = run_list_models(tmp_path, MODELS_STAND_IN)
+    assert not (tmp_path / "home/written-by-agy").exists()
+    assert not list((tmp_path / "tmp").iterdir())
+    if logged_in:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "gemini-4-neon-high\tGemini Neon (High)\n"
+    else:
+        assert result.returncode == LIST_AGY_FAILED_EXIT
+        assert result.stdout == ""
+        assert "Please sign in" in result.stderr
+
+
+@pytest.mark.parametrize("native", [1, 3, CLEANUP_FAILED_EXIT])
+def test_list_models_maps_native_agy_exit_codes(tmp_path: Path, native: int) -> None:
+    """agy 自己的非零退出碼換成 LIST_AGY_FAILED_EXIT，不會被當成清除失敗或隔離失敗。"""
+    require_isolation()
+    result = run_list_models(tmp_path, f"#!/bin/sh\nexit {native}\n")
+    assert result.returncode == LIST_AGY_FAILED_EXIT, result.stderr
+
+
+def test_list_models_timeout_is_not_an_agy_failure(tmp_path: Path) -> None:
+    """agy 印了登入提示後卡住：逾時原樣回報 124，不可說成「agy 跑完並要求登入」。"""
+    require_isolation()
+    agy = "#!/bin/sh\necho 'Error: Please sign in'\nsleep 30\n"
+    result = run_list_models(tmp_path, agy, timeout_secs="2")
+    assert result.returncode == 124, result.stderr
+    assert "Please sign in" in result.stdout
+    assert not list((tmp_path / "tmp").iterdir())
+
+
+def test_list_models_setup_failure_is_not_an_agy_failure(tmp_path: Path) -> None:
+    """私有 HOME 建不起來是隔離失敗：agy 沒跑，不可用「agy 失敗」的退出碼。"""
+    require_isolation()
+    credential = tmp_path / "home/.gemini/oauth_creds.json"
+    credential.parent.mkdir(parents=True)
+    credential.write_text("fake-auth")
+    credential.chmod(0)
+    result = run_list_models(tmp_path, MODELS_STAND_IN)
+    assert result.returncode == 1
+    assert "[FAIL] reviewer isolation" in result.stderr
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="immutable-file regression uses macOS flags")
+def test_list_models_cleanup_failure_has_its_own_exit_code(tmp_path: Path) -> None:
+    """登入檔副本刪不掉：即使 agy 成功也要用專用退出碼，最後一行說明殘留路徑。
+
+    agy 的 stderr 沒有換行時，helper 的訊息仍要自成一行，讀取端才不會把 agy 的內容當成路徑。
+    """
+    require_isolation()
+    (tmp_path / "home/.gemini").mkdir(parents=True)
+    (tmp_path / "home/.gemini/oauth_creds.json").write_text("fake-auth")
+    try:
+        result = run_list_models(
+            tmp_path,
+            '#!/bin/sh\nchflags uchg "$HOME/.gemini/oauth_creds.json"\n'
+            "printf 'gemini-4-neon-high\\tG\\n'\n"
+            "printf '無法清除隔離工作目錄 sk-SECRET；' >&2\n",
+        )
+        leftovers = list((tmp_path / "tmp").glob("agy-review-*"))
+        assert len(leftovers) == 1
+        assert result.returncode == CLEANUP_FAILED_EXIT
+        expected = f"[FAIL] 無法清除隔離工作目錄 {leftovers[0].resolve()}；仍有暫存狀態需處理："
+        assert result.stderr.splitlines()[-1].startswith(expected)
+    finally:
+        for leftover in (tmp_path / "tmp").glob("agy-review-*"):
+            os.chflags(leftover / "scratch/home/.gemini/oauth_creds.json", 0)
+            cleanup_workspace(leftover)
+
+
+@pytest.mark.parametrize("kind", ["directory", "file", "dangling"])
+def test_temp_parent_never_lands_in_a_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """TMPDIR 在 checkout 裡時改用 /tmp：登入檔副本不可出現在工作樹（沒有 --repo-root 也一樣）。
+
+    `.git` 可能是目錄、linked worktree 的檔案，或指向不存在位置的 symlink。
+    """
+    repo = tmp_path / "repo"
+    nested = repo / "a/tmp"
+    nested.mkdir(parents=True)
+    if kind == "directory":
+        (repo / ".git").mkdir()
+    elif kind == "file":
+        (repo / ".git").write_text("gitdir: elsewhere\n")
+    else:
+        (repo / ".git").symlink_to(tmp_path / "missing")
+    monkeypatch.setattr(tempfile, "tempdir", str(nested))
+    assert writable_temp_parent([]) == Path("/tmp").resolve()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(outside))
+    assert writable_temp_parent([]) == outside.resolve()
+    assert writable_temp_parent([outside.resolve()]) == Path("/tmp").resolve()
+    # 連 /tmp 都不安全時必須拒絕，不可硬把登入檔副本放進去
+    with pytest.raises(ValueError, match="set TMPDIR outside it"):
+        writable_temp_parent([outside.resolve(), Path("/tmp").resolve()])
+
+
+def test_list_models_keeps_login_copy_out_of_the_checkout(tmp_path: Path) -> None:
+    """真的執行一次：TMPDIR 指到 repo 裡面時，agy 看到的私有 HOME 在 repo 外。"""
+    require_isolation()
+    inside = tmp_path / "repo/tmp"
+    inside.mkdir(parents=True)
+    git(tmp_path / "repo", "init", "-q")
+    result = run_list_models(tmp_path, '#!/bin/sh\necho "$HOME"\n', TMPDIR=str(inside))
+    assert result.returncode == 0, result.stderr
+    used = Path(result.stdout.strip())
+    assert used.parts[-2:] == ("scratch", "home")
+    assert tmp_path.resolve() not in used.parents
+    assert not list(inside.iterdir())
