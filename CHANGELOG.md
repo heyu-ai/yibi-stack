@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `pr-cycle-deep` SKILL.md 移除四處 Step 5c 推送前置條件與禁推理由的文字，這些情況由推送守衛的 checkpoint 檢查（exit 5）擋下並印出下一步；併批、`post-fix` 與併進 Step 6 的要求不變。
 - harness plugin 的 noclobber 事後提醒補上預防方式：使用者可在 `~/.zshrc` 最後加入 `if [[ -n "${CLAUDECODE:-}" ]]; then setopt clobber; fi`，只在 Claude Code 的 shell 關掉 noclobber，新開的工作階段才套用；目前工作階段仍用 `>|`。
   採用此寫法是因為 `&&` 寫法在沒有 `CLAUDECODE` 時讓 `source` 回傳 1，沒有預設值的寫法則在 `nounset` 下報錯；量測細節見 [Prevent noclobber failures in Claude Code shells](plugins/harness/README.md#prevent-noclobber-failures-in-claude-code-shells)。
 - `pr-cycle-deep` 改用白話跟使用者確認 PR 範圍：只問做完會怎樣、這次不做、要接受的風險、怎樣算做完，內容直接引用 Review Contract 原句。新增給人看的 PR 說明範本；R1 reviewer 另外收到作者寫的問題與修法，並註明是未經查證的說法。
