@@ -5,6 +5,8 @@
 # Exit 0: OPEN, expected remote head, matching branch and local fast-forward.
 # Exit 1: usage, unavailable tools/API, malformed response or invalid local state.
 # Exit 2: MERGED/CLOSED. Exit 3: branch/head mismatch or non-fast-forward.
+# Exit 5: .pr-review/state.md (any worktree of this repo) is at a step where post-fix cannot record the pushed
+# HEAD (checkpoint_push_gate.py; PR_CHECKPOINT_PUSH_GATE=0 disables that check).
 # This is a preflight, not an atomic GitHub-state/Git-push lock. Keep the post-push check.
 
 set -euo pipefail
@@ -69,6 +71,33 @@ fi
 if ! git merge-base --is-ancestor "$EXPECTED_HEAD" "$LOCAL_HEAD"; then
     echo "[STOP] Local HEAD $LOCAL_HEAD is not a fast-forward of PR head $EXPECTED_HEAD" >&2
     exit 3
+fi
+# Only a repository with a review checkpoint (in any worktree) needs python3 here.
+if ! WORKTREES=$(git worktree list --porcelain); then
+    fail "Cannot list worktrees; no push authorized"
+fi
+HAS_CHECKPOINT=0
+while IFS= read -r line; do
+    case "$line" in
+        "worktree "*)
+            if [ -f "${line#worktree }/.pr-review/state.md" ]; then HAS_CHECKPOINT=1; fi
+            ;;
+    esac
+done <<< "$WORKTREES"
+if [ "$HAS_CHECKPOINT" = 1 ]; then
+    # Without BASH_SOURCE (zsh, script on stdin) the script directory is unknown and
+    # would fall back to $PWD, which holds untrusted checkout files.
+    if [ -n "${ZSH_VERSION:-}" ] || [ -z "${BASH_VERSION:-}" ] || [ -z "${BASH_SOURCE:-}" ]; then
+        fail "Run this gate as 'bash /path/to/preflight-pr-push.sh'; no push authorized"
+    fi
+    SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    GATE_STATUS=0
+    python3 "$SCRIPT_DIR/checkpoint_push_gate.py" "$PR_NUMBER" "$EXPECTED_HEAD" || GATE_STATUS=$?
+    case "$GATE_STATUS" in
+        0) ;;
+        5) exit 5 ;;
+        *) fail "Checkpoint push check failed (exit $GATE_STATUS); no push authorized" ;;
+    esac
 fi
 printf '[OK] PR #%s is OPEN; branch=%s PR_HEAD=%s LOCAL_HEAD=%s\n' \
     "$PR_NUMBER" "$PR_BRANCH" "$PR_HEAD" "$LOCAL_HEAD"
