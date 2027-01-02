@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agy-consult` 與 `agy-review` 不再叫人用 `GEMINI_API_KEY`／`GOOGLE_API_KEY` 代替登入，也不再把有設 key 當成已登入。agy 1.6.7 沒有登入時，設了 key 仍要求登入；原本只設 key 的人會通過檢查，到實際呼叫才失敗。
 - `pr-cycle-deep` 與 `mob-code-review-only` 的 Gemini 不再因隔離環境讀不到 agy 登入而在 R1 一律認證失敗（#754）。Step 0 也會在同一個隔離環境確認登入，讀不到時派工前就回報 `GEMINI_AUTH: ISOLATION_NO_LOGIN`，可選擇這次跳過 Gemini，不會要求重新登入；agy 已登出則回報 `NOT_AUTHED`（有設 `GEMINI_API_KEY` 也一樣，說明已更正）。額度用完仍要到 R1 才會發現。
 - `pr-cycle-deep` 與 `mob-code-review-only` 重跑 Codex 或 agy 時，會先把舊結果改名為 `.prev`，失敗時將本次輸出移到 `.failed`。原始報告為空或只有空白字元時就停止萃取，避免把空報告或上一輪結果當成本輪通過。Stage 2 另外核對 Stage 1 成功時寫下的戳記（raw、diff、prompt 的 SHA-256），輸入變了或 Stage 1 沒跑就停止。輸出先寫到暫存目錄、成功才改名，被 SIGKILL 也不會在正式檔名留下半截內容。升級當下已有的 raw 沒有戳記，需重跑 Stage 1。
 - `red-first.sh` 的 PR body 暫存檔由 `pr-body.md` 改名為 `red-first-pr-body.md`。兩份 runbook 傳的 `--out-dir` 就是 PR 草稿所在的目錄，原本會把還沒送出的草稿蓋掉。

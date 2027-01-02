@@ -48,17 +48,16 @@ which agy 2>/dev/null && echo "AGY_BIN: OK" || echo "AGY_BIN: NOT_FOUND"
 
 AGY_BIN: NOT_FOUND → 停止。提示使用者安裝：`pip install antigravity-cli`。
 
-#### Step 0b: Auth 確認（兩次獨立 bash call，不合併 if/elif）
+#### Step 0b: Auth 確認
 
 ```bash
 python3 -c 'import json,pathlib,sys; p=pathlib.Path.home()/".gemini"/"antigravity-cli"/"cache"/"onboarding.json"; sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("onboardingComplete") else 1)' && echo "AGY_AUTH: ONBOARDING_OK" || echo "AGY_AUTH: NO_ONBOARDING"
 ```
 
-```bash
-python3 -c 'import os,sys; sys.exit(0 if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") else 1)' && echo "AGY_AUTH: ENV_KEY_OK" || echo "AGY_AUTH: NO_ENV_KEY"
-```
-
-兩次均非 OK → 停止。提示：直接執行 `agy`（互動模式）完成瀏覽器 OAuth，或在 `.env` 設定 `GEMINI_API_KEY`。
+`NO_ONBOARDING` → 停止。提示：直接執行 `agy`（互動模式）完成瀏覽器 OAuth。
+不要用 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 代替登入：agy 1.6.7 沒有登入時，設了 key 仍要求登入
+（2027-01-02 以假的 key 實測 `agy models` 與 `agy -p`；沒有測過有效的 key）。
+`ONBOARDING_OK` 只代表曾經登入過，登出後仍是 OK；之後出現 `authentication required` 就重新登入。
 （agy 1.2.3 **沒有** `auth` 子命令，實測 `agy help auth` 回 `Error: unknown subcommand: auth`。）
 
 #### Step 0c: Allow-list 提示（非阻斷，只提示）
@@ -170,7 +169,7 @@ challenge mode：找到問題時輸出 `[P0]`/`[P1]` 列表，找不到問題時
 | review 看起來沒讀到 diff，但 exit 0 | 腳本在成功路徑也會印 `[INFO] agy log：<path>`；`--log-file` 是**改道**，`~/.gemini/antigravity-cli/log/` 不會有副本，所以查腳本印出的那個路徑 |
 | `[FAIL]` 訊息附帶 `RESOURCE_EXHAUSTED (code 429)` | agy 只把 429 重試寫進自己的 log（stderr 看不到），腳本失敗時才撈出來。`Individual quota reached ... Resets in <N>h` 是**帳號額度用完**，重試無效：把 agy 切換到另一個登入帳號（例如 GCP 帳號）或等重置；`try again later` 是暫時性容量不足，減少同時執行的 agy（mob review 會並行呼叫）後重試 |
 | Auth 失敗，`onboardingComplete` 為 false | 直接執行 `agy` 進互動模式完成瀏覽器 OAuth（agy 1.2.3 沒有 `auth` 子命令） |
-| 無 API key 且 onboarding 未完成 | 在 `.env` 加入 `GEMINI_API_KEY=<your-key>` 或 `GOOGLE_API_KEY=<your-key>`（兩者均可） |
+| 出現 `authentication required` 或 `Please sign in`（設了 API key 也一樣） | 直接執行 `agy` 進互動模式登入。API key 不能代替登入，原因見 Step 0b |
 | `onboarding.json` 損毀（JSON 解析錯誤） | 刪除後重建：`rm ~/.gemini/antigravity-cli/cache/onboarding.json`，再執行 `agy` 完成 OAuth |
 | 輸出缺少 `[PASS]` / `[FAIL]` | 在 INSTRUCTION 加入「結尾必須輸出 [PASS] 或 [FAIL]」 |
 | diff 為空或 `origin/<base>` 不存在 | 腳本不會先 fetch，且 ref 不存在時會**靜默改審 `HEAD~1` 單一 commit**：先 `git fetch origin <base>`，確認已有 commit，或手動指定 base：`/agy-review base=develop` |
