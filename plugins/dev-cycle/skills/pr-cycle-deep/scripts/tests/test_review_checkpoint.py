@@ -26,6 +26,7 @@ def _case(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     root.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    env["PR_CLAIM_DISABLE"] = "1"  # 認領行為見 test_pr_claim.py
     _git(root, env, "init", "-q")
     _git(
         root,
