@@ -17,11 +17,13 @@ import re
 import stat
 import subprocess  # nosec B404
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
 import detect_voices as dv
 import pytest
+from test_agy_scripts import require_isolation
 
 SCRIPT = Path(__file__).resolve().parent.parent / "detect_voices.py"
 AGY_SCRIPTS = ["agy-r1-stage1.sh", "agy-r1-stage2.sh", "agy-r2.sh"]
@@ -418,23 +420,32 @@ class TestIsolatedAuth:
         monkeypatch.setattr(dv, "ISOLATION_HELPER", helper)
 
     @pytest.mark.parametrize("auth_only", [True, False])
-    def test_dv_dt_060_isolated_sign_in_failure_is_not_authed(
+    @pytest.mark.parametrize("code", [0, 1])
+    @pytest.mark.parametrize("stream", ["stdout", "stderr"])
+    def test_dv_dt_060_isolated_sign_in_has_its_own_state(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
         auth_only: bool,
+        code: int,
+        stream: str,
     ) -> None:
-        """DV-DT-060: 一般環境可用、隔離環境要求登入 → NOT_AUTHED，warm path 也要抓到。"""
+        """DV-DT-060: 一般環境可用、隔離環境要求登入 → ISOLATION_NO_LOGIN，warm path 也要抓到。
+
+        不可回 NOT_AUTHED：SKILL.md 對它的處理是重新登入再試，在這裡永遠不會成功。
+        exit code 與輸出位置都不是 agy 的保證，四種組合都要抓到。
+        """
         self._helper(
             tmp_path,
             monkeypatch,
             "import sys\nassert sys.argv[1] == '--list-models'\n"
-            "sys.exit('Error: Please sign in to view available models.')\n",
+            f"print('Error: Please sign in to view available models.', file=sys.{stream})\n"
+            f"sys.exit({code})\n",
         )
         _write_onboarding(tmp_path, {"onboardingComplete": True})
         lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=auth_only)
-        assert "GEMINI_AUTH: NOT_AUTHED" in lines
+        assert "GEMINI_AUTH: ISOLATION_NO_LOGIN" in lines
         assert "GEMINI_MODEL: NOT_CHECKED" in lines
         err = capsys.readouterr().err
         assert "[WARN]" in err and "agy_isolate.py" in err
@@ -454,6 +465,7 @@ class TestIsolatedAuth:
         [
             "import sys; sys.exit('[FAIL] reviewer isolation: bwrap is required on Linux')",
             "import time; time.sleep(5)",
+            "pass",  # exit 0 但沒有清單：不能當成已確認
         ],
     )
     def test_dv_dt_062_inconclusive_isolation_keeps_voice_and_warns(
@@ -481,6 +493,108 @@ class TestIsolatedAuth:
         lines = dv.detect(env, tmp_path, auth_only=True)
         assert lines[1:] == ["GEMINI_AUTH: KEY_SET", "GEMINI_MODEL: AVAILABLE"]
         assert not called.exists()
+
+    def test_dv_dt_064_isolated_list_without_pinned_model_is_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-064: 隔離環境的清單沒有釘選代號 → MISSING；R1 用的是那份清單。"""
+        self._helper(tmp_path, monkeypatch, "print('gemini-4-hydrogen-high\\tG')\n")
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        lines = dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: MISSING"]
+        assert "[WARN]" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("code", [0, 1])
+    @pytest.mark.parametrize("message", ["i/o timeout", "Please sign in"])
+    def test_dv_dt_065_never_repeats_agy_output(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        code: int,
+        message: str,
+    ) -> None:
+        """DV-DT-065: agy 的錯誤行可能帶 key（例如請求 URL），任何分支都不可轉印。"""
+        secret = "sk-SECRET-VALUE-456"
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            "import os, sys\n"
+            "line = 'Get https://example.invalid/models?key=' + os.environ['GEMINI_API_KEY']\n"
+            f"print(line + ': {message}')\n"
+            f"print(line + ': {message}', file=sys.stderr)\n"
+            f"sys.exit({code})\n",
+        )
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        env = {**_agy_printing(tmp_path, _MODELS), "GEMINI_API_KEY": secret}
+        lines = dv.detect(env, tmp_path, auth_only=True)
+        err = capsys.readouterr().err
+        assert "[WARN]" in err
+        assert secret not in err and secret not in "\n".join(lines)
+
+    def test_dv_dt_066_timeout_lets_helper_clean_up(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-066: 逾時先送 SIGTERM，helper 有機會清掉私有 HOME；清完就不警告殘留。"""
+        cleaned = tmp_path / "cleaned"
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            "import signal, sys, time\n"
+            f"def stop(*_): open({str(cleaned)!r}, 'w').close(); sys.exit(143)\n"
+            "signal.signal(signal.SIGTERM, stop)\ntime.sleep(30)\n",
+        )
+        monkeypatch.setattr(dv, "ISOLATION_TIMEOUT_SECS", 2.0)
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        assert cleaned.exists()
+        err = capsys.readouterr().err
+        assert "[WARN]" in err and "agy-review-" not in err
+
+    def test_dv_dt_067_stuck_helper_is_killed_and_leftovers_reported(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """DV-DT-067: helper 不理 SIGTERM → 寬限期後強制終止，並說明可能殘留登入檔副本。"""
+        self._helper(
+            tmp_path,
+            monkeypatch,
+            "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(30)\n",
+        )
+        monkeypatch.setattr(dv, "ISOLATION_TIMEOUT_SECS", 2.0)
+        monkeypatch.setattr(dv, "ISOLATION_GRACE_SECS", 0.5)
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        started = time.monotonic()
+        dv.detect(_agy_printing(tmp_path, _MODELS), tmp_path, auth_only=True)
+        assert time.monotonic() - started < 15
+        assert "agy-review-" in capsys.readouterr().err
+
+    def test_dv_dt_068_timeout_leaves_no_login_copy_or_agy_process(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """DV-DT-068: 真的 helper 加上卡住的 agy：逾時後沒有登入檔副本，agy 也不在了。"""
+        require_isolation()
+        monkeypatch.setattr(dv, "ISOLATION_TIMEOUT_SECS", 4.0)
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        (tmp_path / ".gemini/oauth_creds.json").write_text("fake-auth")
+        scratch_parent = tmp_path / "tmp"
+        scratch_parent.mkdir()
+        # 隔離環境的 HOME 在 scratch 底下；只有那裡才卡住
+        body = (
+            'if [ "${HOME%/scratch/home}" != "$HOME" ]; then sleep 30; fi\n'
+            r"printf 'gemini-4-neon-high\tG\n'"
+        )
+        env = {
+            **_fake_agy(tmp_path, body),
+            "HOME": str(tmp_path),
+            "TMPDIR": str(scratch_parent),
+        }
+        env["PATH"] += f"{os.pathsep}/usr/sbin{os.pathsep}/sbin"
+        dv.detect(env, tmp_path, auth_only=True)
+        assert not list(scratch_parent.iterdir())
+        running = subprocess.run(  # nosec B603 B607
+            ["ps", "-axo", "command="], capture_output=True, text=True, timeout=20, check=True
+        ).stdout
+        assert str(tmp_path / "bin" / "agy") not in running
 
 
 # --------------------------------------------------------------------------- #
@@ -704,7 +818,35 @@ class TestSkillMdWiring:
         assert "(`UNKNOWN` still counts" in src
         assert "wrong line count with exit 0" in src
         mob = WIRED_SKILL_MDS[1].read_text(encoding="utf-8")
-        assert "Handle `GEMINI_MODEL: MISSING` as `/pr-cycle-deep` does" in mob
+        assert "Handle `GEMINI_MODEL: MISSING` and " in mob
+
+    def test_dv_dt_043_isolation_no_login_has_its_own_branch(self) -> None:
+        """DV-DT-043: ISOLATION_NO_LOGIN 在每個 Step 0 分支點都有處理，且不叫使用者重新登入。
+
+        只寫在狀態表或 FAQ 不夠：agent 照分支做事，少一處就會落到「重新登入再試」的迴圈。
+        """
+        src = WIRED_SKILL_MDS[0].read_text(encoding="utf-8")
+        step0 = src[src.index("### Step 0a") : src.index("MODE={{3-voice-full-mob | 2-voice-mob}}")]
+        row = next(ln for ln in step0.splitlines() if ln.startswith("| `GEMINI_AUTH:` |"))
+        assert re.findall(r"`([A-Z_]+)`", row.split("|")[2]) == [
+            "ONBOARDED",
+            "KEY_SET",
+            "KEY_WHITESPACE_PREFIX",
+            "ISOLATION_NO_LOGIN",
+            "NOT_AUTHED",
+        ]
+        warm = step0[: step0.index("### Step 0b")]
+        assert "`GEMINI_AUTH: ISOLATION_NO_LOGIN` → re-run **0b** without re-login" in warm
+        assert (
+            "`GEMINI_AUTH: ISOLATION_NO_LOGIN` → also **stop**, but never ask for re-login" in step0
+        )
+        assert "nor `GEMINI_AUTH: ISOLATION_NO_LOGIN`: never cache a one-run skip" in step0
+        for path in WIRED_SKILL_MDS:
+            text = path.read_text(encoding="utf-8")
+            zero = next(ln for ln in text.splitlines() if ln.startswith("| 0 (no auth failures;"))
+            assert "`GEMINI_MODEL: MISSING` or `GEMINI_AUTH: ISOLATION_NO_LOGIN`" in zero, path
+        mob = WIRED_SKILL_MDS[1].read_text(encoding="utf-8")
+        assert "and `GEMINI_AUTH: ISOLATION_NO_LOGIN` as `/pr-cycle-deep` does" in mob
 
     def test_dv_dt_041_step_0a_uses_auth_only(self) -> None:
         """DV-DT-041: pr-cycle-deep Step 0a warm path 實際呼叫 `detect_voices.py --auth-only`。

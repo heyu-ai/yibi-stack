@@ -11,7 +11,7 @@ allow-list 只需兩條精確 entry（預設模式與 `--auth-only` 各一條絕
   CODEX: BINARY_OK | NOT_FOUND
   CODEX_AUTH: KEY_SET | KEY_WHITESPACE_PREFIX | FILE_EXISTS | NOT_AUTHED
   GEMINI: BINARY_OK | NOT_FOUND            （agy；保留 GEMINI 前綴以相容 cache 的 GEMINI_OK）
-  GEMINI_AUTH: ONBOARDED | KEY_SET | KEY_WHITESPACE_PREFIX | NOT_AUTHED
+  GEMINI_AUTH: ONBOARDED | KEY_SET | KEY_WHITESPACE_PREFIX | ISOLATION_NO_LOGIN | NOT_AUTHED
   GEMINI_MODEL: AVAILABLE | MISSING | UNKNOWN | NOT_CHECKED
   GEMINI_ALLOW_LIST: OK | MISSING
 
@@ -21,7 +21,8 @@ GEMINI_MODEL 以 `agy models` 確認釘選的模型代號（AGY_MODEL）存在�
 
 模型可用且 auth 為 ONBOARDED 時，再以 agy_isolate.py --list-models 在 R1 的隔離環境查一次登入：
 一般環境登入正常，不代表 R1 的私有 HOME 也讀得到登入（issue #754）。隔離環境要求登入時回報
-GEMINI_AUTH: NOT_AUTHED 與 GEMINI_MODEL: NOT_CHECKED。這個檢查看不到額度，額度用完仍要到 R1 才知道。
+GEMINI_AUTH: ISOLATION_NO_LOGIN 與 GEMINI_MODEL: NOT_CHECKED；不用 NOT_AUTHED，因為那個狀態的處理是
+重新登入，在這裡沒有用。這個檢查看不到額度，額度用完仍要到 R1 才知道。
 
 用法：
   python3 detect_voices.py              # Step 0b：完整偵測（6 行）
@@ -56,9 +57,10 @@ AGY_SCRIPTS = ("agy-r1-stage1.sh", "agy-r1-stage2.sh", "agy-r2.sh")
 AGY_MODEL = "gemini-4-neon-high"
 AGY_MODELS_TIMEOUT_SECS = 30.0
 ISOLATION_HELPER = Path(__file__).resolve().parent / "agy_isolate.py"
-# 後備上限。helper 自己會先逾時並清掉私有 HOME（沙箱探測 15 秒＋`agy models` 30 秒）；
-# 這裡要比兩者相加更長，因為外層逾時是 SIGKILL，helper 來不及清理。
+# 後備上限：helper 通常會先自己逾時（沙箱探測 15 秒＋`agy models` 30 秒）。機器很忙時仍可能超過，
+# 所以逾時先送 SIGTERM，讓 helper 停掉 agy、刪除含登入檔副本的私有 HOME，寬限期後才 SIGKILL。
 ISOLATION_TIMEOUT_SECS = 60.0
+ISOLATION_GRACE_SECS = 10.0
 # agy 1.6.7 實測：`agy models` 印 `Please sign in to view available models`，review 印
 # `authentication required`。措辭不是 API；改掉時落到「無法確認」並警告，不會誤判成沒登入。
 _SIGN_IN_RE = re.compile(r"sign[\s-]+in|authentication\s+required", re.IGNORECASE)
@@ -147,6 +149,15 @@ def gemini_auth(env: Mapping[str, str], home: Path) -> str:
     return _key_state(env, GEMINI_KEYS) or "NOT_AUTHED"
 
 
+def _listed_slugs(stdout: str) -> list[str]:
+    """`agy models` 左欄的代號；每列是「代號<TAB>顯示名」（agy 1.6.1 實測）。
+
+    要求 tab：一般文字（例如要求登入的訊息）或只有顯示名的格式抓不到任何代號，
+    由呼叫端判為查不出結論，不會誤判成 MISSING 或 AVAILABLE。
+    """
+    return re.findall(r"^([a-z][a-z0-9.]*(?:-[a-z0-9.]+)+)\t", stdout, re.MULTILINE)
+
+
 def gemini_model(env: Mapping[str, str], auth: str) -> str:
     """釘選的模型代號是否在 `agy models` 左欄。auth 不正常時不呼叫 agy（可能觸發登入流程）。"""
     agy = shutil.which("agy", path=env.get("PATH"))
@@ -166,9 +177,7 @@ def gemini_model(env: Mapping[str, str], auth: str) -> str:
     except (OSError, subprocess.TimeoutExpired) as e:
         _warn(f"`agy models` 無法完成（{type(e).__name__}），未確認 {AGY_MODEL} 是否可用")
         return "UNKNOWN"
-    # 每列是「代號<TAB>顯示名」（agy 1.6.1 實測）。要求 tab：一般文字（例如要求登入的訊息）
-    # 或只有顯示名的格式抓不到任何代號，落到 UNKNOWN，不會誤判成 MISSING 或 AVAILABLE
-    slugs = re.findall(r"^([a-z][a-z0-9.]*(?:-[a-z0-9.]+)+)\t", proc.stdout, re.MULTILINE)
+    slugs = _listed_slugs(proc.stdout)
     if proc.returncode != 0 or not slugs:
         _warn(
             f"`agy models` 失敗或輸出無法解析（exit {proc.returncode}），"
@@ -182,41 +191,71 @@ def gemini_model(env: Mapping[str, str], auth: str) -> str:
     return "MISSING"
 
 
-def isolated_login_missing(env: Mapping[str, str]) -> bool:
-    """R1 的隔離環境是否讀不到 agy 登入。只有 agy 明確要求登入才回 True；查不出結論只警告。"""
+def _stop_helper(proc: subprocess.Popen[str]) -> None:
+    """先 SIGTERM 讓 helper 停掉 agy 並刪除私有 HOME；寬限期後才 SIGKILL，並說明可能的殘留。"""
+    proc.terminate()
     try:
-        proc = subprocess.run(  # nosec B603
-            [
-                sys.executable,
-                str(ISOLATION_HELPER),
-                "--list-models",
-                "--timeout-secs",
-                str(int(AGY_MODELS_TIMEOUT_SECS)),
-            ],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            env=dict(env),
-            timeout=ISOLATION_TIMEOUT_SECS,
-            check=False,
+        proc.communicate(timeout=ISOLATION_GRACE_SECS)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        _warn(
+            "隔離檢查無法正常結束，已強制終止；系統暫存目錄可能殘留 agy-review-* "
+            "（內含 agy 登入檔副本）與執行中的 agy，請手動確認並清除"
         )
+
+
+def _run_isolated_models(env: Mapping[str, str]) -> tuple[int, str, str]:
+    with subprocess.Popen(  # nosec B603
+        [
+            sys.executable,
+            str(ISOLATION_HELPER),
+            "--list-models",
+            "--timeout-secs",
+            str(int(AGY_MODELS_TIMEOUT_SECS)),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        env=dict(env),
+    ) as proc:
+        try:
+            stdout, stderr = proc.communicate(timeout=ISOLATION_TIMEOUT_SECS)
+        except BaseException:  # 含 KeyboardInterrupt：任何離開路徑都不能留下私有 HOME
+            _stop_helper(proc)
+            raise
+    return proc.returncode, stdout, stderr
+
+
+def isolated_state(env: Mapping[str, str]) -> str:
+    """在 R1 的隔離環境查登入與模型：OK | NO_LOGIN | MISSING | UNKNOWN。
+
+    OK 需要正向證據（清單裡有釘選的代號），exit 0 本身不算。警告不轉印 agy 的輸出：
+    錯誤行可能帶 key（例如請求 URL），而這裡的 stderr 會進 session transcript。
+    """
+    try:
+        code, stdout, stderr = _run_isolated_models(env)
     except (OSError, subprocess.TimeoutExpired) as e:
         _warn(f"無法在 R1 的隔離環境確認 agy 登入（{type(e).__name__}），R1 可能失敗")
-        return False
-    if proc.returncode == 0:
-        return False
-    if _SIGN_IN_RE.search(proc.stderr):
+        return "UNKNOWN"
+    slugs = _listed_slugs(stdout)
+    if code == 0 and AGY_MODEL in slugs:
+        return "OK"
+    if code == 0 and slugs:
+        _warn(f"R1 的隔離環境列不出釘選的模型 {AGY_MODEL}，但一般環境列得出來")
+        return "MISSING"
+    if _SIGN_IN_RE.search(stdout + "\n" + stderr):
         _warn(
             "agy 在一般環境已登入，但在 R1 的隔離環境要求登入；重新登入多半無效。"
             "請檢查 agy_isolate.py 的 private_home() 是否漏帶 agy 新增的登入檔（issue #754）"
         )
-        return True
-    detail = (proc.stderr.strip().splitlines() or ["沒有錯誤訊息"])[-1]
+        return "NO_LOGIN"
     _warn(
-        f"無法在 R1 的隔離環境確認 agy 登入（exit {proc.returncode}），R1 可能失敗：{detail[:300]}"
+        f"無法在 R1 的隔離環境確認 agy 登入（exit {code}），R1 可能失敗；"
+        f"原因請自行在終端機執行 `python3 {ISOLATION_HELPER} --list-models` 查看（輸出可能含 key）"
     )
-    return False
+    return "UNKNOWN"
 
 
 def agy_allow_list(home: Path) -> str:
@@ -258,9 +297,13 @@ def detect(env: Mapping[str, str], home: Path, *, auth_only: bool) -> list[str]:
     codex = codex_auth(env, home)
     gemini = gemini_auth(env, home)
     model = gemini_model(env, gemini)
-    # KEY_SET 靠環境變數，隔離環境照樣繼承，不以登入檢查否決
-    if gemini == "ONBOARDED" and model == "AVAILABLE" and isolated_login_missing(env):
-        gemini, model = "NOT_AUTHED", "NOT_CHECKED"
+    # KEY_SET 靠環境變數，隔離環境照樣繼承，不以登入檢查否決。UNKNOWN 只警告，不丟掉 voice
+    if gemini == "ONBOARDED" and model == "AVAILABLE":
+        isolated = isolated_state(env)
+        if isolated == "NO_LOGIN":
+            gemini, model = "ISOLATION_NO_LOGIN", "NOT_CHECKED"
+        elif isolated == "MISSING":
+            model = "MISSING"
     if auth_only:
         return [f"CODEX_AUTH: {codex}", f"GEMINI_AUTH: {gemini}", f"GEMINI_MODEL: {model}"]
     return [

@@ -90,6 +90,7 @@ Use the Read tool to try reading `~/.claude/mob-detection-cache`:
     or broke. Do **not** proceed and do **not** silently drop the voice. Show the fix command for
     that voice (see the Step 0b report block / Troubleshooting), wait for the user to
     re-authenticate, then re-run Step 0 from **0b** (full re-detect + refresh cache). `GEMINI_MODEL:` `MISSING` / `NOT_CHECKED` → re-run **0b** too.
+    `GEMINI_AUTH: ISOLATION_NO_LOGIN` → re-run **0b** without re-login.
   - **Non-zero exit, or not exactly 3 lines** → `[FAIL]`, stop; see **Script failure** in Step 0b.
 - **File does not exist** (Read tool returns error): run Step 0b directly.
 
@@ -118,12 +119,12 @@ It prints six lines, always in this order, and exits 0 whatever the detection re
 | `CODEX:` | `BINARY_OK` / `NOT_FOUND` | `codex` on `PATH` |
 | `CODEX_AUTH:` | `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `FILE_EXISTS` / `NOT_AUTHED` | `CODEX_API_KEY` or `OPENAI_API_KEY`, else non-empty `~/.codex/auth.json` |
 | `GEMINI:` | `BINARY_OK` / `NOT_FOUND` | `agy` on `PATH` (the `GEMINI` prefix is kept for the cache's `GEMINI_OK` key) |
-| `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY`. `ONBOARDED` is re-checked inside R1's isolation; sign-in required there → `NOT_AUTHED` + `[WARN]` |
-| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models`; `UNKNOWN` = the query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
+| `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `ISOLATION_NO_LOGIN` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY`. `ISOLATION_NO_LOGIN` = onboarded, but agy still asks for sign-in inside R1's isolation |
+| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models` (`ONBOARDED`: also inside R1's isolation); `UNKNOWN` = the query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
 | `GEMINI_ALLOW_LIST:` | `OK` / `MISSING` | all 3 agy script paths are allow-listed in `~/.claude/settings.json` |
 
 A `[WARN]` on stderr means `~/.codex/auth.json`, agy `onboarding.json` or `settings.json` could not be checked,
-read or parsed, or has the wrong shape (treated as absent), or the pinned model is missing or unconfirmed — relay the `[WARN]` text to the user. It never prints a key's value.
+read or parsed, or has the wrong shape (treated as absent), or the pinned model or isolated login is missing or unconfirmed — relay the `[WARN]` text to the user. It never prints a key's value.
 **Script failure (Step 0a and 0b)**: any non-zero exit (2 = bad argument, or python could not find the script),
 or a line count other than 6 (3 with `--auth-only`), is `[FAIL]` — stop and show stderr verbatim.
 stderr containing `can't open file`, or a wrong line count with exit 0, means the installed copy is missing or
@@ -143,10 +144,12 @@ An external reviewer is "available" = binary OK + auth OK (Codex or Gemini); Gem
 `KEY_WHITESPACE_PREFIX`) is **not** "available". Do not enter the count table below and do not
 silently count it as one fewer voice (the user would then assume it is uninstalled, not broken):
 **stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (it adds 0 below); never switch models.
+`GEMINI_AUTH: ISOLATION_NO_LOGIN` → also **stop**, but never ask for re-login (the login already works outside the isolation):
+the user picks fixing the file list in `agy_isolate.py` `private_home()`, or no Gemini this run (it adds 0 below).
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING` or `GEMINI_AUTH: ISOLATION_NO_LOGIN`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
 | **1** (Codex or Gemini) | **2-voice mob** (Claude + 1 external; cross-model debate is already meaningful) |
 | **2** (Codex + Gemini) | **3-voice full mob** (broadest coverage) |
 
@@ -157,7 +160,8 @@ Detection results:
 - Claude  ✓ (pr-review-toolkit; if that plugin is not installed → /code-review fallback)
 - Codex   ✓ / ✗ / ✗ (auth failed; run codex login then re-run Step 0)
 - Gemini (agy) ✓ / ✗ / ✗ (auth failed: ONBOARDED or KEY_SET either works;
-                run agy to complete browser OAuth (onboardingComplete → true), or set GEMINI_API_KEY env var)
+                run agy to complete browser OAuth (onboardingComplete → true), or set GEMINI_API_KEY env var;
+                ISOLATION_NO_LOGIN: do not log in again; fix private_home() or skip Gemini this run)
 - Gemini model: AVAILABLE / MISSING / UNKNOWN / NOT_CHECKED
 - Allow list: OK / MISSING (MISSING only adds a prompt per agy call; fix: make patch-agy-allow-list)
 
@@ -169,7 +173,8 @@ Mode: {{2-voice-mob | 3-voice-full-mob | REDIRECT}}
 Proceed to Step 1?
 ```
 
-After detection completes (not REDIRECT, no auth failures, `GEMINI_MODEL` not `MISSING`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` via the Write tool (for Step 0a):
+After detection completes (not REDIRECT, no auth failures, neither `GEMINI_MODEL: MISSING`
+nor `GEMINI_AUTH: ISOLATION_NO_LOGIN`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` via the Write tool (for Step 0a):
 
 ```text
 DATE={{today YYYY-MM-DD}}
@@ -2078,11 +2083,12 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Issue | How to handle |
 | --- | --- |
 | How to avoid the three pr-test-analyzer traps (fake test / presence-only / no-CI)? | Three anti-patterns to always check: (1) **Fake test** (inverse of mutation testing) — the test case logic has a silent bug; all cases PASS but some test action never fires (e.g. env-var override test takes the unset branch; empty value not actually exported, so it runs the same path as another case); "all green" masks a scenario never tested. Fix: mutation testing intuition — intentionally break one production line and check whether that test case **really** fails; if not, it's a fake test. (2) **Presence test ≠ contract test** — `grep function_name` confirming the function is called is the weakest form; if the invariant is "the function must be called **with the correct args**" (e.g. the deploy script must call the guard helper with the **correct default context**), the test must verify the full contract (`function_name <expected_arg>` paired), not just function name presence. (3) **Test not wired to CI = half-finished test** — submitting a test file with no CI / pre-commit / git-hook / `make test` trigger means regressions are only caught when an operator manually runs tests; operators rarely do this spontaneously. Fix: "wired to CI?" should be listed alongside "what to test" and "how to test" as the three required test-design elements. Choose the mechanism per tech stack: Python repos use pre-commit local hook + `files:` regex; TS/JS use husky / lefthook; Go / Rust use `make test` + CI workflow `step: run: make test`. Common requirement: changing production code triggers tests automatically. |
-| Cache hit but a cached-available voice's auth now fails | Step 0a re-verifies auth on every warm-path run; on `NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` it stops and shows the fix command — re-auth, then re-run Step 0b (refreshes the cache). The static check cannot see a present-but-expired token; that case is caught at use-time by the R1 fail-loud (`agy_validate.py` / codex error) |
+| Cache hit but a cached-available voice's auth now fails | Step 0a re-verifies auth on every warm-path run; on `NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` it stops and shows the fix command — re-auth, then re-run Step 0b (refreshes the cache); on `ISOLATION_NO_LOGIN` it re-runs Step 0b without re-auth. The static check cannot see a present-but-expired token; that case is caught at use-time by the R1 fail-loud (`agy_validate.py` / codex error) |
 | Want to force full re-detection (new voice configured, cache predates it) | Delete `~/.claude/mob-detection-cache` and re-run — Step 0a falls through to full Step 0b detection |
 | Step 0 zero available (all NOT_FOUND or auth failed) | This skill terminates; run `/pr-review-cycle` instead (Claude-only is sufficient) |
 | Step 0 detects `KEY_WHITESPACE_PREFIX` | Key has a leading space (e.g. copied from terminal); run `export CODEX_API_KEY="${CODEX_API_KEY# }"` or the corresponding key name to strip leading space, then re-run Step 0 |
-| `GEMINI_AUTH: NOT_AUTHED` (agy not configured) | If stderr has a `[WARN]` naming `agy_isolate.py`, the normal login works but R1's private HOME cannot see it: logging in again will not help; fix the file list in `private_home()`, or skip Gemini this run. Otherwise run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true; or `export GEMINI_API_KEY=...` |
+| `GEMINI_AUTH: NOT_AUTHED` (agy not configured) | Run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true; or `export GEMINI_API_KEY=...` |
+| `GEMINI_AUTH: ISOLATION_NO_LOGIN` | The normal login works but R1's private HOME cannot see it, so logging in again will not help. agy probably added a login file: add it to the list in `agy_isolate.py` `private_home()` (issue #754), or skip Gemini this run |
 | Step 0 detects only one external voice (Codex or agy, not both) | Enter 2-voice mob (Claude + that voice); normal workflow |
 | Codex or agy detected but auth failed | Codex: `codex login`, or `export OPENAI_API_KEY=...`; agy: run `agy` to complete OAuth, or `export GEMINI_API_KEY=...` |
 | `GEMINI_MODEL: MISSING` / `UNKNOWN` | Run `agy models` to see the cause. `MISSING`: skip Gemini this run, or change the pin in all five places together: the three `agy-*.sh` scripts, `agy_isolate.py`, and `AGY_MODEL` in `detect_voices.py` (DV-DT-056 fails on drift). `UNKNOWN`: continue; R1 decides |
