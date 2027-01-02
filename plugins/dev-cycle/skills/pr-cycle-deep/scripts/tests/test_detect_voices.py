@@ -860,6 +860,17 @@ class TestIsolatedAuth:
         lines = dv.detect(env, tmp_path, auth_only=True)
         assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: MISSING"]
 
+    @pytest.mark.parametrize("ending", ["kill -TERM $$", "exit 143"])
+    def test_dv_dt_079_interrupted_normal_query_is_inconclusive(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+    ) -> None:
+        """DV-DT-079: 一般環境的 agy 印了登入提示後被訊號中止 → UNKNOWN，照樣查隔離環境。"""
+        self._helper(tmp_path, monkeypatch, r"print('gemini-4-neon-high\tG')")
+        _write_onboarding(tmp_path, {"onboardingComplete": True})
+        env = _fake_agy(tmp_path, f"echo 'Error: Please sign in'\n{ending}")
+        lines = dv.detect(env, tmp_path, auth_only=True)
+        assert lines[1:] == ["GEMINI_AUTH: ONBOARDED", "GEMINI_MODEL: UNKNOWN"]
+
     def test_dv_dt_078_ctrl_c_during_grace_still_kills_and_warns(
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:

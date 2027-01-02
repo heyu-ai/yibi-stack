@@ -202,7 +202,9 @@ def gemini_model(env: Mapping[str, str], auth: str) -> str:
         return "UNKNOWN"
     slugs = _listed_slugs(proc.stdout)
     if proc.returncode != 0 or not slugs:
-        if _SIGN_IN_RE.search(proc.stdout + "\n" + proc.stderr):
+        # 被訊號中止（負值，或經 shell 轉成 128 以上）就不是結論，和隔離檢查一致
+        finished = 0 <= proc.returncode < 128
+        if finished and _SIGN_IN_RE.search(proc.stdout + "\n" + proc.stderr):
             _warn("agy 要求登入；請執行 `agy` 登入後重跑 Step 0（有設 API key 也一樣）")
             return "NO_LOGIN"
         _warn(
