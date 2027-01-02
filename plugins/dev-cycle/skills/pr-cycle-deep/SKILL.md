@@ -282,7 +282,8 @@ Before creating or reviewing the PR, its body MUST contain this exact PR-specifi
 送出訊息前，拿草稿和原本的合約（PR 上的，修訂時是凍結的那份）逐欄比對，每一處不同都列成「舊文字 → 新文字」。
 平常不列的三種欄位有缺漏、例外或新要求，或 PR 不是這位使用者開的，也要列出來。
 
-收到確認後依序做這三步，任一步不成立就 `[FAIL]` 停止，三步都完成才算凍結：
+收到確認後依序做這三步，任一步不成立就 `[FAIL]` 停止，三步都完成才算凍結。PR 已存在時，
+起草前先照下方「PR 認領」執行 `acquire`，發布前再執行 `verify --same-head`：
 
 1. **核對**：草稿的每一條（含「和原本規格不同的地方」）都在訊息裡，文字相同。修訂時改為核對每一處差異都在訊息裡。少了就補問。
 2. **發布**：建立 PR，或重讀 PR body 後只把合約段落換成草稿。等待期間合約段落被別人改過 → 重新比對、重新問。
@@ -374,9 +375,51 @@ which is the safe direction):
   label, following the exit table above).
 - The user cancelling, or the live PR turning `MERGED` / `CLOSED` (Step 6 recheck, Step 10 gate).
 
+使用者取消或 circuit breaker 交還給使用者時，同時執行
+`python3 ~/.agents/skills/pr-cycle-deep/scripts/pr_claim.py release --pr {{pr_number}}`，
+讓其他 session 不必等認領過期。
+
 **Never remove it in Step 5b**: posting the summary precedes the fixes, and yibi-mvp #2449 was merged
 6 minutes after its summary with the Critical fix still local. Allow-list:
 `Bash(bash /Users/<you>/.agents/skills/pr-cycle-deep/scripts/review-label.sh *)`.
+
+#### PR 認領（issue #741；避免兩個 session 同時處理同一個 PR）
+
+PR 一存在就認領，**在起草合約、詢問使用者之前**（既有 PR 在 Step 1 一開始；新 PR 在
+`gh pr create` 之後立刻執行）：
+
+```bash
+python3 ~/.agents/skills/pr-cycle-deep/scripts/pr_claim.py acquire --pr {{pr_number}}
+```
+
+使用者確認後、上方三步的「發布」**之前**，查核認領仍是自己的、PR head 沒變：
+
+```bash
+python3 ~/.agents/skills/pr-cycle-deep/scripts/pr_claim.py verify --pr {{pr_number}} --same-head
+```
+
+| Exit | 意義 | 處理 |
+| --- | --- | --- |
+| `0` | 認領是本 session 的（head 未變） | 繼續 |
+| `3` | head 在確認期間變了，或沒有自己的認領 | 不發布。讀新 commit：合約任何一條不再成立、或多了合約沒有的行為 → 改合約，列「舊文字 → 新文字」再請使用者確認；只改用詞、格式或紀錄 → 告訴使用者 head 已變、用同一份合約。兩種都重跑 `acquire` 再 `verify` |
+| `4` | 別的 session 持有認領，或本 session 的認領曾被取代（訊息會給 `acquire` 指令） | **停止**，把輸出告訴使用者；`acquire` 與 `take-over` 都要有使用者指示才能執行，agent 不自行重新認領。別人持有中：使用者指定接手時執行 `pr_claim.py take-over --pr {{pr_number}} --reason "<使用者的話>"`。本 session 被取代過、目前無人持有：一併列出 PR 的新 commit，使用者指示繼續後執行訊息附的 `acquire` |
+| 其他 | 查不到認領狀態 | `[FAIL]` 停止 |
+
+- 上表是 `pr_claim.py` 的 exit code。`review_checkpoint.py` 因認領被擋時回 `2`（與它其他的拒絕相同），
+  `preflight-pr-push.sh` 回 `4`。錯誤訊息附的指令用絕對路徑，照貼即可。
+- 認領是一則 PR 留言。同一 session（`PR_CLAIM_SESSION`，否則 `CLAUDE_CODE_SESSION_ID` 加
+  `CODEX_THREAD_ID`）或同一個 worktree 視為本人，`--resume`、`/clear` 後重跑不會被擋。代價：兩個 session 共用同一個
+  worktree 時擋不住，只會印 `[WARN]`。
+- 超過 6 小時（`PR_CLAIM_TTL_HOURS`）沒有活動的認領視為過期，別的 session 會直接取代並印 `[WARN]`。
+  `review_checkpoint.py`（`--read-only` 除外）與 `preflight-pr-push.sh` 會自動查核並刷新（`resume`
+  只查核不刷新），`start` 也會認領；被取代的 session 在下一個這類動作停下，即使取代者之後已釋出
+  或過期，也要重新 `acquire`。
+- 權限查不到的認領會讓查核停下；`take-over` 與 `release` 不受影響。
+- 只採信有寫入權（admin／maintain／write）者的認領，逐一查 `collaborators/<login>/permission`。
+  查詢需要本帳號有 push 權限：沒有時（例如對別人的 repo 開 PR）`acquire` 不貼留言、直接 exit 2；
+  PR 上已有認領而查不到權限時，push 前 gate 也會停。這種 repo 用 `PR_CLAIM_DISABLE=1`。
+- 停用：`PR_CLAIM_DISABLE=1`。Allow-list：
+  `Bash(python3 /Users/<you>/.agents/skills/pr-cycle-deep/scripts/pr_claim.py *)`。
 
 ---
 
@@ -1492,7 +1535,9 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/preflight-pr-push.sh "{{pr_number}}"
 `preflight-pr-push.sh` requires `git`, `gh` and `jq` on PATH. It is read-only: only live `OPEN`, the expected PR head, a matching local
 branch, and a local fast-forward pass. Exit `2` means `MERGED`/`CLOSED`; exit `3` means the
 branch/head moved or local history is not a fast-forward; exit `1` means invalid input,
-unavailable tools/API, malformed metadata, or invalid local state. **Every nonzero blocks
+unavailable tools/API, malformed metadata, or invalid local state. Exit `4` means another session
+holds the PR claim (Step 1「PR 認領」; the gate also needs `python3` and may refresh this session's
+own claim comment). **Every nonzero blocks
 the push**; preserve local fix commits and report the reason. Never refresh the expected SHA
 blindly, force-push, or retry an unguarded push to bypass the gate.
 

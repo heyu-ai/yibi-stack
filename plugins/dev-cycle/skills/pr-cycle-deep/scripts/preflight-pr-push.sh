@@ -2,9 +2,11 @@
 # Existing-PR fix pushes only. Run immediately before push in the same && chain:
 #   bash preflight-pr-push.sh <pr-number> <expected-pr-head> && git push
 # Reads the caller's Git/GitHub context; never pushes or changes refs itself.
+# It may refresh this session's own PR claim comment (pr_claim.py).
 # Exit 0: OPEN, expected remote head, matching branch and local fast-forward.
 # Exit 1: usage, unavailable tools/API, malformed response or invalid local state.
 # Exit 2: MERGED/CLOSED. Exit 3: branch/head mismatch or non-fast-forward.
+# Exit 4: another session holds the PR claim.
 # This is a preflight, not an atomic GitHub-state/Git-push lock. Keep the post-push check.
 
 set -euo pipefail
@@ -69,6 +71,23 @@ fi
 if ! git merge-base --is-ancestor "$EXPECTED_HEAD" "$LOCAL_HEAD"; then
     echo "[STOP] Local HEAD $LOCAL_HEAD is not a fast-forward of PR head $EXPECTED_HEAD" >&2
     exit 3
+fi
+command -v python3 >/dev/null 2>&1 || fail "Required tool unavailable: python3"
+# pr_claim.py exit 4: another session holds this PR. Skip with PR_CLAIM_DISABLE=1.
+if [ "${PR_CLAIM_DISABLE:-}" != 1 ]; then
+    # Without BASH_SOURCE (zsh, script on stdin) the script directory is unknown and
+    # would fall back to $PWD, which holds untrusted checkout files.
+    if [ -n "${ZSH_VERSION:-}" ] || [ -z "${BASH_VERSION:-}" ] || [ -z "${BASH_SOURCE:-}" ]; then
+        fail "Run this gate as 'bash /path/to/preflight-pr-push.sh'; no push authorized"
+    fi
+    SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    CLAIM_RC=0
+    python3 "$SCRIPT_DIR/pr_claim.py" verify --pr "$PR_NUMBER" >&2 || CLAIM_RC=$?
+    if [ "$CLAIM_RC" -eq 4 ]; then
+        exit 4
+    elif [ "$CLAIM_RC" -ne 0 ]; then
+        fail "Cannot verify the PR claim; no push authorized"
+    fi
 fi
 printf '[OK] PR #%s is OPEN; branch=%s PR_HEAD=%s LOCAL_HEAD=%s\n' \
     "$PR_NUMBER" "$PR_BRANCH" "$PR_HEAD" "$LOCAL_HEAD"

@@ -108,7 +108,7 @@ FIX_PROMPT_ANCHOR = "ignore its `## Author's description` section"
 # flipped the meaning ("risks that were not shown count as accepted") with the suite green. The
 # anchors say WHICH clause went missing; the snapshot is the guard. A new hash belongs in the same
 # commit as the text edit, and a reviewer reads it as a rule change.
-CONFIRMATION_SHA256 = "17a41a516173bc74e2a0b05e6e20185b11dde4aeba14b7a0d119b6b4536104fa"
+CONFIRMATION_SHA256 = "415eba66612b249a8fcf6b7640700f6f4b34ce571b1a4f0f0a27a0e3ebef1325"
 CONTRACT_FLOW_SHA256 = "c0e84a9d38b950e708de70f146a2600cf17a850f4d73235771f5a59299a24e8e"
 R1_CONTEXT_SHA256 = "ceb8474877f25691dcf7c15f54b139d3d79313ecdf2750318276ac6fb6e76f2c"
 FIX_PROMPT_SHA256 = "c9df076233b3460feaa54ac6cf9c40006c7a33f67751cb55daaec0b02ecf6d67"

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from pr_claim import guard as claim_guard
 from pre_review_check import ensure_review_dir, read_red_first_report
 
 STEPS = (
@@ -627,6 +628,8 @@ def main() -> int:
                 and previous.get("review_round") == 2
             ):
                 raise ValueError("本 PR 已進入 pass 2；start 不得重設兩輪上限")
+        if not args.read_only:
+            claim_guard(root, live["url"], live["headRefOid"], args.action)
         if args.action == "start" or (
             args.read_only and args.action == "begin-attempt" and not path.exists()
         ):

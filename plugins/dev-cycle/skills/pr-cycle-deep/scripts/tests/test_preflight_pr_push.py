@@ -92,6 +92,7 @@ class RepoCase:
 def repo_case(tmp_path: Path) -> RepoCase:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+    env["PR_CLAIM_DISABLE"] = "1"  # 認領行為見 test_pr_claim.py
     remote = tmp_path / "remote.git"
     remote.mkdir()
     _git(remote, env, "init", "--bare", "-q", "-b", "main")
