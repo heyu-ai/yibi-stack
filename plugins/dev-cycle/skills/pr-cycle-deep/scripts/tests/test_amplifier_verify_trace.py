@@ -152,3 +152,20 @@ class TestLocateTraceChecker:
         assert (
             amplifier_verify.locate_trace_checker(tmp_path / "repo", home=tmp_path / "home") is None
         )
+
+
+def test_avt_inc_001_unread_testplan_from_real_checker_is_must(tmp_path: Path) -> None:
+    """AVT-INC-001: yibi-mvp PR #3702 的中文表頭，經真的 checker 要成為 MUST。"""
+    checker = _SCRIPT.parents[4] / "sdd" / "scripts" / "check_testplan_trace.py"
+    change = tmp_path / "openspec" / "changes" / "0334"
+    change.mkdir(parents=True)
+    (change / "testplan.md").write_text(
+        "| TC-ID | Kind | Seam | Precondition | 步驟 | 預期結果 |\n|---|---|---|---|---|---|\n"
+        "| ABC-VL-001 | auto | api | 無 | 呼叫 | 200 |\n",
+        encoding="utf-8",
+    )
+    findings = Findings()
+    result = amplifier_verify.run_trace_checker(checker, tmp_path, change)
+    assert amplifier_verify.apply_trace_result(findings, result, enforced=False) is None
+    assert any("unparsable" in m for m in findings.must), result
+    assert any("unread-table" in m for m in findings.must), result

@@ -106,7 +106,7 @@ Test cases that cannot be automated SHALL be listed in a `## Manual Verification
 
 ### Requirement: Checker exit codes separate findings from configuration errors
 
-The checker SHALL exit 0 when no FAIL finding exists, 1 when at least one FAIL finding exists, and 2 on a configuration error: a repository root that does not exist, a `--change` name with no matching active change directory, or a testplan containing `trace: enforced` whose TC table cannot be parsed. A legacy testplan (without `trace: enforced`) whose TC table cannot be parsed SHALL produce an `unparsable` WARN finding instead. A configuration error SHALL NOT be reported as a clean result. The OpenSpec root SHALL default to `openspec/` and SHALL be overridable with `--openspec-dir` for host projects that keep it elsewhere.
+The checker SHALL exit 0 when no FAIL finding exists, 1 when at least one FAIL finding exists, and 2 on a configuration error: a repository root that does not exist, a `--change` name with no matching active change directory, or a testplan containing `trace: enforced` whose TC table cannot be parsed. A legacy testplan (without `trace: enforced`) whose TC table cannot be parsed SHALL produce an `unparsable` finding instead: a FAIL for a touched change and a WARN for every other change. A change is touched when it is named by `--change`, or when the current branch or working tree edits its `testplan.md`, its `specs/`, or a test file bound to one of its TC-IDs that no other active testplan defines, relative to the base ref; a pure move SHALL NOT count. When `CI` is set and the base ref cannot be determined, every active change SHALL be treated as touched. An archived testplan added or edited by the current branch SHALL be checked for unread content. A touched change whose testplan yields no TC rows, or has TC definition rows that were not read (`unread-table`), SHALL be a FAIL. The checker SHALL print how many changes, TCs, Manual Verification items and test functions it examined. A configuration error SHALL NOT be reported as a clean result. The OpenSpec root SHALL default to `openspec/` and SHALL be overridable with `--openspec-dir` for host projects that keep it elsewhere.
 
 #### Scenario: unknown-change-is-config-error
 
@@ -120,12 +120,17 @@ The checker SHALL exit 0 when no FAIL finding exists, 1 when at least one FAIL f
 
 #### Scenario: unparsable-legacy-testplan-warns
 
-- **WHEN** a testplan without `trace: enforced` has no parsable TC table
+- **WHEN** a testplan without `trace: enforced` of an untouched change has no parsable TC table
 - **THEN** the checker reports an `unparsable` WARN for that change and does not exit 2 because of it
+
+#### Scenario: unparsable-touched-testplan-fails
+
+- **WHEN** a touched change has a testplan with no parsable TC table or with unread TC rows
+- **THEN** the checker reports a FAIL finding for that change and exits 1
 
 ### Requirement: Report mode lists bindings without modifying files
 
-With `--report`, the checker SHALL print, for each TC, its Kind, its bound test node IDs in the form `path::Class::function`, and its finding status, and SHALL NOT write to any file. Report mode SHALL exit 0 unless a configuration error occurs.
+With `--report`, the checker SHALL print, for each TC, its Kind, its bound test node IDs in the form `path::Class::function`, and its finding status, and SHALL NOT write to any file. Report mode SHALL exit 0 unless a configuration error occurs, except that `--report --change <name>` SHALL exit 1 when that change has unchecked content (`unparsable` or `unread-table`).
 
 #### Scenario: report-is-read-only
 

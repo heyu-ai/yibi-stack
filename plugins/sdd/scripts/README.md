@@ -157,7 +157,7 @@ uv run python plugins/sdd/scripts/check_testplan_trace.py --report
 | `--change` | all active changes | Check/report one change, retaining all active/archive TC ownership; an unknown name exits 2 |
 | `--tests-dir` | repo root | Repeatable; scans `test_*.py`, `*_test.py`, and `*.test.*`/`*.spec.*` with js/jsx/ts/tsx extensions |
 | `--strict` | false | Treat every enforced finding as FAIL and require all Manual Verification items checked |
-| `--report` | false | Print the TC-to-test-nodeid table; always exits 0 unless configuration is invalid |
+| `--report` | false | Print the TC-to-test-nodeid table; exits 0, except that `--report --change` exits 1 when that change has unread content (`unparsable`, `unread-table`) |
 | `--summary` | false | Print every FAIL line, but collapse WARNs into one line per change with per-kind counts (used by the pre-commit hook) |
 
 ### Findings
@@ -169,7 +169,8 @@ uv run python plugins/sdd/scripts/check_testplan_trace.py --report
 | `mismatch` | testplan 有 scenario 映射時，測試的 `spec:` slug 不在映射內，或測試沒有 `spec:` 行 |
 | `collision` | The same TC-ID is also defined in another active or archived testplan |
 | `manual-open` | Under `--strict`, a Manual Verification item is still unchecked |
-| `unparsable` | A legacy testplan has no parsable TC table (WARN only) |
+| `unparsable` | No TC row was read from the testplan (FAIL for a touched change, otherwise WARN) |
+| `unread-table` | TC definition rows were not read: unrecognised column names, or extra text in the ID cell (FAIL for a touched change, otherwise WARN) |
 
 `Scenario slug / AC` 混合欄以逗號／分號（半形或全形）及 `/` 分隔，括號內不切分。
 AC／OQ 編號使用 ASCII 數字，可以附半形或全形括號註記；括號內一律是說明，不當成 scenario。
@@ -180,6 +181,44 @@ AC／OQ 編號使用 ASCII 數字，可以附半形或全形括號註記；括�
 Severity: only a testplan that declares `trace: enforced` **and** has a `Kind`
 column escalates to FAIL, and only under `--strict` or when its tasks.md has at
 least one checkbox and every checkbox is checked. Everything else is WARN.
+
+### Touched changes
+
+A change with unread content must not pass silently when the current work touches it.
+A change is **touched** when `--change` names it, or when the branch or working tree
+(committed, staged, unstaged or untracked, compared with the base ref) edits its
+`testplan.md`, a file under its `specs/`, or a test file bound to one of its TC-IDs
+that no other active testplan defines (a shared ID has no identifiable owner).
+Editing only `tasks.md`, `proposal.md` or `design.md`, or moving a directory without
+changing content, does not touch it. A `testplan.md` added or edited under
+`changes/archive/` in this branch is also checked for unread content.
+
+The base ref is the first that exists of `TESTPLAN_TRACE_BASE`,
+`origin/$GITHUB_BASE_REF`, `origin/HEAD`, `origin/main`, `origin/master`.
+Set `TESTPLAN_TRACE_BASE` when the PR targets another branch; locally the comparison
+otherwise uses the default branch and may block changes this branch never edited.
+Without a usable base (no remote, shallow clone, not a git repository) the run prints a
+`[WARN]`; when `CI` is set, every active change is then treated as touched, otherwise
+only uncommitted changes count. A base that already contains HEAD also warns and
+leaves only uncommitted changes.
+
+`actions/checkout` fetches one commit by default, so a CI job has no base and every
+change with unread content fails on every PR. Set `fetch-depth: 0` on the checkout.
+
+### What counts as unread
+
+TC rows in a table whose ID column or headers are not recognised, rows separated from
+their table by a blank line, tables without a leading `|`, quoted tables, and tables
+after an unclosed fence. AC-ID and US-ID tables, struck-through IDs, and reference
+tables (no step or expected column) naming archived or already-read TCs are ignored.
+**Not detected**: TCs defined only as headings or prose, and IDs written with
+underscores or lowercase letters (`TC_002`, `aaa-003`).
+
+Every run prints one `[INFO]` line on stderr with the number of changes, TCs, MV items
+(judged / parsed) and test functions it examined.
+
+To disable the new failures, set `TESTPLAN_TRACE_ALLOW_UNCHECKED=1`; the findings
+stay as WARN and the run prints that the switch is on.
 
 Exit codes: `0` no FAIL; `1` at least one FAIL; `2` configuration error (repo root
 missing, unknown `--change`, enforced testplan without a parsable TC table).
@@ -204,7 +243,7 @@ project's `.pre-commit-config.yaml`:
       entry: python3 <sdd-plugin-installPath>/scripts/check_testplan_trace.py --summary --openspec-dir openspec
       language: system
       pass_filenames: false
-      files: (^|/)(testplan\.md|tasks\.md|test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(test|spec)\.(js|jsx|ts|tsx))$
+      files: (^|/)(testplan\.md|tasks\.md|specs/.*\.md|test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(test|spec)\.(js|jsx|ts|tsx))$
       verbose: true
 ```
 

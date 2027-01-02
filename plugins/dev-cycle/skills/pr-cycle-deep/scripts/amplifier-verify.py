@@ -13,7 +13,8 @@ Exit codes:
   0 — testplan.md missing on a change whose proposal.md `type:` does not require one
       (eng / ops / bug / poc / docs); printed as [WARN] and the TC check is skipped
   1 — MUST findings (missing spec: trace on test that targets a TC, or a FAIL line from the sdd
-      plugin's check_testplan_trace.py — one MUST per FAIL line) — blocks merge
+      plugin's check_testplan_trace.py — one MUST per FAIL line, including `unparsable` /
+      `unread-table` for a testplan that was not fully read) — blocks merge
   1 — SHOULD findings only (check_testplan_trace.py WARN lines, summarised into one SHOULD with
       per-kind counts; coverage gap, or a TC mapped to an empty / undeclared / conflicting
       Test Seam, or TCs carrying a Seam column with no recognised declaration; printed as [WARN];
@@ -155,7 +156,8 @@ _TC_ID_RE = re.compile(r"\b[A-Z][A-Z0-9]*-(?:[A-Z]{2,}-)?[A-Z]*\d{2,4}\b")
 # Requiring the separator costs only the unattested `TCID` spelling.
 _TC_ID_COL_RE = re.compile(r"^\s*[A-Z]{2,}[-_ ]ID\s*$", re.IGNORECASE)
 _SLUG_COL_RE = re.compile(r"scenario\s*slug|^\s*slug\s*$", re.IGNORECASE)
-_STATUS_COL_RE = re.compile(r"^\s*status\s*$", re.IGNORECASE)
+# `Covered` 是 sdd testplan 範本自己的欄名；只認 `Status` 時整張覆蓋表解析成 0 列且沒有任何訊息
+_STATUS_COL_RE = re.compile(r"^\s*(?:status|covered|coverage)\s*$", re.IGNORECASE)
 
 _MISSING_STATUS_TERMS = {"missing", "partial"}
 

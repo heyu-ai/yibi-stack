@@ -476,14 +476,20 @@ class TestManualAndUnparsable:
         items = [ManualItem("MV-002", False, "reviewer sees it"), ManualItem("MV-003", True, "ok")]
         plan = _plan({}, manual=items)
         findings = check_trace([_change("c", plan, 5, 3)], {}, [], strict=True)
-        assert _kinds(findings) == [("manual-open", "MV-002", "FAIL")]
+        # 只有 MV、沒有任何 TC 的 plan：未改到時只多一筆 WARN，改到時是 FAIL
+        assert _kinds(findings) == [("manual-open", "MV-002", "FAIL"), ("unparsable", "-", "WARN")]
+        touched = check_trace(
+            [_change("c", plan, 5, 3)], {}, [], strict=True, touched=frozenset({"c"})
+        )
+        assert ("unparsable", "-", "FAIL") in _kinds(touched)
 
     def test_tpt_dt_061_manual_items_ignored_without_strict(self) -> None:
         """TPT-DT-061: manual-open is a strict-mode finding only."""
         from check_testplan_trace import ManualItem
 
         plan = _plan({}, manual=[ManualItem("MV-002", False, "x")])
-        assert check_trace([_change("c", plan)], {}, [], strict=False) == []
+        findings = check_trace([_change("c", plan)], {}, [], strict=False)
+        assert _kinds(findings) == [("unparsable", "-", "WARN")]
 
     def test_tpt_dt_062_unparsable_legacy_warns(self) -> None:
         """TPT-DT-062: a legacy plan with no TC table -> unparsable WARN (spec)."""

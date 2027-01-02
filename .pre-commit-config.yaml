@@ -143,7 +143,8 @@ repos:
 
       # testplan 與測試的雙向追溯（openspec change enforce-testplan-trace）。非 strict：legacy
       # testplan 與開發中的 change 只報 [WARN]；宣告 trace: enforced 且 tasks.md 全勾的 change
-      # 才會 exit 1 擋下。CI 的 `pre-commit run --all-files` 也會跑到這支，故 ci.yml 不另設 step。
+      # 才會 exit 1 擋下。另外，本次分支改到的 change 若讀不到 TC 或有 TC 列沒讀進來，一律 exit 1
+      # （停用：TESTPLAN_TRACE_ALLOW_UNCHECKED=1）。CI 的 `pre-commit run --all-files` 也會跑到這支，故 ci.yml 不另設 step。
       # 證據：verified on pre-commit 4.6.2——本 repo `pre-commit run check-testplan-trace --all-files`
       # 得 Passed（legacy change 只 [WARN]）；拋棄式 repo 放一個 trace: enforced、tasks.md 全勾、
       # auto TC 未綁定的 change，`--summary` 得 `[FAIL] missing` 且 rc=1，補上 `tc:` 後 rc=0。
@@ -152,7 +153,7 @@ repos:
         entry: python3 plugins/sdd/scripts/check_testplan_trace.py --summary
         language: system
         pass_filenames: false
-        files: (^|/)(testplan\.md|tasks\.md|test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(test|spec)\.(js|jsx|ts|tsx))$
+        files: (^|/)(testplan\.md|tasks\.md|specs/.*\.md|test_[^/]*\.py|[^/]*_test\.py|[^/]*\.(test|spec)\.(js|jsx|ts|tsx))$
         verbose: true
 
       - id: lint-skill-overlap
