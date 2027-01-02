@@ -48,6 +48,7 @@ def _case(tmp_path: Path) -> tuple[Path, dict[str, str]]:
                 "state": "OPEN",
                 "baseRefName": "main",
                 "headRefOid": _git(root, env, "rev-parse", "HEAD"),
+                "comments": [],
             }
         )
     )

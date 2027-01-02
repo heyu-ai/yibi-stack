@@ -1401,26 +1401,26 @@ exit 0 且 final 未改變後，才執行 `review_checkpoint.py advance --pr {{p
 ### Step 5b — Post review summary to PR
 
 先執行 Step 5a 並確認 exit `0`（即使 resume 的 `next:` 是 Step 5b 也不能跳過）。
-在修復前將彙整結果貼到 PR，留下決策紀錄。每個 Bash call 重新取得 `REVIEW_DIR`：
+在修復前將彙整結果貼到 PR，留下決策紀錄。MUST 用下面的指令貼，不要自己用 `gh` 貼 `final.md`：
+checkpoint 記錄還有必修項目時，它會讓留言第一個可見行是「修正尚未推送，先不要合併」（`final.md` 不變）。
 
 ```bash
-WT_ROOT=$(git rev-parse --show-toplevel)
-REVIEW_DIR="$WT_ROOT/.pr-review"
-gh pr comment "{{pr_number}}" --body-file "$REVIEW_DIR/final.md"
+python3 ~/.agents/skills/pr-cycle-deep/scripts/review_checkpoint.py post-summary --pr {{pr_number}}
 ```
 
 - **exit 0** → report the comment URL; if Round 2 has a non-empty `blocking set`, jump to Step 7 circuit breaker, else **continue to Step 5c**.
-- **non-zero** (auth / network / PR not found) → `[WARN] 無法貼 review summary 到 PR`; show the user the manual command;
+- **exit 4** (auth / network) → `[WARN] 無法貼 review summary 到 PR`; show the user the manual command it printed;
   if Round 2 has a non-empty `blocking set`, jump to Step 7 circuit breaker, else **continue to Step 5c**.
+- **exit 2** → 沒有貼出。照錯誤訊息處理（final 或裁決變了就回 Step 5 重新彙整），不得改用手動貼文繞過。
 
-First-time use may prompt for permission → add `Bash(gh pr comment:*)` to `settings.local.json`
-(rule 16 safe form). Post once in Round 1; after Step 7, MUST re-post `final.md` whenever consensus
-changed **or** Round 2 recorded any new non-blocking findings (so PR-comment-only items in Step 5c Route 1
-are actually recorded on the PR).
+Post once in Round 1; after Step 7, MUST re-post whenever consensus changed, the previous post opened
+with that warning, **or** Round 2 recorded any new non-blocking findings (so PR-comment-only items in
+Step 5c Route 1 are actually recorded on the PR).
 
 Do **not** touch the `review-in-progress` label here: the fixes have not been made yet (see Step 1).
 
 貼文成功或依上表回報失敗後，執行 `review_checkpoint.py advance --pr {{pr_number}} --next "Step 5c"`。
+還有必修項目、而 PR 上最新的本輪審查留言沒有先寫那句警告時，它回 exit `2`：重跑 `post-summary` 再推進。
 
 ---
 
