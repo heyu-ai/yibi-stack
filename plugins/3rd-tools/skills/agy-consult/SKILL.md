@@ -58,17 +58,16 @@ which agy 2>/dev/null && echo "AGY_BIN: OK" || echo "AGY_BIN: NOT_FOUND"
 
 AGY_BIN: NOT_FOUND → 停止。提示使用者安裝：`pip install antigravity-cli`。
 
-### Step 0b: Auth 確認（兩次獨立 bash call，不合併 if/elif）
+### Step 0b: Auth 確認
 
 ```bash
 python3 -c 'import json,pathlib,sys; p=pathlib.Path.home()/".gemini"/"antigravity-cli"/"cache"/"onboarding.json"; sys.exit(0 if p.is_file() and json.loads(p.read_text()).get("onboardingComplete") else 1)' && echo "AGY_AUTH: ONBOARDING_OK" || echo "AGY_AUTH: NO_ONBOARDING"
 ```
 
-```bash
-python3 -c 'import os,sys; sys.exit(0 if os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") else 1)' && echo "AGY_AUTH: ENV_KEY_OK" || echo "AGY_AUTH: NO_ENV_KEY"
-```
-
-兩次均非 OK → 停止。提示：直接執行 `agy`（互動模式）完成瀏覽器 OAuth，或在 `.env` 設定 `GEMINI_API_KEY`。
+`NO_ONBOARDING` → 停止。提示：直接執行 `agy`（互動模式）完成瀏覽器 OAuth。
+不要用 `GEMINI_API_KEY` 或 `GOOGLE_API_KEY` 代替登入：agy 1.6.7 沒有登入時，設了 key 仍要求登入
+（2027-01-02 以假的 key 實測 `agy models` 與 `agy -p`；沒有測過有效的 key）。
+`ONBOARDING_OK` 只代表曾經登入過，登出後仍是 OK；之後出現 `authentication required` 就重新登入。
 （agy 1.2.3 **沒有** `auth` 子命令，實測 `agy help auth` 回 `Error: unknown subcommand: auth`。）
 
 ### Step 0c: Allow-list 提示（非阻斷，只提示）
@@ -149,7 +148,7 @@ Clean exit 後，呈現完整輸出，不截斷、不摘要。
 |------|------|
 | `agy: command not found` | `pip install antigravity-cli`，確認 `agy` 在 PATH |
 | Auth 失敗，`onboardingComplete` 為 false | 直接執行 `agy` 進互動模式完成瀏覽器 OAuth（agy 1.2.3 沒有 `auth` 子命令） |
-| 無 API key 且 onboarding 未完成 | 在 `.env` 加入 `GEMINI_API_KEY=<your-key>` 或 `GOOGLE_API_KEY=<your-key>`（兩者均可） |
+| 出現 `authentication required` 或 `Please sign in`（設了 API key 也一樣） | 直接執行 `agy` 進互動模式登入。API key 不能代替登入，原因見 Step 0b |
 | `onboarding.json` 損毀（JSON 解析錯誤） | 刪除後重建：`rm ~/.gemini/antigravity-cli/cache/onboarding.json`，再執行 `agy` 完成 OAuth |
 | 問題內容含雙引號 / `$VAR` / backtick | 不影響——問題本文透過 Write tool 寫進固定路徑 `$CLAUDE_JOB_DIR/tmp/agy-consult-question.txt`，`consult.sh` 不吃任何參數、只讀這個檔案，問題內容不會被 shell 展開或執行 |
 | 一直 timeout、沒有任何輸出或原因 | 兩個常見成因（agy 1.2.3 實測）：(1) Bash tool timeout 沒設 600000，腳本在 agy 回來前就被砍（此時 exit 143，agy 的 stderr 仍會由 trap 補送）；(2) agy 自己的 `--print-timeout` 到期——此時 agy **exit 0 並回半截輸出**，腳本以 exit 124 擋下並把該輸出存檔。問題若需要 agy 翻遍整個目錄（例如「列出所有 module 的函式」），縮小範圍、直接點名檔案；或用 `AGY_PRINT_TIMEOUT_SECS` 調整，範圍 1-570（**再高會被腳本擋下**：預算計的是 agy 內部時間，牆鐘還要加上它約 2 秒的啟動，貼著 600 設等於讓 harness 先砍掉診斷） |
