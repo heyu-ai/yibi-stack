@@ -39,6 +39,11 @@ SOFT_DENY_MARKER = b"soft-denying tool confirmation"
 # 呼叫端應直接把 voice 標成 unavailable，不要再整段重跑。第一次的 shell 被拒必然重現，整段重跑
 # 只是多花兩次呼叫，賭模型這次會遵守 guard。回這個碼時 helper 一定已經呼叫 agy 兩次。
 ADMIN_POLICY_EXIT = 3
+# --list-models 專用的退出碼，讓 detect_voices.py 不必從文字猜是誰失敗。agy 自己的非零退出碼
+# 換成前者（124 與 128 以上除外：和逾時、訊號分不開，原樣回報）；後者優先於其他結果。其餘非零
+# 代表 agy 沒有跑完（沙箱不可用、私有 HOME 建不起來、逾時、訊號）。
+LIST_AGY_FAILED_EXIT = 10
+CLEANUP_FAILED_EXIT = 11
 # 重跑預算額外扣掉的安全邊際（秒）。wrapper 的 AGY_ELAPSED 從啟動 helper 之前開始算，涵蓋
 # 直譯器啟動、import 與結束時的工作目錄清理；這些時間不在 helper 自己的計時內，不扣就可能讓
 # 重跑的有效結果被外層判成逾時（exit 124）。
@@ -170,6 +175,9 @@ def private_home(scratch: Path) -> Path:
     state = gemini / "antigravity-cli"
     (state / "cache").mkdir(parents=True)
     for relative in (
+        # 0 byte 標記檔：agy 看到它才從 keyring 讀 unified login 的 token。少了它，agy 會回
+        # `authentication required`，也不退回 oauth_creds.json（agy 1.6.7 實測，issue #754）。
+        "antigravity-unified-session",
         "oauth_creds.json",
         "google_accounts.json",
         "settings.json",
@@ -198,6 +206,42 @@ def private_home(scratch: Path) -> Path:
         if original.exists():
             (gemini / relative).symlink_to(original, target_is_directory=original.is_dir())
     return home
+
+
+def writable_temp_parent(protected: list[Path]) -> Path:
+    """Never place writable scratch (it holds login copies) under a checkout or its metadata.
+
+    TMPDIR is caller-controlled, and --list-models has no --repo-root, so any `.git` entry
+    above the directory counts as a checkout (lexists: a file or a dangling link also does).
+    """
+
+    def unsafe(parent: Path) -> bool:
+        ancestors = (parent, *parent.parents)
+        return any(path in ancestors for path in protected) or any(
+            os.path.lexists(path / ".git") for path in ancestors
+        )
+
+    parent = Path(tempfile.gettempdir()).resolve()
+    if unsafe(parent):
+        parent = Path("/tmp").resolve()  # nosec B108 -- mkdtemp creates a private 0700 directory
+    if unsafe(parent):
+        raise ValueError(
+            "temporary directory is inside a git checkout or its metadata; set TMPDIR outside it"
+        )
+    return parent
+
+
+def isolated_env(scratch: Path) -> dict[str, str]:
+    """review 與 --list-models 共用的環境；兩者必須相同，Step 0 的檢查才代表 R1。"""
+    return {
+        **os.environ,
+        "HOME": str(private_home(scratch)),
+        "TMPDIR": str(scratch),
+        "TMP": str(scratch),
+        "TEMP": str(scratch),
+        "XDG_CACHE_HOME": str(scratch / "cache"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
 
 
 def sandbox_prefix(root: Path, scratch: Path) -> list[str]:
@@ -380,13 +424,18 @@ def cleanup_workspace(root: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check-backend", action="store_true")
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        help="在與 review 相同的隔離環境執行 `agy models`（不送模型請求），供 Step 0 確認登入",
+    )
     parser.add_argument("--repo-root", type=Path)
     parser.add_argument("--agy-log", type=Path)
     parser.add_argument("--timeout-secs", default=os.environ.get("AGY_PRINT_TIMEOUT_SECS"))
     parser.add_argument("--model", default="gemini-4-neon-high")
     parser.add_argument("--prompt-file", type=Path)
     args = parser.parse_args()
-    if not args.check_backend and any(
+    if not (args.check_backend or args.list_models) and any(
         value is None for value in (args.repo_root, args.agy_log, args.prompt_file)
     ):
         parser.error("--repo-root, --agy-log and --prompt-file are required")
@@ -402,23 +451,31 @@ def main() -> int:
         if repo:
             common = os.fsdecode(git(repo, "rev-parse", "--git-common-dir")).strip()
             protected.append((repo / common).resolve())
-        # Never place writable scratch under the checkout/common-dir, even with a
-        # caller-controlled TMPDIR. A source rooted at /tmp must use another host.
-        temp_parent = Path(tempfile.gettempdir()).resolve()
-        if any(temp_parent == path or path in temp_parent.parents for path in protected):
-            temp_parent = Path("/tmp").resolve()  # nosec B108 -- mkdtemp creates a private 0700 directory
-        if any(temp_parent == path or path in temp_parent.parents for path in protected):
-            raise ValueError(
-                "temporary directory is inside protected repository metadata; set TMPDIR outside it"
-            )
+        # A source rooted at /tmp must use another host.
+        temp_parent = writable_temp_parent(protected)
         root = Path(tempfile.mkdtemp(prefix="agy-review-", dir=temp_parent)).resolve()
         scratch = root / "scratch"
         scratch.mkdir()
         prefix = sandbox_prefix(root, scratch)
-        env = dict(os.environ)
-        check_backend(prefix, root, scratch, env)
+        check_backend(prefix, root, scratch, dict(os.environ))
         if args.check_backend:
             return 0
+        executable = shutil.which("agy")
+        if executable is None:
+            raise ValueError("agy not found on PATH")
+        if args.list_models:
+            code, stdout, stderr = run_child(
+                [*prefix, executable, "models"],
+                cwd=scratch,
+                env=isolated_env(scratch),
+                timeout=budget,
+            )
+            sys.stdout.buffer.write(stdout)
+            sys.stdout.flush()
+            sys.stderr.buffer.write(stderr)
+            sys.stderr.flush()
+            # 124 是 run_child 的逾時，128 以上是訊號：都不是 agy 自己的結論，原樣回報。
+            return code if code in (0, 124) or code >= 128 else LIST_AGY_FAILED_EXIT
         # prompt 檔由父行程讀取，不交給模型解析 @file；大 diff 也不進任何 argv。
         guard = (
             "[REVIEWER CONSTRAINT — 最高優先] 你是唯讀 code reviewer。"
@@ -431,18 +488,8 @@ def main() -> int:
         snapshot = root / "snapshot"
         snapshot.mkdir()
         snapshot_head(repo, snapshot, head)
-        home = private_home(scratch)
-        env.update(
-            HOME=str(home),
-            TMPDIR=str(scratch),
-            TMP=str(scratch),
-            TEMP=str(scratch),
-            XDG_CACHE_HOME=str(scratch / "cache"),
-            PYTHONDONTWRITEBYTECODE="1",
-        )
-        executable = shutil.which("agy")
-        if executable is None:
-            raise ValueError("agy not found on PATH")
+        env = isolated_env(scratch)
+        home = Path(env["HOME"])
 
         def invoke(text: str, log: Path, seconds: int) -> tuple[int, bytes, bytes, bytes]:
             code, stdout, stderr = run_child(
@@ -552,8 +599,12 @@ def main() -> int:
             if root is not None:
                 cleanup_workspace(root)
         except (OSError, NotImplementedError) as exc:
-            print(f"[FAIL] 無法清除隔離工作目錄 {root}；仍有暫存狀態需處理：{exc}", file=sys.stderr)
-            raise SystemExit(1) from exc
+            # detect_voices.py 從 stderr 最後一行取出這個路徑；改措辭要一起改。先換行：agy 的輸出
+            # 可能沒有換行，接在同一行就分不出哪一段是 agy 的內容。
+            print(
+                f"\n[FAIL] 無法清除隔離工作目錄 {root}；仍有暫存狀態需處理：{exc}", file=sys.stderr
+            )
+            raise SystemExit(CLEANUP_FAILED_EXIT if args.list_models else 1) from exc
         finally:
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)

@@ -109,12 +109,13 @@ Outcome mapping for this skill:
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Terminate** — tell the user to run `/code-review {{pr_number}}` (Claude-only, report-only). Never route to `/pr-review-cycle`: it pushes fixes to the author's branch and ends in a merge |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING` or `GEMINI_AUTH: ISOLATION_NO_LOGIN`) | **Terminate** — tell the user to run `/code-review {{pr_number}}` (Claude-only, report-only). Never route to `/pr-review-cycle`: it pushes fixes to the author's branch and ends in a merge |
 | **1** (Codex or agy) | **2-voice mob** (Claude + 1 external) |
 | **2** (Codex + agy) | **3-voice full mob** |
 
 Any `BINARY_OK + NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` → do **not** silently drop the voice; show
-the fix command and wait for re-auth, then re-run detection (identical to `/pr-cycle-deep`). Handle `GEMINI_MODEL: MISSING` as `/pr-cycle-deep` does.
+the fix command and wait for re-auth, then re-run detection (identical to `/pr-cycle-deep`).
+Handle `GEMINI_MODEL: MISSING` and `GEMINI_AUTH: ISOLATION_NO_LOGIN` as `/pr-cycle-deep` does.
 
 Report the detected mode and wait for the user to confirm before continuing.
 
