@@ -2,7 +2,8 @@
 
 兩層：`test_hook_verdict` 以真實 payload 跑 hook；`test_verdict_matches_real_shell` 用假的
 gate／git／make／pre-commit 在真的 shell 執行同一串指令（gate 一律失敗），確認「hook 擋下」
-等於「push／commit 真的會在 gate 失敗時執行」。
+等於「push／commit 真的會在 gate 失敗時執行」。複合構造（`UNCHECKED_*`）hook 只提醒，
+真的 shell 那層仍然驗證它們各自會不會 push。
 
 事故來源：heyu-ai/yibi-story-engine PR #230、heyu-ai/yibi-firmware PR #323。
 """
@@ -165,6 +166,58 @@ ALLOW = {
     "make-ci-pipefail": f"set -o pipefail; make ci | tail -3 && {PUSH}",
 }
 
+# 複合構造：hook 不檢查、只提醒。前者在真的 shell 會在 gate 失敗時 push，後者不會
+UNCHECKED_RUNS = {
+    k: BLOCK.pop(k)
+    for k in (
+        "subshell-pipe",
+        "group-pipe",
+        "subshell-last-echo",
+        "or-subshell-exit",
+        "if-pipe",
+        "if-then-fi-semicolon",
+        "for-loop",
+        "substitution",
+        "pipefail-in-subshell-only",
+        "bash-c",
+        "retry-break",
+        "if-break",
+        "until-break",
+        "while-true-break",
+        "loop-body-push",
+        "bash-c-escaped-quotes",
+        "bash-c-ansi",
+        "bash-c-continuation",
+        "make-ci-if",
+    )
+}
+UNCHECKED_SAFE = {
+    k: ALLOW.pop(k)
+    for k in (
+        "or-group-exit",
+        "if",
+        "if-not-exit",
+        "substitution",
+        "subshell",
+        "retry-until-ok",
+        "until-ok",
+        "or-function",
+        "arithmetic-and-case",
+        "commit-message-heredoc",
+        "retry-then-exit",
+        "while-gate-body",
+        "for-or-exit",
+        "while-true-gate-break",
+        "status-after-substitution",
+    )
+}
+GROUPS = {
+    "block": BLOCK,
+    "allow": ALLOW,
+    "unchecked-runs": UNCHECKED_RUNS,
+    "unchecked-safe": UNCHECKED_SAFE,
+}
+
 # make ci／pre-commit 刻意只看「管線＋&&」，下列寫法在真的 shell 會 commit，仍放行
 ALLOWED_ON_PURPOSE = {
     "make-ci-semicolon-commit",
@@ -179,16 +232,18 @@ NO_GATE_RUN = {
     "grep-gate-name",
     "syntax-check",
     "echo-text",
-    "commit-message-heredoc",
     "make-lint",
 }
 
 
-def run_hook(command: str, *, env: dict[str, str] | None = None, cwd: Path | None = None) -> int:
+def run_hook(
+    command: str, *, env: dict[str, str] | None = None, cwd: Path | None = None
+) -> tuple[int, str]:
+    """回傳 exit code 與提醒內容。"""
     payload = json.dumps(
         {"tool_name": "Bash", "tool_input": {"command": command}}, ensure_ascii=False
     )
-    return subprocess.run(
+    result = subprocess.run(
         [sys.executable, str(HOOK)],
         input=payload.encode(),
         capture_output=True,
@@ -196,25 +251,42 @@ def run_hook(command: str, *, env: dict[str, str] | None = None, cwd: Path | Non
         cwd=cwd,
         check=False,
         timeout=30,
-    ).returncode
+    )
+    hint = ""
+    if result.stdout:
+        hint = json.loads(result.stdout)["hookSpecificOutput"]["additionalContext"]
+    return result.returncode, hint
 
 
-CASES = [pytest.param(c, 2, id=f"block-{k}") for k, c in BLOCK.items()] + [
-    pytest.param(c, 0, id=f"allow-{k}") for k, c in ALLOW.items()
+CASES = [
+    pytest.param(group, command, id=f"{group}-{name}")
+    for group, cases in GROUPS.items()
+    for name, command in cases.items()
 ]
 
 
-@pytest.mark.parametrize(("command", "expected"), CASES)
-def test_hook_verdict(command: str, expected: int) -> None:
-    assert run_hook(command) == expected
+@pytest.mark.parametrize(("group", "command"), CASES)
+def test_hook_verdict(group: str, command: str) -> None:
+    code, hint = run_hook(command)
+    assert code == (2 if group == "block" else 0)
+    assert ("did not check" in hint) == group.startswith("unchecked")
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["(cd x && ls) && git push", "for f in *; do git add $f; done; git commit -m x", "make ci ("],
+    ids=["no-gate-subshell", "no-gate-loop", "no-git"],
+)
+def test_no_reminder_without_gate_and_push(command: str) -> None:
+    assert run_hook(command) == (0, "")
 
 
 @pytest.mark.parametrize("locale", ["C", "zh_TW.UTF-8"])
 def test_locale_and_cwd_do_not_change_verdict(locale: str, tmp_path: Path) -> None:
     env = {"LC_ALL": locale, "HOME": str(tmp_path), "PYTHONUTF8": "0"}
     blocked = f"{BLOCK['tail']}  # 中文註解"
-    assert run_hook(blocked, env=env, cwd=tmp_path) == 2
-    assert run_hook(ALLOW["python-heredoc"], env=env, cwd=tmp_path) == 0
+    assert run_hook(blocked, env=env, cwd=tmp_path)[0] == 2
+    assert run_hook(ALLOW["python-heredoc"], env=env, cwd=tmp_path) == (0, "")
 
 
 def test_block_reason_goes_to_stderr() -> None:
@@ -231,7 +303,7 @@ def test_block_reason_goes_to_stderr() -> None:
 
 
 def test_can_be_disabled() -> None:
-    assert run_hook(BLOCK["tail"], env={"YIBI_PIPED_PUSH_GATE": "off"}) == 0
+    assert run_hook(BLOCK["tail"], env={"YIBI_PIPED_PUSH_GATE": "off"}) == (0, "")
 
 
 @pytest.mark.parametrize(
@@ -271,11 +343,10 @@ def _write_stub(path: Path, body: str) -> None:
 
 @pytest.mark.parametrize("shell", SHELLS)
 @pytest.mark.parametrize(
-    ("group", "case"),
-    [("block", k) for k in BLOCK] + [("allow", k) for k in ALLOW],
+    ("group", "case"), [(group, name) for group, cases in GROUPS.items() for name in cases]
 )
 def test_verdict_matches_real_shell(group: str, case: str, shell: str, tmp_path: Path) -> None:
-    command = (BLOCK if group == "block" else ALLOW)[case]
+    command = GROUPS[group][case]
     if case == "pipe-stderr" and shell == "/bin/bash":
         pytest.skip("bash 3.2 沒有 |&")
     if case == "pipestatus" and "zsh" in shell:
@@ -316,5 +387,6 @@ def test_verdict_matches_real_shell(group: str, case: str, shell: str, tmp_path:
         timeout=30,
     )
     no_gate_allow = group == "allow" and case in NO_GATE_RUN | ALLOWED_ON_PURPOSE
-    should_run = group == "block" or no_gate_allow
+    no_gate = case == "commit-message-heredoc"  # 沒有執行 gate
+    should_run = group in ("block", "unchecked-runs") or no_gate_allow or no_gate
     assert ran.exists() == should_run

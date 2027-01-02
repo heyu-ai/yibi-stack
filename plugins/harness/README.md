@@ -55,13 +55,25 @@ claude plugin install harness@yibi-stack
 | gate | 擋什麼 |
 |------|--------|
 | `preflight-pr-push.sh` | 接管線，或用 `;`、換行、`\|\|`、`&` 丟掉 exit status 之後 push／commit |
-| `make ci`、`pre-commit run` | 只擋「接了管線、又用 `&&` 或 `if` 串 push／commit」 |
+| `make ci`、`pre-commit run` | 只擋「接了管線、又用 `&&` 串 push／commit」 |
 
-放行：別段指令的管線、引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`、`if gate; then`、
-`$?`／`PIPESTATUS` 仍帶著 gate 結果時讀它。解析失敗一律放行。
+只檢查**平面寫法**：簡單指令以 `&&`、`||`、`;`、換行、`&`、管線串起來。放行：別段指令的管線、
+引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`，以及 `$?`／`PIPESTATUS` 仍帶著
+gate 結果時讀它。
 
-限制：不追變數裡的指令（`bash "$GATE"`）、function 內容、餵給 shell 的 heredoc、`eval`，`case`
-區塊整段略過，迴圈 body 只模擬一次。`make ci | tee log && grep -q passed log && git push` 這種改用文字判斷的寫法會被擋。
+### 只提醒、不擋的寫法
+
+指令裡有 gate 名稱與 push／commit，但用了下列構造時，hook 不判斷，只用 `additionalContext`
+告訴模型這條沒有檢查。這些寫法即使會在 gate 失敗時 push，也**不會被擋**：
+
+- 子 shell `( )`、群組 `{ }`、陣列與其他帶括號的寫法
+- `for`、`while`、`until`、`if`、`case`、`[[ ]]`、function
+- `bash -c`、`eval`、由 stdin 或 heredoc 讀指令的 shell
+- 命令替換 `$( )` 與反引號，**包括常見的 `git commit -m "$(cat <<'EOF' ...)"`**
+- 沒有結尾的引號等解析不了的寫法
+
+限制：不追變數裡的指令（`bash "$GATE"`）。`make ci | tee log && grep -q passed log && git push`
+這種改用文字判斷的寫法會被擋。
 
 ### 安裝到 `~/.claude`
 
