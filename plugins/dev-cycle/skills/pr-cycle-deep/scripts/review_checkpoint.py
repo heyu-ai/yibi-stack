@@ -180,11 +180,15 @@ def load(path: Path, pr: int, live: dict[str, Any], *, moved: bool = False) -> d
 
 
 def save(path: Path, state: dict[str, Any]) -> None:
+    replace_text(path, json.dumps(state, ensure_ascii=False, indent=2) + "\n")
+
+
+def replace_text(path: Path, text: str) -> None:
+    """原子換掉 path；path 若是 PR 分支預先放的 symlink，換掉它而不是寫到它指向的檔案。"""
     fd, name = tempfile.mkstemp(prefix=".checkpoint-", dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(state, stream, ensure_ascii=False, indent=2)
-            stream.write("\n")
+            stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(name, path)
@@ -700,7 +704,7 @@ def main() -> int:
                 raise ValueError("post-summary 只能在 Step 5b，且 final／裁決在 Step 5a 後未改變")
             final = (directory / "final.md").read_text(encoding="utf-8")
             draft = directory / "summary-comment.md"
-            draft.write_text(summary_comment(state, final), encoding="utf-8")
+            replace_text(draft, summary_comment(state, final))
             post = ("gh", "pr", "comment", state["pr_url"], "--body-file", str(draft))
             try:
                 result = {"url": command(root, *post), "pending_fixes": state["blocking"]}

@@ -238,3 +238,16 @@ def test_skill_step5b_posts_through_helper() -> None:
     assert "review_checkpoint.py post-summary --pr {{pr_number}}" in section
     assert NOTICE.removeprefix("# ") in section
     assert "\ngh pr comment" not in section and "`gh pr comment" not in text[:start] + text[end:]
+
+
+def test_planted_symlink_is_replaced_not_followed(case: tuple[Path, dict[str, str]]) -> None:
+    """PFN-EG-007: PR 分支預先放了 summary-comment.md symlink → 換掉它，不寫到它指向的檔案。"""
+    root, env = case
+    _at_5b(root, env, blocking=True)
+    victim = root.parent / "victim.txt"
+    victim.write_text("original")
+    draft = root / ".pr-review/summary-comment.md"
+    draft.symlink_to(victim)
+    assert _run(root, env, "post-summary").returncode == 0
+    assert victim.read_text() == "original"
+    assert not draft.is_symlink() and _comments(env)[0]["body"] == draft.read_text(encoding="utf-8")
