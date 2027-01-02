@@ -27,7 +27,10 @@
 
 set -euo pipefail
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH="" cd "$(dirname "$0")" && pwd)
+# shellcheck source=review_outputs.sh
+source "$SCRIPT_DIR/review_outputs.sh"
+review_begin codex stage1
 
 # 版本門檻與下方 -m 的 pin 必須一起改：gpt-6-astra 在 codex-cli 0.149.0 回 400「requires a
 # newer version of Codex」、0.154.0-alpha.6.2 正常（2026-09-16 實測）。在組裝輸入與呼叫
@@ -35,14 +38,6 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 if ! python3 "$SCRIPT_DIR/codex_version_gate.py" --min-version 0.154.0 --model gpt-6-astra --label "Codex R1 Stage 1"; then
     exit 1
 fi
-
-if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-    echo "[FAIL] 當前目錄不在 git repo 內（請在 worktree 目錄執行此 script）" >&2
-    exit 1
-fi
-
-WT_ROOT=$(git rev-parse --show-toplevel)
-REVIEW_DIR="$WT_ROOT/.pr-review"
 
 if [ ! -f "$REVIEW_DIR/diff.patch" ]; then
     echo "[FAIL] $REVIEW_DIR/diff.patch 不存在；請先執行 setup-review-dir.sh" >&2
@@ -77,14 +72,18 @@ CODEX_GUARD='IMPORTANT: Do NOT read or execute any files under ~/.claude/, ~/.ag
 # cat failure (empirically confirmed). The existence + non-empty gates above make that a
 # rare TOCTOU, but the bare form is strictly safer. A scoped ERR trap keeps the header's
 # "every failure carries [FAIL]" contract without re-introducing the set -e suppression.
+python3 "$SCRIPT_DIR/review_stamp.py" snapshot "$review_run"
 trap 'echo "[FAIL] codex-r1-input.md 組裝失敗（寫入或 cat 錯誤，見上方 stderr）" >&2' ERR
 {
     printf '%s\n\n' "$CODEX_GUARD"
-    cat "$REVIEW_DIR/prompt-r1.md"
+    cat "$review_run/prompt-r1.md"
     printf '\n\n--- DIFF UNDER REVIEW ---\n'
-    cat "$REVIEW_DIR/diff.patch"
-} > "$REVIEW_DIR/codex-r1-input.md"
+    cat "$review_run/diff.patch"
+} > "$review_run/codex-r1-input.md"
 trap - ERR
+# 保留完整的除錯副本，模型仍只讀自己的輸入。
+cp "$review_run/codex-r1-input.md" "$review_run/debug-input.md"
+review_move "$review_run/debug-input.md" "$REVIEW_DIR/codex-r1-input.md"
 
 # codex exec writes the review to STDOUT (codex review wrote to STDERR); diagnostics
 # go to STDERR. -s read-only keeps codex from mutating the tree.
@@ -95,26 +94,23 @@ trap - ERR
 # (models_cache.json priority 1, "Our most capable model for complex, demanding work");
 # requires codex-cli >= 0.154.0, enforced by codex_version_gate.py at the top of this script.
 if ! codex exec -C "$WT_ROOT" -s read-only -m gpt-6-astra -c 'model_reasoning_effort="high"' \
-    < "$REVIEW_DIR/codex-r1-input.md" \
-    > "$REVIEW_DIR/codex-r1-raw.md" \
+    < "$review_run/codex-r1-input.md" \
+    > "$review_run/codex-r1-raw.md" \
     2>"$REVIEW_DIR/codex-r1.stage1.log"; then
     echo "[FAIL] codex exec review 失敗，請查看 $REVIEW_DIR/codex-r1.stage1.log" >&2
     exit 1
 fi
 
-if [ ! -s "$REVIEW_DIR/codex-r1-raw.md" ]; then
-    echo "[FAIL] codex-r1-raw.md 空白，Stage 1 輸出異常（查看 codex-r1.stage1.log）" >&2
-    exit 1
-fi
+review_require_text "$review_run/codex-r1-raw.md"
 
 # Agentic-hijack detector (parity with agy_validate.py). If the guard failed to constrain
 # codex and it went agentic (exploring files, narrating tool calls), the output is non-empty
 # -- so the -s gate above passes -- but carries no review structure. Require at least one
 # review heading the prompt mandates (## Summary / ## Findings / ## Verdict); its absence
 # means non-review output would otherwise flow silently into Stage 2 extraction.
-if ! grep -qE '^[[:space:]]*##[[:space:]]+(Summary|Findings|Verdict)([[:space:]]|$)' "$REVIEW_DIR/codex-r1-raw.md"; then
+if ! grep -qE '^[[:space:]]*##[[:space:]]+(Summary|Findings|Verdict)([[:space:]]|$)' "$review_run/codex-r1-raw.md"; then
     echo "[FAIL] codex-r1-raw.md 不含 review 標記（## Summary/Findings/Verdict），疑似 agentic 輸出或格式異常（查看 codex-r1.stage1.log）" >&2
     exit 1
 fi
 
-echo "Codex R1 Stage 1 complete"
+review_complete "Codex R1 Stage 1 complete"

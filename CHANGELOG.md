@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - harness plugin 新增 `scripts/zsh_agent_shell.py`，可預覽、安裝、檢查或移除 Claude Code 專用的 zsh 設定。安裝與移除要加上 `--apply` 才會備份並寫入。新開的工作階段會把沒有符合檔案的萬用字元原樣傳給程式，並移除帶有互動旗標的 `cp`、`mv` 別名，覆寫時不再詢問。`no matches found` 提醒也會列出預覽指令。
+- dev-cycle 在 Claude Code 執行 `gh pr merge` 或 REST 合併指令前，會比對最新可信的審查紀錄與 PR 目前的版本。若有尚未審查的程式碼（含合併提交裡自行加入的內容）、審查未完成、同一指令先推送再合併、`--auto`，或檢查失敗，會先請使用者確認。查無審查紀錄時只提醒。
 - `pr-cycle-deep` 與 `mob-code-review-only` 準備 diff 時，會列出內容看不到的二進位檔並提醒附上原始碼；沒看到內容的 LGTM 不採計。圖片、影音、字型、PDF 與刪除的檔案不提醒。
 - 新增 `scripts/lint_hook_stdin_text.py`：檢查 hook 有沒有用文字模式讀 stdin，先只警告。
 - 新增 `scripts/setup_cloud_session.sh`：貼進 Claude Code cloud session 的 Setup script，就會安裝 `spectra` CLI（OpenSpectra）、yibi-stack 的 CLI 與 plugin。單項失敗或超過總時限（預設 200 秒）時放棄該項目並印 `[WARN]`，其他項目照裝；不是 Linux 或不是 root 時拒絕執行。設定方式與目前不能用的 skill 見 README「Cloud session」。
@@ -28,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `pr-cycle-deep` 與 `mob-code-review-only` 的 Gemini 不再因隔離環境讀不到 agy 登入而在 R1 一律認證失敗（#754）。Step 0 也會在同一個隔離環境確認登入，讀不到時派工前就回報 `GEMINI_AUTH: ISOLATION_NO_LOGIN`，可選擇這次跳過 Gemini，不會要求重新登入；agy 已登出則回報 `NOT_AUTHED`（只設 `GEMINI_API_KEY` 不能代替登入，說明已更正）。額度用完仍要到 R1 才會發現。
+- `pr-cycle-deep` 與 `mob-code-review-only` 重跑 Codex 或 agy 時，會先把舊結果改名為 `.prev`，失敗時將本次輸出移到 `.failed`。原始報告為空或只有空白字元時就停止萃取，避免把空報告或上一輪結果當成本輪通過。Stage 2 另外核對 Stage 1 成功時寫下的戳記（raw、diff、prompt 的 SHA-256），輸入變了或 Stage 1 沒跑就停止。輸出先寫到暫存目錄、成功才改名，被 SIGKILL 也不會在正式檔名留下半截內容。升級當下已有的 raw 沒有戳記，需重跑 Stage 1。
 - `red-first.sh` 的 PR body 暫存檔由 `pr-body.md` 改名為 `red-first-pr-body.md`。兩份 runbook 傳的 `--out-dir` 就是 PR 草稿所在的目錄，原本會把還沒送出的草稿蓋掉。
 - `/pr-retro` 改用 REST 讀取 PR 與 repo 身分（新增 `pr_context.py`），不再走 cloud session 會回 403 的 GraphQL。依分支找 PR 時，零個或多個候選、detached HEAD、分支追蹤別的遠端分支或推送到 `origin` 以外的 remote，或在預設分支上只有歷史 PR 時，都會停下來要求 `--pr <n>`。目前目錄的 repo 會尊重 `gh repo set-default`。`commits` 改為含 SHA、標題、內文、時間與作者姓名的物件，輸出分行以便分段讀取。雲端的回顧結果仍不會保留。
 - 非 UTF-8 環境（例如 Big5）下，指令含中文時 hook 不再無聲放行。受影響的是 repo 內的 9 支與 harness 出貨的 4 支，包括擋推送 main 的 `protect-push.sh`。已安裝 `protect-push` 的專案要重跑 `install-hook.sh` 才會更新。

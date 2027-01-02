@@ -109,12 +109,13 @@ Outcome mapping for this skill:
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Terminate** — tell the user to run `/code-review {{pr_number}}` (Claude-only, report-only). Never route to `/pr-review-cycle`: it pushes fixes to the author's branch and ends in a merge |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING` or `GEMINI_AUTH: ISOLATION_NO_LOGIN`) | **Terminate** — tell the user to run `/code-review {{pr_number}}` (Claude-only, report-only). Never route to `/pr-review-cycle`: it pushes fixes to the author's branch and ends in a merge |
 | **1** (Codex or agy) | **2-voice mob** (Claude + 1 external) |
 | **2** (Codex + agy) | **3-voice full mob** |
 
 Any `BINARY_OK + NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` → do **not** silently drop the voice; show
-the fix command and wait for re-auth, then re-run detection (identical to `/pr-cycle-deep`). Handle `GEMINI_MODEL: MISSING` as `/pr-cycle-deep` does.
+the fix command and wait for re-auth, then re-run detection (identical to `/pr-cycle-deep`).
+Handle `GEMINI_MODEL: MISSING` and `GEMINI_AUTH: ISOLATION_NO_LOGIN` as `/pr-cycle-deep` does.
 
 Report the detected mode and wait for the user to confirm before continuing.
 
@@ -206,15 +207,18 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/setup-review-dir.sh origin/{{base_br
 
 then per available voice: `codex-r1-stage1.sh` / `codex-r1-stage2.sh` (Codex), `agy-r1-stage1.sh` /
 `agy-r1-stage2.sh` (agy), the 4 `pr-review-toolkit` subagents (Claude), and for R2
-`codex-r2.sh` / `agy-r2.sh`. Read each voice's JSON → render compact `<voice>-r{1,2}.md` with
-the current attempt creation identity and Review scope. Exit 3 from the agy scripts
+`codex-r2.sh` / `agy-r2.sh`. Run Stage 2 only after Stage 1 succeeds. It rejects missing,
+empty or whitespace-only raw output before calling the model. Read only this attempt's successful
+R1 extraction to render compact `<voice>-r1.md`, and only this attempt's successful R2 Markdown for
+`<voice>-r2.md`, both with the current attempt creation identity and Review scope. Never aggregate or summarize `.prev`,
+`.failed` or `*.timeout-partial*` files. Exit 3 from the agy scripts
 `agy-r1-stage1.sh` / `agy-r2.sh` (not from `review_checkpoint.py`) means
 the organization admin policy still blocked a tool (shell, or a file read outside the workspace) after the
 helper's automatic no-shell re-run, so agy was already called twice:
 mark agy unavailable without re-running (see `/pr-cycle-deep` Step 3.2). Exit 124 from the same scripts
 normally means an agy print timeout, but it is also returned when the admin policy blocked the first call
 and too little budget remained for the no-shell re-run: that case did not time out, carries no
-`print timeout after` marker and quarantines no output; raise `AGY_PRINT_TIMEOUT_SECS` and retry.
+`print timeout after` marker and creates no `*.timeout-partial*` file; raise `AGY_PRINT_TIMEOUT_SECS` and retry.
 Preserve exact execution failures by phase;
 R1 exhaustion stops for explicit approval, whereas R2 failures do not erase valid R1 participation.
 

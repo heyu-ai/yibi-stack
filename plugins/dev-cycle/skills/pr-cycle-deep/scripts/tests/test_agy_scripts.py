@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import pytest
+from reviewer_fixtures import stamp_raw
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
 STAGE1 = SCRIPTS_DIR / "agy-r1-stage1.sh"
@@ -144,6 +145,7 @@ def agy_runtime_env(tmp_path: Path) -> dict[str, object]:
     (review / "diff.patch").write_text("diff --git a/x b/x\n", encoding="utf-8")
     (review / "changed-files.txt").write_text("seed.txt\n", encoding="utf-8")
     (review / "gemini-r1-raw.md").write_text("## Verdict\nLGTM seed.txt\n", encoding="utf-8")
+    stamp_raw(review / "gemini-r1-raw.md")
     (review / "prompt-r2.md").write_text("R2 PROMPT\n", encoding="utf-8")
     (review / "r1-aggregate.md").write_text("## Claude\nnothing\n", encoding="utf-8")
 
@@ -500,6 +502,8 @@ def test_agys_st_003_large_input_reaches_published_review_losslessly(
         expected.append(
             {"segment": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
         )
+    if stage == "stage2":
+        stamp_raw(inputs["raw"])
     env.update(AGY_FAKE_CAPTURE="0", AGY_FAKE_DIGEST="1")
     result = subprocess.run(  # nosec B603
         ["bash", str(script)],
@@ -608,11 +612,9 @@ def test_agys_st_011_stream_failure_is_not_published(
         assert completion not in result.stdout
         assert "[FAIL]" in result.stderr
         assert diagnostic in (review / log_name).read_text(encoding="utf-8")
-        if stage == "stage2":
-            assert not (review / artifact).exists()
-        else:
-            # 非逾時失敗仍保留原檔名的正文供診斷，不能誤稱所有失敗都會隔離改名。
-            assert (review / artifact).read_text(encoding="utf-8") == response
+        assert not (review / artifact).exists()
+        if stage != "stage2":
+            assert (review / f"{artifact}.failed").read_text(encoding="utf-8") == response
 
 
 @pytest.mark.parametrize("stage", ["stage1", "r2"])
@@ -627,7 +629,10 @@ def test_agys_st_012_review_without_verdict_is_rejected(
     result = _run_stream_stage(agy_runtime_env, stage, response)
     _, artifact, _, completion = _STREAM_STAGES[stage]
     review = Path(str(agy_runtime_env["repo"])) / ".pr-review"
-    assert (review / artifact).read_text(encoding="utf-8") == response
+    published = review / artifact
+    assert published.exists() == with_verdict
+    diagnostic = published if with_verdict else review / f"{artifact}.failed"
+    assert diagnostic.read_text(encoding="utf-8") == response
     if with_verdict:
         assert result.returncode == 0, result.stderr
         assert completion in result.stdout
@@ -688,6 +693,9 @@ class TestSandboxAutoDenyDetection:
         review = repo / ".pr-review"
         review.mkdir()
         (review / "gemini-r1-raw.md").write_text("## Verdict\nLGTM seed.txt\n", encoding="utf-8")
+        (review / "prompt-r1.md").write_text("input")
+        (review / "diff.patch").write_text("input")
+        stamp_raw(review / "gemini-r1-raw.md")
         (review / "changed-files.txt").write_text("seed.txt\n", encoding="utf-8")
 
         bin_dir = tmp_path / "bin"
@@ -917,7 +925,7 @@ _POLICY_WRAPPERS = {"r1": "agy-r1-stage1.sh", "r2": "agy-r2.sh"}
 def test_wrapper_admin_policy_exit_3_wins_over_timeout(
     stage: str, agy_runtime_env: dict[str, object], tmp_path: Path
 ) -> None:
-    """helper 回 exit 3 且耗時超過預算時，wrapper 仍回 3，不改寫成 124、不隔離輸出。"""
+    """helper 回 exit 3 且耗時超過預算時，wrapper 仍回 3，不改寫成 124、不做 timeout 隔離。"""
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     copied = 0
@@ -945,4 +953,4 @@ def test_wrapper_admin_policy_exit_3_wins_over_timeout(
     assert "標成 unavailable" in result.stderr, result.stderr
     review = Path(str(agy_runtime_env["repo"])) / ".pr-review"
     partials = list(review.glob("*.timeout-partial*"))
-    assert not partials, f"{stage}: exit 3 不應隔離輸出，卻出現 {partials}"
+    assert not partials, f"{stage}: exit 3 不應做 timeout 隔離，卻出現 {partials}"

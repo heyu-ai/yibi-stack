@@ -90,11 +90,13 @@ Use the Read tool to try reading `~/.claude/mob-detection-cache`:
     or broke. Do **not** proceed and do **not** silently drop the voice. Show the fix command for
     that voice (see the Step 0b report block / Troubleshooting), wait for the user to
     re-authenticate, then re-run Step 0 from **0b** (full re-detect + refresh cache). `GEMINI_MODEL:` `MISSING` / `NOT_CHECKED` → re-run **0b** too.
+    `GEMINI_AUTH: ISOLATION_NO_LOGIN` → re-run **0b** without re-login.
   - **Non-zero exit, or not exactly 3 lines** → `[FAIL]`, stop; see **Script failure** in Step 0b.
 - **File does not exist** (Read tool returns error): run Step 0b directly.
 
 > **Why re-verify instead of asking**: valid auth is the common case, so silent reuse is the
-> default; only a real auth failure or a missing pinned model stops the flow. A present-but-expired token that slips the
+> default; only a real auth failure, a login R1's isolation cannot see, or a missing pinned model stops the flow.
+> A present-but-expired token that slips the
 > static check is caught at use-time by R1 fail-loud (`agy_validate.py` / codex error), which marks
 > that voice unavailable；剩餘外部聲部為 0 時必須由 Step 3.3 停下詢問，不自動完成 mob review。The warm path re-verifies auth and the pinned model,
 > not `GEMINI_ALLOW_LIST` (a stale allow-list only adds a per-call prompt). Force a full re-detect
@@ -118,12 +120,13 @@ It prints six lines, always in this order, and exits 0 whatever the detection re
 | `CODEX:` | `BINARY_OK` / `NOT_FOUND` | `codex` on `PATH` |
 | `CODEX_AUTH:` | `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `FILE_EXISTS` / `NOT_AUTHED` | `CODEX_API_KEY` or `OPENAI_API_KEY`, else non-empty `~/.codex/auth.json` |
 | `GEMINI:` | `BINARY_OK` / `NOT_FOUND` | `agy` on `PATH` (the `GEMINI` prefix is kept for the cache's `GEMINI_OK` key) |
-| `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY` |
-| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models`; `UNKNOWN` = the query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
+| `GEMINI_AUTH:` | `ONBOARDED` / `KEY_SET` / `KEY_WHITESPACE_PREFIX` / `ISOLATION_NO_LOGIN` / `NOT_AUTHED` | agy `onboarding.json` `onboardingComplete: true`, else `GEMINI_API_KEY` / `GOOGLE_API_KEY`. `ISOLATION_NO_LOGIN` = agy asks for sign-in inside R1's isolation, but not in the normal environment; `NOT_AUTHED` also whenever plain `agy models` asks for sign-in (signed out, or only an API key set) |
+| `GEMINI_MODEL:` | `AVAILABLE` / `MISSING` / `UNKNOWN` / `NOT_CHECKED` | the model slug pinned in the agy scripts is listed by `agy models`, also inside R1's isolation; `UNKNOWN` = either query was inconclusive; `NOT_CHECKED` = no agy or auth not OK |
 | `GEMINI_ALLOW_LIST:` | `OK` / `MISSING` | all 3 agy script paths are allow-listed in `~/.claude/settings.json` |
 
 A `[WARN]` on stderr means `~/.codex/auth.json`, agy `onboarding.json` or `settings.json` could not be checked,
-read or parsed, or has the wrong shape (treated as absent), or the pinned model is missing or unconfirmed — relay the `[WARN]` text to the user. It never prints a key's value.
+read or parsed, or has the wrong shape (treated as absent), or the pinned model or isolated login is missing or unconfirmed,
+or a login copy could not be deleted — relay the `[WARN]` text to the user. It never prints a key's value.
 **Script failure (Step 0a and 0b)**: any non-zero exit (2 = bad argument, or python could not find the script),
 or a line count other than 6 (3 with `--auth-only`), is `[FAIL]` — stop and show stderr verbatim.
 stderr containing `can't open file`, or a wrong line count with exit 0, means the installed copy is missing or
@@ -143,10 +146,13 @@ An external reviewer is "available" = binary OK + auth OK (Codex or Gemini); Gem
 `KEY_WHITESPACE_PREFIX`) is **not** "available". Do not enter the count table below and do not
 silently count it as one fewer voice (the user would then assume it is uninstalled, not broken):
 **stop**, show the fix command, and re-run Step 0 after they confirm. `GEMINI_MODEL: MISSING` → also **stop**: the user picks fixing the pin, or no Gemini this run (it adds 0 below); never switch models.
+`GEMINI_AUTH: ISOLATION_NO_LOGIN` → also **stop**, but never ask for re-login (agy does not ask for sign-in outside the isolation):
+the user picks fixing the file list in `agy_isolate.py` `private_home()`, or no Gemini this run (it adds 0 below).
+If its `[WARN]` says the normal environment was inconclusive, the user runs `agy models` first: agy may be signed out everywhere.
 
 | Available external reviewers | Action |
 | ---: | --- |
-| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
+| 0 (no auth failures; Codex NOT_FOUND, and Gemini NOT_FOUND or skipped after `GEMINI_MODEL: MISSING` or `GEMINI_AUTH: ISOLATION_NO_LOGIN`) | **Fall back to `/pr-review-cycle`** (Claude-only is sufficient; this skill terminates) |
 | **1** (Codex or Gemini) | **2-voice mob** (Claude + 1 external; cross-model debate is already meaningful) |
 | **2** (Codex + Gemini) | **3-voice full mob** (broadest coverage) |
 
@@ -157,7 +163,8 @@ Detection results:
 - Claude  ✓ (pr-review-toolkit; if that plugin is not installed → /code-review fallback)
 - Codex   ✓ / ✗ / ✗ (auth failed; run codex login then re-run Step 0)
 - Gemini (agy) ✓ / ✗ / ✗ (auth failed: ONBOARDED or KEY_SET either works;
-                run agy to complete browser OAuth (onboardingComplete → true), or set GEMINI_API_KEY env var)
+                run agy to complete browser OAuth (onboardingComplete → true); an API key does not replace the login;
+                ISOLATION_NO_LOGIN: do not log in again; fix private_home() or skip Gemini this run)
 - Gemini model: AVAILABLE / MISSING / UNKNOWN / NOT_CHECKED
 - Allow list: OK / MISSING (MISSING only adds a prompt per agy call; fix: make patch-agy-allow-list)
 
@@ -169,7 +176,8 @@ Mode: {{2-voice-mob | 3-voice-full-mob | REDIRECT}}
 Proceed to Step 1?
 ```
 
-After detection completes (not REDIRECT, no auth failures, `GEMINI_MODEL` not `MISSING`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` via the Write tool (for Step 0a):
+After detection completes (not REDIRECT, no auth failures, neither `GEMINI_MODEL: MISSING`
+nor `GEMINI_AUTH: ISOLATION_NO_LOGIN`: never cache a one-run skip), write the result to `~/.claude/mob-detection-cache` via the Write tool (for Step 0a):
 
 ```text
 DATE={{today YYYY-MM-DD}}
@@ -775,6 +783,23 @@ Launch four Task subagents in parallel (each produces independent findings; the 
 
 After all four complete, the lead uses the Write tool to merge them into `$REVIEW_DIR/claude-r1.md` (following the output format above).
 
+##### Codex 與 agy 的輸出採用規則
+
+每次啟動都先將同一個 voice 的舊產物改名為原檔名加上 `.prev`，再檢查預算、版本與輸入。
+R1 Stage 1 先作廢舊戳記，再移開 raw、JSON 和精簡報告。Stage 2 保留 raw 和戳記，只移開 JSON 和精簡報告。
+兩個階段也會移開殘留的 `gemini-r1.json.tmp`（僅 agy）。R2 處理該輪的 Markdown 和 JSON。
+改名失敗就停止，不得採用該次執行的檔案。
+
+Stage 1 在呼叫模型前保存 `diff.patch` 和 `prompt-r1.md` 的快照並計算 SHA-256。
+驗證成功後先發佈 raw，再以暫存檔改名的方式發佈 `<voice>-r1-raw.md.stamp`，記錄兩份輸入和 raw 的 SHA-256。
+Stage 2 在呼叫模型前核對三份檔案。戳記缺失、損壞、雜湊不符，或 raw 缺失、只有空白或不可見字元時，
+請重跑 Stage 1，不得手動摘要該份 raw。輸入和 raw 均未變動時，可直接重試 Stage 2 或從該步續跑。
+有 Verdict 的零 finding 報告仍可萃取。
+
+六支腳本各自在 `$REVIEW_DIR/.running.XXXXXX` 暫存輸出，成功才改名為正式檔。
+失敗時將本次輸出移到 `$REVIEW_DIR/<檔名>.failed`。agy 逾時片段另存於 `$REVIEW_DIR`，權限為 0600。
+SIGKILL 可能留下暫存目錄。`.running.*`、`.prev`、`.failed` 和 `*.timeout-partial*` 都不得拿來萃取、摘要、渲染或計入共識。
+
 ##### Codex voice (when CODEX_OK)
 
 ###### Stage 1: Guarded review via `codex exec` (raw output lands on disk, does not enter main context)
@@ -806,7 +831,7 @@ bash ~/.agents/skills/pr-cycle-deep/scripts/codex-r1-stage2.sh
 
 ###### Stage 3: Render (lead reads JSON → writes compact markdown)
 
-Lead reads `$REVIEW_DIR/codex-r1.json` with the Read tool and branches on the result:
+Only after Stage 2 succeeds, read `$REVIEW_DIR/codex-r1.json` with the Read tool.
 
 **JSON valid** (valid JSON with `verdict` / `summary` / `findings` fields) → use the Write tool to render `$REVIEW_DIR/codex-r1.md` (compact markdown, sorted by severity: critical → important → actionable_nit).
 
@@ -817,7 +842,7 @@ even though the reviewer supplied it. If a finding's `evidence` is an empty stri
 line as `- Evidence: (reviewer did not supply)` rather than omitting it — the gate must be able
 to tell "reviewer gave none" from "the pipeline lost it".
 
-**JSON invalid** (not valid JSON or missing fields) → do not render; fall back: Read
+**Stage 2 failed or JSON invalid** → use only the current successful Stage 1 output. If Stage 1 failed, mark the voice unavailable. Otherwise read
 `$REVIEW_DIR/codex-r1-raw.md`, manually summarize in the main context, Write compact markdown to
 `$REVIEW_DIR/codex-r1.md`, then note in final.md "Codex voice used raw form this round; main context load is higher".
 
@@ -838,13 +863,13 @@ and `decode` around its existing sandboxed agy call.
 
 **成功與診斷輸出的界線：** 成功時 decoder 只輸出單次 terminal response，不拼接進度文字。
 畸形／缺失／重複 result、`ERROR`、空回答與非正常 `finished_reason` 都會非零退出。
-非零退出時 stdout 仍可能含 terminal response 或已收到的進度片段；非 timeout 的 R1／R2
-失敗可將這些診斷內容留在原檔名 `gemini-r1-raw.md`／`gemini-r2.md`，**不會一律改名隔離**。
+非零退出時 stdout 仍可能含 terminal response 或已收到的進度片段。
+非逾時失敗的 R1／R2 診斷內容會移到 `gemini-r1-raw.md.failed`／`gemini-r2.md.failed`。
 檔案存在、大小足夠或內含 Verdict，都不能取代本次執行成功與 validator 通過。
 失敗的 R1／R2 內容不得計入共識；失敗的 R1 raw 不得送進 Stage 2，也不得拿來手動摘要 fallback。
 只有成功且通過驗證的 Stage 1 raw，才可在後續萃取失敗時沿用既有 fallback。
 Stage 2 的非零 stream 輸出只進 `gemini-r1.json.tmp`，在 validator／JSON 萃取前停止，
-由 EXIT trap 刪除暫存檔；不要把失敗輸出當成有效 JSON。
+由 EXIT trap 移到 `gemini-r1.json.failed`，不得當成有效 JSON。
 
 只有 timeout 處理路徑會將半截輸出改名為 `*.timeout-partial*`。
 `finished_reason: print_timeout` 讓 decoder 回傳 **124**，並在 stderr 印出
@@ -2061,18 +2086,19 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Issue | How to handle |
 | --- | --- |
 | How to avoid the three pr-test-analyzer traps (fake test / presence-only / no-CI)? | Three anti-patterns to always check: (1) **Fake test** (inverse of mutation testing) — the test case logic has a silent bug; all cases PASS but some test action never fires (e.g. env-var override test takes the unset branch; empty value not actually exported, so it runs the same path as another case); "all green" masks a scenario never tested. Fix: mutation testing intuition — intentionally break one production line and check whether that test case **really** fails; if not, it's a fake test. (2) **Presence test ≠ contract test** — `grep function_name` confirming the function is called is the weakest form; if the invariant is "the function must be called **with the correct args**" (e.g. the deploy script must call the guard helper with the **correct default context**), the test must verify the full contract (`function_name <expected_arg>` paired), not just function name presence. (3) **Test not wired to CI = half-finished test** — submitting a test file with no CI / pre-commit / git-hook / `make test` trigger means regressions are only caught when an operator manually runs tests; operators rarely do this spontaneously. Fix: "wired to CI?" should be listed alongside "what to test" and "how to test" as the three required test-design elements. Choose the mechanism per tech stack: Python repos use pre-commit local hook + `files:` regex; TS/JS use husky / lefthook; Go / Rust use `make test` + CI workflow `step: run: make test`. Common requirement: changing production code triggers tests automatically. |
-| Cache hit but a cached-available voice's auth now fails | Step 0a re-verifies auth on every warm-path run; on `NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` it stops and shows the fix command — re-auth, then re-run Step 0b (refreshes the cache). The static check cannot see a present-but-expired token; that case is caught at use-time by the R1 fail-loud (`agy_validate.py` / codex error) |
+| Cache hit but a cached-available voice's auth now fails | Step 0a re-verifies auth on every warm-path run; on `NOT_AUTHED` / `KEY_WHITESPACE_PREFIX` it stops and shows the fix command — re-auth, then re-run Step 0b (refreshes the cache); on `ISOLATION_NO_LOGIN` it re-runs Step 0b without re-auth. The static check cannot see a present-but-expired token; that case is caught at use-time by the R1 fail-loud (`agy_validate.py` / codex error) |
 | Want to force full re-detection (new voice configured, cache predates it) | Delete `~/.claude/mob-detection-cache` and re-run — Step 0a falls through to full Step 0b detection |
 | Step 0 zero available (all NOT_FOUND or auth failed) | This skill terminates; run `/pr-review-cycle` instead (Claude-only is sufficient) |
 | Step 0 detects `KEY_WHITESPACE_PREFIX` | Key has a leading space (e.g. copied from terminal); run `export CODEX_API_KEY="${CODEX_API_KEY# }"` or the corresponding key name to strip leading space, then re-run Step 0 |
-| `GEMINI_AUTH: NOT_AUTHED` (agy not configured) | Run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true; or `export GEMINI_API_KEY=...` |
+| `GEMINI_AUTH: NOT_AUTHED` (agy not configured, or signed out) | Run `agy` to complete browser OAuth; `onboarding.json`'s `onboardingComplete` will become true. Setting `GEMINI_API_KEY` / `GOOGLE_API_KEY` does not help: without a login, agy 1.6.7 does not use them (probed 2027-01-02) |
+| `GEMINI_AUTH: ISOLATION_NO_LOGIN` | If the `[WARN]` says the normal environment was inconclusive, run `agy models` first and log in if it asks. Otherwise agy asks for sign-in only inside R1's private HOME, so logging in again will not help. agy probably added a login file: add it to the list in `agy_isolate.py` `private_home()` (issue #754), or skip Gemini this run |
 | Step 0 detects only one external voice (Codex or agy, not both) | Enter 2-voice mob (Claude + that voice); normal workflow |
-| Codex or agy detected but auth failed | Codex: `codex login`, or `export OPENAI_API_KEY=...`; agy: run `agy` to complete OAuth, or `export GEMINI_API_KEY=...` |
-| `GEMINI_MODEL: MISSING` / `UNKNOWN` | Run `agy models` to see the cause. `MISSING`: skip Gemini this run, or change the pin in all five places together: the three `agy-*.sh` scripts, `agy_isolate.py`, and `AGY_MODEL` in `detect_voices.py` (DV-DT-056 fails on drift). `UNKNOWN`: continue; R1 decides |
-| agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非 timeout 的 R1／R2 診斷片段可能仍留在原檔名，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
+| Codex or agy detected but auth failed | Codex: `codex login`, or `export OPENAI_API_KEY=...`; agy: run `agy` to complete OAuth |
+| `GEMINI_MODEL: MISSING` / `UNKNOWN` | Run `agy models` to see the cause. If the `[WARN]` names R1's isolation, that command shows nothing wrong: the user runs `python3 ~/.agents/skills/pr-cycle-deep/scripts/agy_isolate.py --list-models --timeout-secs 30` in their own terminal (the output may contain a key). `MISSING`: skip Gemini this run, or change the pin in all five places together: the three `agy-*.sh` scripts, `agy_isolate.py`, and `AGY_MODEL` in `detect_voices.py` (DV-DT-056 fails on drift). `UNKNOWN`: continue; R1 decides |
+| agy went agentic in a nested worktree (wrong-target review / brain-artifact pointer / `Error: timed out`) | R1／R2 透過 NDJSON stdin 傳送完整 prompt（不使用 `@file` 或 prompt argv），使用 private HOME 與 `agy_validate.py`，不清理 shared scratch；brain artifact 在 private HOME 清理前救回。Stage 2 保留既有 sandbox／cleanup。validator 或 decoder 失敗即表示本次輸出無效：非逾時失敗的 R1／R2 診斷片段會移到 `.failed`，不得聚合、萃取或當作 raw-summary fallback。只有 timeout 路徑會隔離成 `*.timeout-partial*`；decoder 的 `print_timeout` 同時回傳 124 與 stderr `print timeout after` 標記，checker 依標記或耗時超過預算判定，而非只看 124。可查 `*.agy.log` 的 `RESOURCE_EXHAUSTED` 或調整 `AGY_PRINT_TIMEOUT_SECS`（1–570，預設 480）。 |
 | agy R1／R2 失敗，stderr 含 `no output produced` 字樣（agy 的確切措辭不固定）與 `終端 result 回答為空`，但 script 已帶 permission-bypass 旗標 | 查 `*.agy.log` 有沒有 `Enforcing ToolPermission = request-review (admin policy`：有的話代表 agy 走企業版後端（`~/.gemini/antigravity-cli/settings.json` 設了 `gcp.project`），組織 policy 把 bypass 蓋回需人工核准。helper 會自動用無 shell 模式重跑一次；重跑後仍有工具被擋（shell，或讀取 workspace 以外的檔案）時回 exit 3，這次已呼叫 agy 兩次，直接標 unavailable。不要拿掉 `gcp.project` 來繞過組織 policy；要恢復 shell 探索請找該 GCP project 的管理員調整 terminal command 的 auto-execution policy。 |
 | agy background bash `>` redirect output not updating target file (unverified) | If this occurs: switch to synchronous bash call (without `run_in_background`) |
-| Codex Stage 1 `codex-r1-raw.md` is empty (review missing) | Stage 1 now uses `codex exec ... > codex-r1-raw.md` (stdout); read `$REVIEW_DIR/codex-r1.stage1.log` (stderr) for the error. For the `codex exec \| tee` stages (Stage 2 / R2), `set -o pipefail` keeps `$?` reflecting the failing command in the pipeline (bash/zsh) |
+| Codex Stage 1 `codex-r1-raw.md` is empty (review missing) | Stage 1 validates stdout in a private directory before publishing `codex-r1-raw.md`; read `$REVIEW_DIR/codex-r1.stage1.log` (stderr) for the error. For the `codex exec \| tee` stages (Stage 2 / R2), `set -o pipefail` keeps `$?` reflecting the failing command in the pipeline (bash/zsh) |
 | Why Stage 1 uses `codex exec`, not `codex review --base` + a guard prompt | `codex review --base` and a positional `[PROMPT]` are mutually exclusive (codex-cli 0.142.5: `the argument '[PROMPT]' cannot be used with '--base <BRANCH>'`), so the skill-hijack guard cannot ride on `codex review`. Stage 1 drives the review through `codex exec` with the guard on stdin instead (issue #194). Do not "fix" it back to `codex review --base` |
 | codex Stage 1 runs against wrong repo | The stage-1 script passes `codex exec -C "$WT_ROOT"`, pinning the repo root; ensure you run the script from inside the worktree (avoid tools like gstack changing CWD, AP3 Sub-class A) |
 | A voice fails R1/R2 twice consecutively | Preserve exact phase-specific reasons. R1 external exhaustion stops for Step 3.3 human approval; R2 outage is disclosed separately without erasing valid R1 or claiming all voices completed debate. Do not invent retry failures. |
@@ -2087,6 +2113,6 @@ Report back to the user: spectra archive status, Jira ticket status.
 | Security scanner fails | bandit `# nosec BXXX` etc. ignore comments; explain reason in PR |
 | spectra archive validation fails | `spectra analyze {{change_name}}`; fix then archive; `--no-validate` requires explicit user instruction |
 | Jira: cannot detect key / transition unclear / MCP auth error | Ask user for the key (`PROJECT-123`), or confirm there is no associated ticket and skip; list transitions and ask user to confirm; Atlassian MCP requires OAuth — prompt user to authorize on claude.ai |
-| Codex/Gemini extract returns invalid JSON, JSON missing schema fields (`verdict` / `summary` / `findings`), or extract fails 2× in a row | 沿用 Stage 3 fallback；Gemini 的前提是本次 Stage 1 已成功且通過驗證，失敗 raw 即使留在原檔名也不得使用。讀取 `$REVIEW_DIR/{codex,gemini}-r1-raw.md`，在主 context 手動摘要，用 Write tool 寫入 `$REVIEW_DIR/{codex,gemini}-r1.md`（不可直接 cp raw → compact）；在 final.md 註明 "{{voice}} voice used raw form this round, main context load higher"。連續兩次萃取失敗 → path C：lead 從有效 raw 摘要，不再呼叫 codex／agy；沒有有效 raw 就按 voice failure 處理。 |
+| Codex/Gemini extract returns invalid JSON, JSON missing schema fields (`verdict` / `summary` / `findings`), or extract fails 2× in a row | 沿用 Stage 3 fallback；兩個 voice 都只可使用本次 Stage 1 成功且通過驗證的 raw。讀取 `$REVIEW_DIR/{codex,gemini}-r1-raw.md`，在主 context 手動摘要，用 Write tool 寫入 `$REVIEW_DIR/{codex,gemini}-r1.md`（不可直接 cp raw → compact）；在 final.md 註明 "{{voice}} voice used raw form this round, main context load higher"。連續兩次萃取失敗 → path C：lead 從有效 raw 摘要，不再呼叫 codex／agy；沒有有效 raw 就按 voice failure 處理。 |
 | Extract prompt path missing (`~/.agents/skills/pr-cycle-deep/prompts/extract-r1.md`) | Skill not installed; run `make install` in yibi-stack to create the symlink; verify: `ls ~/.agents/skills/pr-cycle-deep/prompts/extract-r1.md` should return the path, not "No such file" |
 | User skipped bump but needs a version tag later | Create a release branch, run [`/bump-version`](../bump-version/SKILL.md) on it, then open a PR to merge into main (CI pass + CHANGELOG confirmed is sufficient; no full review cycle needed; if main has new commits, CHANGELOG may include extra entries — verify manually) |
