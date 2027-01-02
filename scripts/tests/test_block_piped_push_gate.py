@@ -10,6 +10,7 @@ gate／git／make／pre-commit 在真的 shell 執行同一串指令（gate 一�
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -87,6 +88,13 @@ BLOCK = {
         "make ci 2>&1 | tail -20 && git commit -m \"$(cat <<'EOF'\nfix: x (a) | b\nEOF\n)\""
     ),
     "poetry-run": f"poetry run pre-commit run -a | tail && {PUSH}",
+    # 測試只保護同一條 &&／|| 串接，之後的 push 照樣執行
+    "test-then-semicolon": f"{GATE}; [ $? -eq 0 ] && echo ok; {PUSH}",
+    "saved-status-then-newline": f"{GATE}; rc=$?; [ $rc -eq 0 ] && echo ok\n{PUSH}",
+    # 前置過濾不能比比對器窄
+    "make-full-path": f"/usr/bin/make ci | tail && {PUSH}",
+    "make-redirect-no-space": f"make ci>log | tail && {PUSH}",
+    "pre-commit-option-before-run": f"pre-commit --color=never run -a | tail && {PUSH}",
     # 條件式 exit／return 不一定執行
     "conditional-exit": f"{GATE} | tail -1; [ -f missing ] && exit 1; {PUSH}",
     "conditional-return": f"{GATE} | tail -1; [ -f missing ] && return 1; {PUSH}",
@@ -169,7 +177,6 @@ ALLOW = {
     "while-true-gate-break": f"while true; do {GATE} && break; exit 1; done; {PUSH}",
     "status-after-pipefail": (f"set -o pipefail; {GATE} | tail -1; rc=$?; [ $rc -eq 0 ] && {PUSH}"),
     "status-after-substitution": f"out=$({GATE}); [ $? -eq 0 ] && {PUSH}",
-    "status-saved-then-exit": f"{GATE}; rc=$?; [ $rc -eq 0 ] || exit $rc; {PUSH}",
     "not-gate-and-exit": f"! {GATE} && exit 1; {PUSH}",
     "pipefail-or-exit": f"set -o pipefail; {GATE} | tail -1 || exit 1; {PUSH}",
     "pipefail-multiline-pipe": f"set -o pipefail; {GATE} 2>&1 |\n  tail -5 && {PUSH}",
@@ -244,6 +251,9 @@ UNCHECKED_SAFE = {
         "status-after-substitution",
     )
 }
+# 用測試決定要不要 exit：hook 不解讀測試式的真假，只提醒
+UNCHECKED_SAFE["status-saved-then-exit"] = f"{GATE}; rc=$?; [ $rc -eq 0 ] || exit $rc; {PUSH}"
+UNCHECKED_SAFE["test-or-exit"] = f"{GATE}; [ $? -eq 0 ] || exit 1; {PUSH}"
 GROUPS = {
     "block": BLOCK,
     "allow": ALLOW,
@@ -325,6 +335,25 @@ def test_no_reminder_without_gate_and_push(command: str) -> None:
 )
 def test_large_input_is_fast_and_never_crashes(command: str) -> None:
     assert run_hook(command)[0] in (0, 2)  # run_hook 有 30 秒逾時
+
+
+@pytest.mark.parametrize("assignment", ["a[]=$?", "a[0]+=$?", "x+=$?"])
+def test_odd_assignment_does_not_crash(assignment: str) -> None:
+    code, _ = run_hook(f"{GATE}; {assignment}; [ -n y ] && {PUSH}")
+    assert code in (0, 2)
+
+
+def test_unexpected_exception_becomes_a_reminder(monkeypatch: pytest.MonkeyPatch) -> None:
+    spec = importlib.util.spec_from_file_location("piped_push_gate", HOOK)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def boom(*_args: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr(module, "_reaches_push", boom)
+    assert module.check(BLOCK["tail"]) == module.UNCHECKED
 
 
 def test_deeply_nested_payload_is_allowed() -> None:

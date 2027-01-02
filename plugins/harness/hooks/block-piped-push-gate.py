@@ -15,9 +15,9 @@ push（heyu-ai/yibi-story-engine PR #230、heyu-ai/yibi-firmware PR #323）。
 - `preflight-pr-push.sh`：任何讓 exit status 失效的寫法都擋。
 - `make ci`、`pre-commit run`：只擋「接了管線、又用 `&&` 串 push／commit」。
 
-`[ ... ]`／`test` 讀 gate 的 status 並接 `&&`／`||` 時，視為作者自己處理，放行。status 指
-仍帶著 gate 失敗的 `$?`、存下它的變數，或緊接著的 `pipestatus`。只存起來、印出來、或
-`[ $? -eq 0 ]; git push` 不算。`PIPESTATUS` 在 zsh 是空的，不算。
+`[ ... ]`／`test` 讀 gate 的 status 並接 `&&`／`||` 時，同一條串接裡的 push 視為作者自己把關；
+串接結束後的 push 照樣擋。串接裡有 `exit`／`return` 時要解讀測試式才知道結果，只提醒。status 指
+仍帶著 gate 失敗的 `$?`、存下它的變數，或緊接著的 `pipestatus`。`PIPESTATUS` 在 zsh 是空的，不算。
 
 條件式的 `exit`／`return` 不算一定執行。`set -e` 沒有作用：Claude Code 以
 `eval '...' && ...` 執行指令，zsh 與 bash 5 在這裡忽略 errexit。
@@ -43,13 +43,12 @@ GATE_SCRIPT = "preflight-pr-push.sh"
 PREFLIGHT, GENERIC = "preflight", "generic"
 UNCHECKED = "unchecked"
 
-_PRE_COMMIT = re.compile(r"\bpre-commit\s+run\b")
-_SEGMENT = re.compile(r"[\n;&|()`]+")
+_WORD_BREAK = re.compile(r"[\s;&|()<>`]+")
 _MAX_GATES = 20  # 每支 gate 模擬一次，太多就不檢查，免得拖慢每次呼叫
 _OPERATOR = re.compile(r"&>>|<<<|<<-|&&|\|\||\|&|;;|;&|&>|<<|>>|>\||>&|<&|<>|[|&;()<>\n]")
 _PLAIN = re.compile(r"[^ \t\r\n;&|<>()'\"\\$`]+")
 _QUOTED = re.compile(r"'([^']*)'|\$'((?:\\.|[^'\\])*)'", re.DOTALL)
-_ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*(\[[^\]]*\])?\+?=")
+_ASSIGNMENT = re.compile(r"^([A-Za-z_]\w*)(\[[^\]]*\])?\+?=")
 _KEYWORDS = {
     "{", "}", "[[", "if", "then", "elif", "else", "fi", "for", "select", "while", "until",
     "do", "done", "case", "esac", "function", "coproc", "eval",
@@ -240,7 +239,7 @@ class Lexer:
             argv = ["!", *argv]
         assigns = []
         if not argv or argv[0] in ("export", "local", "declare", "typeset", "readonly"):
-            assigns = [w.split("=")[0] for w in words if _ASSIGNMENT.match(w)]
+            assigns = [m[1] for w in words if (m := _ASSIGNMENT.match(w))]
         command = Command(argv, self.exit_ref, self.pipe_ref, gate, assigns)
         self.words, self.exit_ref, self.pipe_ref = [], False, False
         return command
@@ -340,17 +339,24 @@ def _pipefail_after(argv: list[str], current: bool) -> bool:
 
 
 def _mentions(argv: list[str], var: str) -> bool:
-    pattern = re.compile(rf"\$\{{?{var}(?!\w)")
+    pattern = re.compile(rf"\$\{{?{re.escape(var)}(?!\w)")
     return any(pattern.search(word) for word in argv)
 
 
 def _names_gate(flat: str) -> bool:
-    """指令文字裡有沒有提到 gate。刻意不用單一 regex：長指令會變成二次方。"""
-    if GATE_SCRIPT in flat or _PRE_COMMIT.search(flat):
+    """指令文字裡可能有 gate。必須比 `_gate_kind` 寬，而且維持線性（不用單一 regex）。"""
+    if GATE_SCRIPT in flat or ("pre-commit" in flat and "run" in flat):
         return True
-    for segment in _SEGMENT.split(flat):
-        words = segment.split()
-        if "make" in words and "ci" in words[words.index("make") + 1 :]:
+    words = _WORD_BREAK.split(flat)
+    return "ci" in words and any(word.endswith("make") for word in words)
+
+
+def _chain_exits(items: list, start: int) -> bool:
+    """`items[start]` 後面同一條 `&&`／`||` 串接裡有沒有 exit／return。"""
+    while start + 1 < len(items) and items[start][2] in ("&&", "||"):
+        start += 1
+        commands = items[start][1]
+        if len(commands) == 1 and commands[0].argv[:1] in (["exit"], ["return"]):
             return True
     return False
 
@@ -361,13 +367,15 @@ def _reaches_push(items: list, failing: Command) -> str | None:
     ok, pipefail, pipe_failed, previous = True, False, False, ";"
     from_gate = False  # 上一個執行的管線就是失敗的 gate，而且結果取決於它
     saved: set[str] = set()  # 存了 gate exit status 的變數
-    for negated, commands, op in items:
+    guarded = False  # 在「讀 gate status 的測試」那條串接裡
+    for position, (negated, commands, op) in enumerate(items):
         chained = previous in ("&&", "||")
         run = not chained or (previous == "&&") == ok
         # 其他指令「成功」只是假設，所以條件式的 exit 不算一定執行
         certain = not chained or from_gate
         if not chained:
             failed.discard(GENERIC)
+            guarded = False
         previous = op
         if not run:
             continue
@@ -377,14 +385,16 @@ def _reaches_push(items: list, failing: Command) -> str | None:
             reads = (command.exit_ref and not ok) or (command.pipe_ref and pipe_failed)
             if failed and reads:
                 saved.update(command.assigns)
-            # 只有拿 status 做 `[ ... ] &&`／`||` 才算作者自己決定要不要繼續
+            # 拿 status 做 `[ ... ] &&`／`||` 只決定同一條串接，之後的指令照樣執行
             decides = failed and name in ("[", "test") and op in ("&&", "||")
             if decides and (reads or any(_mentions(command.argv, var) for var in saved)):
-                return None
+                if _chain_exits(items, position):
+                    return UNCHECKED  # 要解讀測試式才知道 exit 會不會發生
+                guarded = True
             if command is failing or name == "false":
                 broken.append(index)
                 continue
-            if failed and _is_push_or_commit(command.argv):
+            if failed and not guarded and _is_push_or_commit(command.argv):
                 return sorted(failed)[-1]
             if name in ("exit", "return") and len(commands) == 1 and certain:
                 return None
@@ -403,20 +413,26 @@ def _reaches_push(items: list, failing: Command) -> str | None:
 def check(command: str) -> str | None:
     """回傳 gate 種類（擋）、UNCHECKED（只提醒）或 None（放行）。"""
     # 快速過濾。先拿掉引號、反斜線與續行，免得被切開的名稱在這裡就放行
-    flat = re.sub(r"""\\\n|[\\'"]""", "", command)
+    flat = re.sub(r"""\\\n|\$(?=['"])|[\\'"]""", "", command)
     if not ("git" in flat and ("push" in flat or "commit" in flat) and _names_gate(flat)):
         return None
     try:
-        items = Lexer(command).lex()
-    except (Unchecked, RecursionError):
+        return _judge(Lexer(command).lex())
+    except Exception:  # 任何沒料到的例外都不能變成別的 exit code
         return UNCHECKED
+
+
+def _judge(items: list) -> str | None:
     gates = [c for _, commands, _ in items for c in commands if c.gate]
     if len(gates) > _MAX_GATES:
         return UNCHECKED
+    verdict = None
     for gate in gates:
-        if kind := _reaches_push(items, gate):
+        kind = _reaches_push(items, gate)
+        if kind in (PREFLIGHT, GENERIC):
             return kind
-    return None
+        verdict = verdict or kind
+    return verdict
 
 
 MESSAGES = {

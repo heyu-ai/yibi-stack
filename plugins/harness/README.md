@@ -59,11 +59,14 @@ claude plugin install harness@yibi-stack
 
 只檢查**平面寫法**：簡單指令以 `&&`、`||`、`;`、換行、`&`、管線串起來。放行：別段指令的管線、
 引號與 heredoc 內文、註解、`set -o pipefail`、`|| exit 1`，以及用 `[ ]`／`test` 讀 gate 的
-status 再接 `&&`／`||`（`$?`、存下它的變數，或 zsh 的 `pipestatus`）。
+status 再接 `&&`／`||`（`$?`、存下它的變數，或 zsh 的 `pipestatus`），只放行同一條串接裡的
+push。串接裡有 `exit`／`return`（例如 `[ $? -eq 0 ] || exit 1; git push`）時只提醒。測試式本身
+不解讀，`[ $? -eq 0 ] || git push` 這種反向寫法抓不到。
 
 下列寫法**仍會擋**，因為 push 照樣執行：
 
 - `[ $? -eq 0 ]; git push`、`rc=$?; git push`：讀了 status 但沒拿來決定
+- `[ $? -eq 0 ] && echo ok; git push`：測試只決定 `echo`
 - `rc=${PIPESTATUS[0]}; [ "$rc" -eq 0 ] && git push`：zsh 的 `PIPESTATUS` 是空的
 - `gate | tail; [ -f x ] && exit 1; git push`：條件式 `exit` 不保證執行
 - `set -e` 換行接 gate 再 push：Claude Code 以 `eval '...' && ...` 執行，errexit 沒有作用
