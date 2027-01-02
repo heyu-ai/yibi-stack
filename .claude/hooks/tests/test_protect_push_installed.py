@@ -5,6 +5,8 @@
 - heyu-ai/yibi-firmware#289：`push.default=upstream` 下，追蹤 origin/main 的分支裸 `git push` 直推 main。
 
 全部用暫存 repo 與假的 `gh`，不碰真的 remote、PR 或使用者的 git 設定。
+
+Probed.（以暫存 bare repo 用真的 git 確認各推送寫法實際改到哪個分支。）
 """
 
 from __future__ import annotations
