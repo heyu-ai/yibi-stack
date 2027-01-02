@@ -40,10 +40,12 @@ SOFT_DENY_MARKER = b"soft-denying tool confirmation"
 # 只是多花兩次呼叫，賭模型這次會遵守 guard。回這個碼時 helper 一定已經呼叫 agy 兩次。
 ADMIN_POLICY_EXIT = 3
 # --list-models 專用的退出碼，讓 detect_voices.py 不必從文字猜是誰失敗。agy 自己的非零退出碼
-# 換成前者（124 與 128 以上除外：和逾時、訊號分不開，原樣回報）；後者優先於其他結果。其餘非零
-# 代表 agy 沒有跑完（沙箱不可用、私有 HOME 建不起來、逾時、訊號）。
+# 換成第一個（124 與 128 以上除外：和逾時、訊號分不開，原樣回報）。清除失敗優先於其他結果，所以
+# 分成兩個：agy 跑完了，或沒有跑完。其餘非零代表 agy 沒有跑完（沙箱不可用、私有 HOME 建不起來、
+# 逾時、訊號）。
 LIST_AGY_FAILED_EXIT = 10
 CLEANUP_FAILED_EXIT = 11
+CLEANUP_FAILED_UNFINISHED_EXIT = 12
 # 重跑預算額外扣掉的安全邊際（秒）。wrapper 的 AGY_ELAPSED 從啟動 helper 之前開始算，涵蓋
 # 直譯器啟動、import 與結束時的工作目錄清理；這些時間不在 helper 自己的計時內，不扣就可能讓
 # 重跑的有效結果被外層判成逾時（exit 124）。
@@ -440,6 +442,7 @@ def main() -> int:
     ):
         parser.error("--repo-root, --agy-log and --prompt-file are required")
     root = None
+    cleanup_failed_exit = CLEANUP_FAILED_UNFINISHED_EXIT if args.list_models else 1
     old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
         # 從 main 一開始就計時：沙箱探測、snapshot 與私有 HOME 的耗時也算在 wrapper 的總預算裡。
@@ -475,7 +478,10 @@ def main() -> int:
             sys.stderr.buffer.write(stderr)
             sys.stderr.flush()
             # 124 是 run_child 的逾時，128 以上是訊號：都不是 agy 自己的結論，原樣回報。
-            return code if code in (0, 124) or code >= 128 else LIST_AGY_FAILED_EXIT
+            if code == 124 or code >= 128:
+                return code
+            cleanup_failed_exit = CLEANUP_FAILED_EXIT
+            return LIST_AGY_FAILED_EXIT if code else 0
         # prompt 檔由父行程讀取，不交給模型解析 @file；大 diff 也不進任何 argv。
         guard = (
             "[REVIEWER CONSTRAINT — 最高優先] 你是唯讀 code reviewer。"
@@ -604,7 +610,7 @@ def main() -> int:
             print(
                 f"\n[FAIL] 無法清除隔離工作目錄 {root}；仍有暫存狀態需處理：{exc}", file=sys.stderr
             )
-            raise SystemExit(CLEANUP_FAILED_EXIT if args.list_models else 1) from exc
+            raise SystemExit(cleanup_failed_exit) from exc
         finally:
             for sig, handler in old_handlers.items():
                 signal.signal(sig, handler)
